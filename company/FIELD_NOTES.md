@@ -45,3 +45,11 @@ The rough editor only found words and showed stills. The video was made outside 
 
 ## The founder's verdict on the finished video
 "Pretty good", and it performs well. Some of the card pop-ups felt unnecessary. So: labels and cards only when the joke needs them, fewer by default, and each one quick to remove by hand or by asking.
+
+## From the first real run of the app (17 December), worst first
+1. **The outline does not help choosing.** It gives word counts and two "fun" flags, so Claude read about 15 of 151 minutes and missed the best jokes. *Needs:* for each stretch, what is talked about in the speaker's own words, cheap enough to cover the whole video, and a clear nudge to read all of it, or at least to say what was not read.
+2. **The ending was cut off** ("What are the steps to get us out of a stall again? Chat."). *Needs:* check() warns when the first or last line is not a whole sentence.
+3. **Dead lines stayed in** ("Filtered", a side topic inside the funeral). *Needs:* the full heard text back by default before export, with a question: is every line needed?
+4. Exports are 640x360, the size of the source. *Needs:* 1080p by default, so text and zooms are sharp.
+5. "i24 would have run past the end" did not say what i24 was. Use names.
+6. Reframing cropped the stream's own captions and check() said nothing.

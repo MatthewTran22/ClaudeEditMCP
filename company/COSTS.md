@@ -19,6 +19,24 @@ Measured from the logs. Prices are estimates at Anthropic's list prices on 17 De
 
 Only finding the moments used our editor. Everything that makes it look edited was done outside it.
 
+## One Claude with the real app, 17 December
+Same stream, a casual one-line request, Sonnet 5.5, only `search` and `execute`.
+
+| | Five agents, own code | One Claude, our app |
+|---|---|---|
+| Tokens | 732,000 | 74,000 |
+| Without start-up | 455,000 | 26,000 |
+| Rounds | 76 | 12 |
+| Time | 69 minutes | 1.8 minutes, plus 4.5 once for the words |
+| Estimated price on Sonnet | $4.50 | $0.31 |
+| Length | 4:02 | 3:42 |
+| Moments | 16 | 9 |
+| Failed scripts | | 0 |
+
+Different models did the two (the crew ran on Fable), so this is not a pure comparison of one against many.
+
+Weak spots of the one-Claude video: it read only about 15 of 151 minutes, so it missed the handbrake, the McDonald's landing and the push-the-plane joke. It left in lines that are not jokes ("Filtered", the fish on the flight), and it ends on a cut-off "Chat." The app let all of that pass. The outline shows word counts, not what is being talked about, so Claude had nothing to choose by.
+
 ## Not tested yet
 One Claude against a crew on the same highlight video. Do it once the real app has zooms, sounds and text, since before that a normal chat cannot make this video at all.
 Compare: tokens, time, founder's score without knowing which is which. Versions: one Claude; one Claude that reviews its own work once; the full crew.
