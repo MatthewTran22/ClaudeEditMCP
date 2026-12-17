@@ -162,3 +162,15 @@ The founder decided: people pay for access to the Claude connection. There are n
 ## Never play sound (17 Dec 2026)
 
 No agent or test may play sound out loud on the founder's computer, at any hour. Mute first, and check audio by measuring the file.
+
+## Slice by slice, with the user as reviewer (17 Dec 2026)
+
+From the founder:
+- People will mostly work through a video slice by slice, not in one go. The user watches and asks for changes.
+- There are only two roles, story editor and video editor, and one Claude does both. The user is the reviewer.
+- The customer's Claude limit is between them and Claude. It is not our cost, and it is not a reason to hold back quality or features.
+
+Proposed to the founder, not built yet:
+- Claude lists moments, the user picks, each moment is edited and watched as its own named piece, then they are joined and exported.
+- Approved pieces stay put. The app remembers progress across chats. "This one" means the piece being watched.
+- The story and editing know-how lives inside our tool, so a one-line request is enough.
