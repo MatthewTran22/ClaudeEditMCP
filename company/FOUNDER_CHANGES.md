@@ -201,3 +201,7 @@ The founder works on the main monitor, in VS Code. Tests run in a hidden browser
 ## The person can delete anything they see (17 December)
 
 Nothing on the screen is untouchable. Every thing drawn on the timeline (clips, captions, text, pictures, effects, music, sounds, raw footage, stretches) can be clicked, shows that it is chosen, and goes away with Delete, as one step that can be undone. A whole row can be emptied from its name. Captions can be edited and removed one by one or all at once. The person's original files are still never touched.
+
+## Who it is for: people with a real graphics card (17 December)
+
+Customers are streamers and people who record and edit videos. Assume they have a strong computer with an Nvidia RTX card, because streaming and rendering already need one. Weak laptops are not a worry and nothing is held back for them. The app must still say so plainly, and not just fail, on a computer that cannot run it.
