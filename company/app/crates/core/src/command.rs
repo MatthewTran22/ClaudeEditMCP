@@ -194,6 +194,14 @@ pub enum Command {
         #[serde(default)]
         media: Option<MediaId>,
     },
+    /// Takes this stretch of the recording off the raw footage, so it is no longer waiting to be
+    /// edited. A stretch in the middle splits its part in two. The file itself is never touched, and
+    /// anything already in the reel stays. Refused when no raw footage of that file is inside it.
+    RemoveRaw {
+        timeline: TimelineId,
+        media: MediaId,
+        span: Span,
+    },
     /// These clips leave the reel, and their footage goes after the raw footage. Refused while
     /// something is tied to one of them. The other way round is `add_to_reel`.
     MakeRaw {

@@ -8,7 +8,7 @@ pub mod placing;
 
 pub use connection::ask;
 pub use editor::{
-    Carried, Dialog, Editor, LeftTab, Marks, RawAt, Selection, SourceView, Tab, View, editor,
+    Carried, Dialog, Editor, LeftTab, Marks, RawAt, Selection, SourceView, Tab, View, Whole, editor,
     recall, start,
 };
 pub use files::{DropSpot, add_files, upload};

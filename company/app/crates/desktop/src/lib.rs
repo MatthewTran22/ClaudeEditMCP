@@ -122,6 +122,10 @@ fn make_window(
     if let Some(g) = saved.as_ref().filter(|g| on_some_screen(app, g)) {
         builder = builder.position(f64::from(g.x), f64::from(g.y));
     }
+    // EDITOR_QUIET=1: for tests, the window opens without taking the keyboard from anyone.
+    if std::env::var("EDITOR_QUIET").is_ok_and(|v| v == "1") {
+        builder = builder.focused(false);
+    }
     let main = builder.build().map_err(cannot)?;
     if saved.as_ref().is_some_and(|g| g.maximized) {
         let _ = main.maximize();

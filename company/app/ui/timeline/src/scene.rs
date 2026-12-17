@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use editor_core::captions::Caption;
 use editor_core::{
     ClipId, Edge, Frames, Item, ItemId, LaneKind, Layout, MediaId, Project, SliceId, SliceState,
-    Source, Spot, Strip, Ticks, Timeline, What,
+    Source, Spot, Strip, Ticks, Timeline, What, WordKey,
 };
 use editor_ui_kit::times::clock;
 use editor_ui_state::{Marks, View};
@@ -30,7 +30,8 @@ pub enum Kind {
 pub enum Target {
     Clip(ClipId),
     Item(ItemId),
-    Caption(ClipId),
+    /// A caption: its clip and its first and last word, as `CaptionEdit::Hide` wants them.
+    Caption(ClipId, WordKey, WordKey),
     Raw(usize),
     Stretch(SliceId),
 }
@@ -82,7 +83,9 @@ pub enum Hit {
     /// The start or end of a clip of Main, for trimming.
     Edge(ClipId, Edge),
     Item(ItemId),
-    Caption(ClipId),
+    Caption(ClipId, WordKey, WordKey),
+    /// Captions drawn as one quiet band: the whole row is one thing.
+    CaptionsRow,
     Cut(Vec<ClipId>),
     Raw {
         index: usize,
@@ -99,6 +102,8 @@ pub enum Row {
     Stretches,
 }
 
+/// Captions narrower than this many pixels on average are drawn as one band.
+pub const QUIET_BAND: f64 = 48.0;
 /// How far from an edge of a clip a trim can be grabbed.
 pub const EDGE: f64 = 8.0;
 /// How far from a cut mark a click still counts.
@@ -218,7 +223,7 @@ pub fn build(
                 to: caption.to.0 as f64,
                 row: 0,
                 kind: Kind::Caption,
-                target: Target::Caption(caption.clip),
+                target: caption_target(caption),
                 label: text.join(" "),
                 media: None,
                 start: Ticks::ZERO,
@@ -247,6 +252,16 @@ pub fn build(
         });
     }
     scene
+}
+
+fn caption_target(caption: &Caption) -> Target {
+    let key =
+        |word: Option<&editor_core::captions::CaptionWord>| word.map_or(WordKey(0), |w| w.key);
+    Target::Caption(
+        caption.clip,
+        key(caption.words.first()),
+        key(caption.words.last()),
+    )
 }
 
 fn item_block(
@@ -310,6 +325,17 @@ impl Scene {
             .filter(move |b| b.to >= from && b.from <= to)
     }
 
+    /// Captions closer than 48 px on average give way to one quiet band, which is one thing to click.
+    /// What is drawn and what is clicked must agree, so both ask here.
+    pub fn captions_are_a_band(&self, from: f64, to: f64, pixels_per_frame: f64) -> bool {
+        let (mut count, mut total) = (0usize, 0.0);
+        for b in self.visible(LaneKind::Captions, from, to) {
+            count += 1;
+            total += (b.to - b.from) * pixels_per_frame;
+        }
+        count > 0 && total / (count as f64) < QUIET_BAND
+    }
+
     pub fn rows_of(&self, lane: LaneKind) -> u8 {
         self.rows.get(&lane).copied().unwrap_or(1)
     }
@@ -362,6 +388,11 @@ impl Scene {
                 return Hit::Cut(cut.pieces.clone());
             }
         }
+        if lane == LaneKind::Captions
+            && self.captions_are_a_band(view.from, view.place(view.width), view.pixels_per_frame)
+        {
+            return Hit::CaptionsRow;
+        }
         let rows = self.rows_of(lane) as f64;
         let row_height = height / rows;
         let row = ((height - y) / row_height).floor().clamp(0.0, rows - 1.0) as u8;
@@ -386,7 +417,7 @@ impl Scene {
                 }
             }
             Target::Item(id) => Hit::Item(*id),
-            Target::Caption(id) => Hit::Caption(*id),
+            Target::Caption(clip, first, last) => Hit::Caption(*clip, *first, *last),
             Target::Stretch(id) => Hit::Stretch(*id),
             Target::Raw(index) => match strip.at(place) {
                 Some(Spot::Raw { at, .. }) => Hit::Raw { index: *index, at },

@@ -6,6 +6,7 @@ pub mod drag;
 pub mod draw;
 mod keys;
 mod mouse;
+pub mod remove;
 pub mod ruler;
 pub mod scene;
 pub mod viewport;
@@ -254,7 +255,7 @@ pub fn TimelinePart() -> impl IntoView {
             </div>
             <div id="tools">
                 <button class="b" data-do="split" title="Split (Ctrl+B)" disabled=empty on:click=move |_| actions::split()><Picture icon=Icon::Split/><span>"Split"</span></button>
-                <button class="b" data-do="delete" title="Delete (Delete)" disabled=move || e.selection.read().clips.is_empty() && e.selection.read().items.is_empty() on:click=move |_| actions::delete(false)><Picture icon=Icon::Delete/><span>"Delete"</span></button>
+                <button class="b" data-do="delete" title="Delete (Delete)" disabled=move || !remove::can_delete() on:click=move |_| actions::delete(false)><Picture icon=Icon::Delete/><span>"Delete"</span></button>
                 <span class="sep"></span>
                 <IconButton icon=Icon::RemoveLeft title="Remove left (Q)" disabled=empty on_click=|| actions::remove_side(true)/>
                 <IconButton icon=Icon::RemoveRight title="Remove right (W)" disabled=empty on_click=|| actions::remove_side(false)/>
@@ -335,9 +336,10 @@ fn lane_view(
         );
     };
     view! {
-        <div class="lane" class:dim=move || settings().hidden || settings().muted data-lane=class style=format!("--h: var(--lane-{var})")>
+        <div class="lane" class:dim=move || settings().hidden || settings().muted data-lane=class style=move || format!("--h: max(var(--lane-{var}), {}px)", u32::from(parts.scene.read().rows_of(lane)) * 12)>
             <div class="head">
-                <span class="n">{name}</span>
+                <span class="n" title="Choose everything on this lane" on:click=move |_| remove::choose_lane(lane)
+                    on:contextmenu=move |ev| remove::lane_menu(lane, &ev, parts.menus)>{name}</span>
                 <span class="t">
                     <button title="Mute" aria-pressed=move || settings().muted.to_string() on:click=move |_| toggle(|s| s.muted = !s.muted)><Picture icon=Icon::Mute/></button>
                     <button title="Hide" aria-pressed=move || settings().hidden.to_string() on:click=move |_| toggle(|s| s.hidden = !s.hidden)><Picture icon=Icon::Hide/></button>
