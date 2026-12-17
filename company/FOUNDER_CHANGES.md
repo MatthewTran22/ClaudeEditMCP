@@ -174,3 +174,7 @@ Proposed to the founder, not built yet:
 - Claude lists moments, the user picks, each moment is edited and watched as its own named piece, then they are joined and exported.
 - Approved pieces stay put. The app remembers progress across chats. "This one" means the piece being watched.
 - The story and editing know-how lives inside our tool, so a one-line request is enough.
+
+## The bridge runs on Vercel, serverless (17 Dec 2026)
+
+The founder wants the MCP server on Vercel for now, as a serverless architecture. The plan is VERCEL.md. Nothing goes online without the founder's yes.
