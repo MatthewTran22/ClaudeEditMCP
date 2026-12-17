@@ -33,6 +33,8 @@ pub enum Icon {
     Close,
     Check,
     BringBack,
+    /// Six dots: a row that can be dragged.
+    Grip,
 }
 
 impl Icon {
@@ -96,6 +98,9 @@ impl Icon {
             Icon::Close => r#"<path d="m4 4 8 8M12 4l-8 8"/>"#,
             Icon::Check => r#"<path d="m3 8.500 3.500 3.500L13 4.500"/>"#,
             Icon::BringBack => r#"<path d="M8 12.500v-9M4.500 7 8 3.500 11.500 7M2.500 14h11"/>"#,
+            Icon::Grip => {
+                r#"<path class="f" d="M5 3.500h2v2H5zM9 3.500h2v2H9zM5 7h2v2H5zM9 7h2v2H9zM5 10.500h2v2H5zM9 10.500h2v2H9z"/>"#
+            }
         }
     }
 }

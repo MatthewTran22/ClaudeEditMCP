@@ -4,12 +4,14 @@ body { overflow: auto; }
 /* Narrow: one stack, with the finished videos second so that a video that opens is not off screen. */
 .simple .column { display: contents; }
 .simple .claude-part { order: 1; }
-.simple .finished { order: 2; }
-.simple .media { order: 3; }
-.simple .changes { order: 4; }
+.simple .watching { order: 2; }
+.simple .yours { order: 3; }
+.simple .finished { order: 4; }
+.simple .media { order: 5; }
+.simple .changes { order: 6; }
 .simple header, .simple .waiting { order: 0; }
 @media (min-width: 1000px) {
-  .simple { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  .simple { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
   .simple header, .simple .waiting { grid-column: 1 / -1; }
   .simple .column { display: grid; gap: 14px; align-content: start; }
   .simple .column:last-of-type { position: sticky; top: 14px; }
@@ -89,3 +91,37 @@ body { overflow: auto; }
 .simple .notice span { flex: 1; overflow-wrap: anywhere; }
 /* A question is a dialog in the middle of the window, so it is seen wherever the person has scrolled. */
 .simple .notice.asking { position: fixed; top: 30%; left: 50%; transform: translateX(-50%); z-index: 10; max-width: min(90vw, 560px); border: 1px solid var(--line); padding: 14px 16px; }
+
+/* Your video. A row never gets cramped: its buttons wrap under the name when the column is narrow. */
+.simple .slices { display: grid; }
+.simple .slice { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 6px; border-top: 1px solid var(--rule); }
+.simple .slice:first-child { border-top: 0; }
+.simple .slice:hover { background: var(--lane); }
+.simple .slice.chosen { background: var(--lane); box-shadow: inset 2px 0 0 var(--select); }
+.simple .slice:focus-visible { outline-offset: -2px; }
+.simple .slice.before::before, .simple .slice.after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--select); }
+.simple .slice.before::before { top: -1px; }
+.simple .slice.after::after { bottom: -1px; }
+.simple .slice .grip { color: var(--text-3); cursor: grab; flex: none; }
+.simple .slice .number { width: 16px; color: var(--text-3); text-align: right; flex: none; }
+.simple .slice .info { flex: 1 1 200px; gap: 2px; }
+.simple .slice .name { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+.simple .slice .why { color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.simple .slice .sub { flex-wrap: wrap; white-space: normal; }
+.simple .slice .state { color: var(--text-2); }
+.simple .slice .state.ready { color: var(--text); }
+.simple .slice .state.good { color: var(--playhead); }
+.simple .slice .making-line { color: var(--text); }
+.simple .slice .buttons { display: flex; gap: 6px; margin-left: auto; flex: none; flex-wrap: wrap; justify-content: flex-end; }
+.simple .slice.dropped { color: var(--text-3); }
+.simple .slice.dropped .name { font-weight: 400; }
+.simple .folded { justify-self: start; color: var(--text-2); }
+.simple .actions { display: flex; align-items: center; gap: 8px; padding-top: 4px; border-top: 1px solid var(--rule); }
+.simple .actions .grow { flex: 1; }
+.simple .making { display: grid; gap: 6px; padding: 28px 12px; background: var(--window); border-radius: var(--corner); color: var(--text-2); justify-items: center; text-align: center; }
+.simple .making .bar { width: 160px; }
+
+.simple .watching > h2 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.simple .watching .actions { border-top: 0; padding-top: 0; }
+.simple .say { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; background: var(--lane); border-left: 3px solid var(--claude); border-radius: var(--corner); }
+.simple .say > span:first-child { flex: 1; }

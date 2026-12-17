@@ -77,6 +77,13 @@ pub struct Editor {
     /// This is the app, with a real window. Files and the clipboard then come through the engine. In a
     /// browser the page does it itself with `files::install`.
     pub has_window: RwSignal<bool>,
+    // ---- Watching. Only this file writes `previews` and `put_in_front`. ----
+    /// Every preview the engine told us about, by its key. A key names exactly what shows in it, so a
+    /// preview of an older state of a slice can never be taken for the new one.
+    pub previews: RwSignal<HashMap<String, Preview>>,
+    /// Claude asked to put this slice (None: the whole video) in front of the person. The number goes up
+    /// with each ask, so asking for the same slice twice still shows it again.
+    pub put_in_front: RwSignal<Option<(Option<SliceId>, u64)>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -230,6 +237,8 @@ impl Editor {
             files_over: RwSignal::new(None),
             landing: RwSignal::new(None),
             has_window: RwSignal::new(false),
+            previews: RwSignal::default(),
+            put_in_front: RwSignal::new(None),
         }
     }
 
@@ -444,6 +453,14 @@ impl Editor {
             Event::FilesDropped { x, y, paths } => drop_files(self, x, y, paths).await,
             Event::Notice { text, can_undo } => self.tell(&text, can_undo),
             Event::Show { timeline } => self.open_timeline.set(timeline),
+            Event::Watch { timeline, slice } => {
+                self.open_timeline.set(timeline);
+                let round = self.put_in_front.get_untracked().map_or(1, |(_, n)| n + 1);
+                self.put_in_front.set(Some((slice, round)));
+            }
+            Event::Preview(preview) => self.previews.update(|all| {
+                all.insert(preview.key.clone(), preview);
+            }),
         }
     }
 

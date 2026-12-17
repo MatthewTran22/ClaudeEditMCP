@@ -3,6 +3,8 @@
 //! The timeline and the full editor come later; this page uses only `Editor` and the kit.
 
 mod say;
+mod slice_words;
+mod slices;
 
 use editor_core::{Command, Frames, MediaId, MediaKind};
 use editor_messages::{
@@ -30,6 +32,7 @@ fn App() -> impl IntoView {
         }
     });
     provide_context(Question(RwSignal::new(None)));
+    slices::start();
     window_event_listener(ev::keydown, move |k: web_sys::KeyboardEvent| keys(e, &k));
     view! {
         <div class="simple">
@@ -38,10 +41,12 @@ fn App() -> impl IntoView {
             <Notice/>
             <div class="column">
                 <ClaudePart/>
+                <slices::YourVideo/>
                 <MediaPart/>
                 <ChangesPart/>
             </div>
             <div class="column">
+                <slices::Watching/>
                 <FinishedPart/>
             </div>
             <Asking/>
@@ -394,8 +399,8 @@ fn Player() -> impl IntoView {
             let item = e.project.read().media.iter().find(|m| m.id == id).cloned()?;
             let source = address::original(id);
             let player = match item.kind {
-                MediaKind::Video { .. } => view! { <video controls=true autoplay=true src=source></video> }.into_any(),
-                MediaKind::Sound { .. } => view! { <audio controls=true autoplay=true src=source></audio> }.into_any(),
+                MediaKind::Video { .. } => view! { <video controls=true src=source></video> }.into_any(),
+                MediaKind::Sound { .. } => view! { <audio controls=true src=source></audio> }.into_any(),
                 _ => view! { <img class="big" src=address::still(id, editor_core::Ticks::ZERO, 960) alt=""/> }.into_any(),
             };
             Some(view! {
@@ -560,7 +565,7 @@ fn FinishedPart() -> impl IntoView {
                     </div>
                 </For>
                 <div node_ref=player>
-                    {move || chosen.get().map(|id| view! { <video controls=true autoplay=true src=address::finished(id)></video> })}
+                    {move || chosen.get().map(|id| view! { <video controls=true src=address::finished(id)></video> })}
                 </div>
                 <div class="rows">
                     <For each=move || finished.get() key=|v| (v.id, v.missing) let(video)>

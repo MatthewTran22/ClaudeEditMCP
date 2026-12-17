@@ -401,10 +401,13 @@ mod tests {
     }
 
     #[test]
-    fn finished_videos_come_second_in_the_narrow_window() {
+    fn the_video_comes_first_in_the_narrow_window() {
+        // Claude, then the player and the moments, then finished videos, then the files.
         let css = include_str!("../simple.css");
-        assert!(css.contains(".simple .finished { order: 2; }"));
-        assert!(css.contains(".simple .media { order: 3; }"));
+        assert!(css.contains(".simple .watching { order: 2; }"));
+        assert!(css.contains(".simple .yours { order: 3; }"));
+        assert!(css.contains(".simple .finished { order: 4; }"));
+        assert!(css.contains(".simple .media { order: 5; }"));
     }
 
     #[test]
