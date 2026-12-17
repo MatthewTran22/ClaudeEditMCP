@@ -325,6 +325,13 @@ fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Res
             to,
             media,
         } => edit(draft, library, by, *timeline, |e| e.use_raw(*to, *media)),
+        Command::RemoveRaw {
+            timeline,
+            media,
+            span,
+        } => edit(draft, library, by, *timeline, |e| {
+            e.remove_raw(*media, *span)
+        }),
         Command::MakeRaw { clips } => edit_clips(draft, library, by, clips, |e| e.make_raw(clips)),
         Command::AddItem { timeline, item } => {
             edit(draft, library, by, *timeline, |e| e.add_item(item))

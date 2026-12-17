@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use editor_core::{ClipId, Command, Edge, MediaId, Strip, Ticks};
 use editor_ui_kit::{Entry, Menus};
-use editor_ui_state::{Selection, editor};
+use editor_ui_state::{Selection, Whole, editor};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, PointerEvent, WheelEvent};
@@ -180,7 +180,25 @@ pub fn down(row: Row, ev: PointerEvent, parts: Parts) {
                 }
             })
         }
-        Hit::Empty | Hit::Caption(_) => {
+        Hit::Caption(clip, first, last) => {
+            // The caption is chosen and the playhead goes to where the click is, inside it.
+            e.choose(Selection {
+                caption: Some((clip, first, last)),
+                ..Selection::default()
+            });
+            e.seek_place(view.place(x));
+            Some(Drag::Scrub)
+        }
+        Hit::CaptionsRow => {
+            // Drawn as one quiet band, so the row is one thing.
+            e.choose(Selection {
+                whole: Some(Whole::Lane(editor_core::LaneKind::Captions)),
+                ..Selection::default()
+            });
+            e.seek_place(view.place(x));
+            Some(Drag::Scrub)
+        }
+        Hit::Empty => {
             if !more {
                 e.choose(Selection::default());
             }
@@ -341,6 +359,12 @@ pub fn up(ev: PointerEvent, parts: Parts) {
                 let chosen = pick_span(&strip, index, anchor, view.place(x));
                 e.selection.update(|s| s.raw = chosen);
             } else {
+                // A click: the whole raw part is chosen (Delete takes it off), and the picture shows
+                // the recording from here.
+                e.choose(Selection {
+                    whole: Some(Whole::Raw(index)),
+                    ..Selection::default()
+                });
                 e.seek_raw(media, anchor);
             }
         }
@@ -529,7 +553,46 @@ pub fn context_menu(row: Row, ev: PointerEvent, parts: Parts) {
             }
             clip_entries()
         }
-        Hit::Raw { .. } => raw_entries(),
+        Hit::Raw { index, .. } => {
+            let chosen = e.selection.with_untracked(|s| s.raw.is_some());
+            if !chosen {
+                e.choose(Selection {
+                    whole: Some(Whole::Raw(index)),
+                    ..Selection::default()
+                });
+            }
+            raw_entries()
+        }
+        Hit::Item(id) => {
+            if !e.selection.with_untracked(|s| s.items.contains(&id)) {
+                e.choose(Selection {
+                    items: vec![id],
+                    ..Selection::default()
+                });
+            }
+            vec![Entry::item("Delete", || actions::delete(false)).key("Delete")]
+        }
+        Hit::Caption(clip, first, last) => {
+            e.choose(Selection {
+                caption: Some((clip, first, last)),
+                ..Selection::default()
+            });
+            vec![
+                Entry::item("Delete this caption", || actions::delete(false)).key("Delete"),
+                Entry::item("Remove all captions", || {
+                    crate::remove::remove_all(editor_core::LaneKind::Captions)
+                }),
+            ]
+        }
+        Hit::CaptionsRow => {
+            e.choose(Selection {
+                whole: Some(Whole::Lane(editor_core::LaneKind::Captions)),
+                ..Selection::default()
+            });
+            vec![Entry::item("Remove all captions", || {
+                crate::remove::remove_all(editor_core::LaneKind::Captions)
+            })]
+        }
         Hit::Stretch(id) => {
             e.selection.update(|s| s.slice = Some(id));
             stretch_entries(id)
@@ -570,6 +633,7 @@ fn raw_entries() -> Vec<Entry> {
         Entry::item("Add to reel", actions::add_to_reel)
             .key("E")
             .disabled_if(!chosen),
+        Entry::item("Delete raw footage", || actions::delete(false)).key("Delete"),
     ];
     if !chosen {
         entries.push(Entry::Say(

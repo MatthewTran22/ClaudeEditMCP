@@ -45,25 +45,14 @@ pub fn split() {
     }
 }
 
-/// Delete what is chosen. Main closes up unless `leave_gap`.
+/// Delete what is chosen. Main closes up unless `leave_gap`. What goes is worked out in `remove`.
 pub fn delete(leave_gap: bool) {
     let e = editor();
     let s = e.selection.get_untracked();
-    let mut commands = Vec::new();
-    if !s.clips.is_empty() {
-        commands.push(Command::Delete {
-            clips: s.clips.clone(),
-            leave_gap,
-            why: String::new(),
-        });
-    }
-    if !s.items.is_empty() {
-        commands.push(Command::RemoveItems {
-            items: s.items.clone(),
-        });
-    }
-    if !commands.is_empty() {
-        e.edit("Delete", commands);
+    let t = e.timeline.get_untracked();
+    let captions = e.captions.get_untracked();
+    if let Some(removal) = crate::remove::plan(&s, &t, &captions, leave_gap) {
+        e.edit("Delete", removal.commands);
         e.selection.set(Selection::default());
     }
 }

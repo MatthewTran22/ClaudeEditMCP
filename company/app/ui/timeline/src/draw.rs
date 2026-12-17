@@ -278,15 +278,11 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
     let rows = f.scene.rows_of(lane) as f64;
     let row_height = height / rows;
     let blocks: Vec<&Block> = f.scene.visible(lane, from, to).collect();
-    // Captions closer than 48 px on average give way to one quiet band.
+    // Captions closer than 48 px on average give way to one quiet band (decided in `scene`, which
+    // the mouse asks too).
     let band = lane == LaneKind::Captions
-        && !blocks.is_empty()
-        && blocks
-            .iter()
-            .map(|b| (b.to - b.from) * f.view.pixels_per_frame)
-            .sum::<f64>()
-            / (blocks.len() as f64)
-            < 48.0;
+        && f.scene
+            .captions_are_a_band(from, to, f.view.pixels_per_frame);
     for block in blocks {
         let x0 = f.view.x_of(block.from);
         let x1 = f.view.x_of(block.to);
@@ -298,20 +294,25 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
         if x1 < 0.0 || x0 > width {
             continue;
         }
+        let chosen = is_chosen(f.selection, block)
+            || f.selection.whole == Some(editor_ui_state::Whole::Lane(lane));
         if w < 3.0 && block.kind != Kind::Raw {
-            // Too thin to read: a mark in the colour of its kind.
-            ctx.set_fill_style_str(colors.get(match block.kind {
-                Kind::Caption => "--words-quiet",
-                Kind::Text => "--words",
-                Kind::Image => "--image",
-                Kind::Sound => "--sound",
-                Kind::Effect => "--effect",
-                _ => "--video",
+            // Too thin to read: a mark in the colour of its kind, or in the colour of a choice.
+            ctx.set_fill_style_str(colors.get(if chosen {
+                "--select"
+            } else {
+                match block.kind {
+                    Kind::Caption => "--words-quiet",
+                    Kind::Text => "--words",
+                    Kind::Image => "--image",
+                    Kind::Sound => "--sound",
+                    Kind::Effect => "--effect",
+                    _ => "--video",
+                }
             }));
             ctx.fill_rect(x0, y, w.max(1.0), h);
             continue;
         }
-        let chosen = is_chosen(f.selection, block);
         let dim = block.kind == Kind::Raw;
         ctx.set_global_alpha(if dim { 0.55 } else { 1.0 });
         match block.kind {
@@ -332,8 +333,12 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                 );
             }
             Kind::Caption if band => {
-                ctx.set_global_alpha(0.6);
-                ctx.set_fill_style_str(colors.get("--words-quiet"));
+                ctx.set_global_alpha(if chosen { 1.0 } else { 0.6 });
+                ctx.set_fill_style_str(colors.get(if chosen {
+                    "--select"
+                } else {
+                    "--words-quiet"
+                }));
                 ctx.fill_rect(x0, y + h / 2.0 - 4.0, w.max(1.0), 8.0);
             }
             Kind::Caption | Kind::Text => {
@@ -385,7 +390,8 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                 },
             );
         }
-        if chosen {
+        // A band of captions shows a choice by its colour; its pieces are too small for an outline.
+        if chosen && !(band && block.kind == Kind::Caption) {
             outline(&ctx, &colors, x0, y, w, h);
         }
     }
@@ -412,7 +418,10 @@ fn is_chosen(selection: &Selection, block: &Block) -> bool {
         Target::Clip(id) => selection.clips.contains(id),
         Target::Item(id) => selection.items.contains(id),
         Target::Stretch(id) => selection.slice == Some(*id),
-        _ => false,
+        Target::Caption(clip, first, _) => selection
+            .caption
+            .is_some_and(|(c, f, _)| c == *clip && f == *first),
+        Target::Raw(index) => selection.whole == Some(editor_ui_state::Whole::Raw(*index)),
     }
 }
 

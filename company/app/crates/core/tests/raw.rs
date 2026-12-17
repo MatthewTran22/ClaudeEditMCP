@@ -344,3 +344,77 @@ fn removing_a_file_counts_and_takes_its_raw_footage() {
     );
     assert!(raw(&project).is_empty());
 }
+
+fn undone(project: &Project, before: &Project) -> Project {
+    let mut back = project.clone();
+    play(&mut back, &reversed(&compare(before, project)));
+    back
+}
+
+#[test]
+fn raw_footage_can_be_taken_off_from_the_start_the_end_or_the_middle() {
+    let (mut project, media) = raw_stream();
+    let before = project.clone();
+    let remove = |project: &mut Project, from: f64, to: f64| {
+        try_it(
+            project,
+            Command::RemoveRaw {
+                timeline: T,
+                media,
+                span: span(from, to),
+            },
+        )
+    };
+    // The middle splits the part; the recording and the reel are not touched.
+    remove(&mut project, 1000.0, 2000.0).unwrap();
+    assert_eq!(
+        raw(&project),
+        vec![
+            RawPart {
+                media,
+                span: span(0.0, 1000.0)
+            },
+            RawPart {
+                media,
+                span: span(2000.0, 9060.0)
+            }
+        ]
+    );
+    assert_eq!(project.media, before.media);
+    assert_eq!(length(&project), Frames::ZERO);
+    // A stretch over both parts and the gap between them shortens each.
+    remove(&mut project, 900.0, 2100.0).unwrap();
+    assert_eq!(raw(&project)[0].span, span(0.0, 900.0));
+    assert_eq!(raw(&project)[1].span, span(2100.0, 9060.0));
+    // The start and the end, then a whole part.
+    remove(&mut project, 0.0, 100.0).unwrap();
+    remove(&mut project, 9000.0, 9060.0).unwrap();
+    assert_eq!(raw(&project)[0].span, span(100.0, 900.0));
+    assert_eq!(raw(&project)[1].span, span(2100.0, 9000.0));
+    remove(&mut project, 0.0, 1000.0).unwrap();
+    assert_eq!(raw(&project).len(), 1);
+    // Nothing there is refused, and changes nothing.
+    let same = project.clone();
+    assert_eq!(
+        remove(&mut project, 1000.0, 2000.0).unwrap_err().code,
+        "no_raw_there"
+    );
+    assert_eq!(project, same);
+}
+
+#[test]
+fn taking_raw_footage_off_is_one_step_that_can_be_undone() {
+    let (mut project, media) = raw_stream();
+    let before = project.clone();
+    try_it(
+        &mut project,
+        Command::RemoveRaw {
+            timeline: T,
+            media,
+            span: span(0.0, 9060.0),
+        },
+    )
+    .unwrap();
+    assert!(raw(&project).is_empty());
+    assert_eq!(undone(&project, &before), before);
+}

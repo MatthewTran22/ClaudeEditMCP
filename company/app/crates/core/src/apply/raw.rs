@@ -46,6 +46,41 @@ impl Edit<'_> {
         Ok(())
     }
 
+    /// Takes `cut` of a recording off the raw footage. Parts that lie wholly inside it go; one that
+    /// sticks out on one side is shortened; one that sticks out on both sides is split in two.
+    pub(super) fn remove_raw(&mut self, media: MediaId, cut: Span) -> Outcome {
+        let mut left = Vec::with_capacity(self.t.raw.len() + 1);
+        let mut touched = false;
+        for part in self.t.raw.iter().cloned() {
+            let (from, to) = (part.span.from, part.span.to);
+            if part.media != media || part.is_used_up() || cut.to <= from || cut.from >= to {
+                left.push(part);
+                continue;
+            }
+            touched = true;
+            if cut.from > from {
+                left.push(RawPart {
+                    media,
+                    span: Span { from, to: cut.from },
+                });
+            }
+            if cut.to < to {
+                left.push(RawPart {
+                    media,
+                    span: Span { from: cut.to, to },
+                });
+            }
+        }
+        if !touched {
+            return Err(refused(
+                "no_raw_there",
+                "There is no raw footage of that file in that stretch.",
+            ));
+        }
+        self.t.raw = left;
+        Ok(())
+    }
+
     pub(super) fn make_raw(&mut self, clips: &[ClipId]) -> Outcome {
         let mut parts = Vec::new();
         for id in clips {

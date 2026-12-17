@@ -102,6 +102,13 @@ pub struct Editor {
     pub put_in_front: RwSignal<Option<(Option<SliceId>, u64)>>,
 }
 
+/// Everything on a lane, or all of one part of the raw footage (its index in `Timeline::raw`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whole {
+    Lane(LaneKind),
+    Raw(usize),
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selection {
     pub clips: Vec<ClipId>,
@@ -116,6 +123,8 @@ pub struct Selection {
     pub raw: Option<(MediaId, Span)>,
     /// A stretch in the thin line above Main. Its clips are in `clips` too.
     pub slice: Option<SliceId>,
+    /// A whole lane or the whole raw part, chosen by its name or by a click on the raw footage.
+    pub whole: Option<Whole>,
     /// The overlay or text has the arrow keys, because it was clicked in the preview.
     pub in_preview: bool,
 }

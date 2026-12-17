@@ -5,6 +5,7 @@
 //! handles, snapping lines, the aim point and typing in place on the picture, Add to edit in the source
 //! view, "Play changes", the two pictures at a cut, Claude's "Close" after a failed step.
 
+mod caption;
 mod kit;
 mod panel;
 mod preview;

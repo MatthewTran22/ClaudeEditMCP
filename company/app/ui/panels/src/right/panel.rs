@@ -88,6 +88,8 @@ fn Details() -> impl IntoView {
                 if clips > 0 { view! { <ClipDetails/> }.into_any() }
                 else if !s.cuts.is_empty() { view! { <CutDetails/> }.into_any() }
                 else if let Some(item) = s.items.first().copied() { view! { <ItemDetails item=item/> }.into_any() }
+                else if s.caption.is_some() { view! { <super::caption::CaptionDetails/> }.into_any() }
+                else if let Some(whole) = s.whole { view! { <super::caption::WholeDetails whole=whole/> }.into_any() }
                 else { view! { <EditDetails/> }.into_any() }
             }}
         </div>
