@@ -16,7 +16,7 @@ use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     CLOSED_NEW_SECRET, CLOSED_REPLACED, FromApp, FromBridge, LARGEST_ANSWER, LARGEST_MESSAGE,
-    Leaving, NewLink, NewPerson, NewSecret, Outcome, PROTOCOL,
+    Leaving, NewLink, NewPerson, NewSecret, Outcome, PROTOCOL, PermitJob,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -211,9 +211,9 @@ impl Helper {
     }
 
     /// None when the bridge did not answer.
-    async fn ask_permit(&self, jobs: Vec<String>) -> Option<PermitAnswer> {
+    async fn ask_permit(&self, jobs: Vec<PermitJob>) -> Option<PermitAnswer> {
         let (tell, told) = oneshot::channel();
-        lock(&self.permits).insert(jobs.clone(), tell);
+        lock(&self.permits).insert(jobs.iter().map(|j| j.job.clone()).collect(), tell);
         self.send(FromApp::Permit { jobs });
         tokio::time::timeout(Duration::from_secs(20), told)
             .await
@@ -311,7 +311,18 @@ impl Helper {
 
     fn hear(self: &Arc<Self>, message: FromBridge) {
         match message {
-            FromBridge::Welcome { credits, .. } => println!("Connected. Credits left: {credits}"),
+            FromBridge::Welcome {
+                access_until,
+                free_left,
+                ..
+            } => println!(
+                "Connected. {}. Free videos left: {free_left}.",
+                if access_until.is_some() {
+                    "There is access"
+                } else {
+                    "There is no access"
+                }
+            ),
             FromBridge::UpdateNeeded { message, .. } => println!("{message}"),
             FromBridge::PermitAnswer {
                 jobs,

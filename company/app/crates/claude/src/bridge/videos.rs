@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use protocol::{FromApp, Outcome, Part};
+use protocol::{FromApp, Outcome, Part, PermitJob};
 use tokio::runtime::Handle;
 
 use super::lab::{Reply, Trouble};
@@ -71,7 +71,7 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
         });
     }
     let outcome = match &answer.receipt.outcome {
-        crate::Outcome::Failed(problem) if problem.code == "no_credits" => Outcome::NoCredits,
+        crate::Outcome::Failed(problem) if problem.code == "no_access" => Outcome::NoAccess,
         crate::Outcome::Failed(_) => Outcome::Failed,
         _ => Outcome::Worked,
     };
@@ -141,7 +141,7 @@ struct Permit {
 }
 
 impl door::Permit for Permit {
-    fn ask(&self, videos: &[String]) -> Result<Vec<String>, String> {
+    fn ask(&self, videos: &[door::Wanted]) -> Result<Vec<String>, String> {
         let folder = self
             .helper
             .settings
@@ -153,12 +153,22 @@ impl door::Permit for Permit {
             .folder()
             .to_string_lossy()
             .to_string();
-        // Written down before the permit is asked for, so a crash cannot lose a credit.
-        let added = lock(&self.helper.store).add(&folder, videos);
+        // Written down before the permit is asked for, so a crash cannot lose a video.
+        let names: Vec<String> = videos.iter().map(|v| v.name.clone()).collect();
+        let added = lock(&self.helper.store).add(&folder, &names);
         let jobs = added
             .map_err(|e| format!("Nothing was made, because the disk could not be written: {e}"))?;
         let ids: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
-        match self.handle.block_on(self.helper.ask_permit(ids.clone())) {
+        // The bridge knows a video by what it is made of, so a renamed copy is not a new video.
+        let wanted = jobs
+            .iter()
+            .zip(videos)
+            .map(|(j, v)| PermitJob {
+                job: j.id.clone(),
+                edit: v.edit.clone(),
+            })
+            .collect();
+        match self.handle.block_on(self.helper.ask_permit(wanted)) {
             None => {
                 // It may have been given just before the connection dropped, so say that it is not used.
                 jobs.iter()

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// How many paid clips we remember, so that changing one stays free while it is being made again
-const PAID_KEPT: usize = 20;
+/// How many finished clips we remember, so that making one again stays the same video while it is being made again
+const COUNTED_KEPT: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Secrets {
@@ -23,7 +23,9 @@ pub enum Stage {
     Made,
     /// Not finished, and the bridge has not confirmed it yet
     Failed,
-    Paid,
+    /// Finished and confirmed by the bridge
+    #[serde(alias = "Paid")]
+    Counted,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,7 +109,7 @@ impl Store {
         &self.jobs
     }
 
-    /// Written down before the permit is asked for, so a crash cannot lose a credit.
+    /// Written down before the permit is asked for, so a crash cannot lose a video.
     pub fn add(&mut self, folder: &str, clips: &[String]) -> Result<Vec<Job>> {
         let new: Vec<Job> = clips
             .iter()
@@ -140,13 +142,17 @@ impl Store {
     pub fn settled(&mut self, id: &str) -> Result<()> {
         match self.jobs.iter().find(|j| j.id == id).map(|j| j.stage) {
             Some(Stage::Made) => {
-                let paid = self.jobs.iter().filter(|j| j.stage == Stage::Paid).count();
-                if paid >= PAID_KEPT
-                    && let Some(oldest) = self.jobs.iter().position(|j| j.stage == Stage::Paid)
+                let counted = self
+                    .jobs
+                    .iter()
+                    .filter(|j| j.stage == Stage::Counted)
+                    .count();
+                if counted >= COUNTED_KEPT
+                    && let Some(oldest) = self.jobs.iter().position(|j| j.stage == Stage::Counted)
                 {
                     self.jobs.remove(oldest);
                 }
-                self.set(id, Stage::Paid)
+                self.set(id, Stage::Counted)
             }
             Some(Stage::Failed) => self.remove(id),
             _ => Ok(()),

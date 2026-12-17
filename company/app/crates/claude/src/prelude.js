@@ -22,7 +22,8 @@
   const log = (...a) => void run("log", a.map(show).join(" "));
   const methods = ["add", "cut", "bring_back", "remove", "move", "trim", "split", "freeze", "speed", "volume", "sound_early", "fade", "reframe", "shorten_pauses",
     "zoom", "flash", "shake", "black", "grey", "cover", "text", "sound", "music", "place", "captions", "settings", "hide_words",
-    "check", "export", "clips", "items", "rename"];
+    "check", "export", "clips", "items", "rename",
+    "slices", "keep", "drop", "good", "open_again", "order", "show", "look"];
   const timeline = (name, opts) => {
     const made = run("timeline", name, opts ?? {});
     const t = { id: made.id, name: made.name, toString: () => made.id };
@@ -36,6 +37,7 @@
   globalThis.Date = function () { noClock(); };
   Object.assign(globalThis, {
     project: () => run("project"),
+    guide: (topic) => run("guide", topic),
     outline: (m, o) => run("outline", id(m), o ?? {}),
     words: (m, a, b) => run("words", id(m), a, b),
     find: (m, p, o) => run("find", id(m), p, o ?? {}),

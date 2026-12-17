@@ -1,5 +1,6 @@
 //! The small files Claude's side keeps in `<home>/claude`: who may connect, limits, and the receipts.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 
@@ -11,6 +12,8 @@ use crate::Receipt;
 const CONNECTIONS: &str = "connections.json";
 const SETTINGS: &str = "settings.json";
 const RECEIPTS: &str = "receipts.jsonl";
+/// In the project's own folder, so a new chat tomorrow still knows what was read.
+const READ: &str = "claude-read.json";
 /// The program `editor-do` reads this to find the running app.
 pub const ENDPOINT: &str = "endpoint.json";
 
@@ -103,6 +106,51 @@ pub fn recent_changes(folder: &Path) -> Vec<(u64, usize)> {
         .filter(|r| r.time >= hour_ago && r.outcome == crate::receipt::Outcome::Changed)
         .map(|r| (r.time, r.commands.len()))
         .collect()
+}
+
+/// For each file (by number): the stretches of it, in seconds, that Claude has read with `words`.
+/// Sorted and apart from each other.
+pub type Reads = BTreeMap<u32, Vec<(f64, f64)>>;
+
+pub fn read_reads(project: &Path) -> Reads {
+    read(&project.join(READ)).unwrap_or_default()
+}
+
+pub fn write_reads(project: &Path, reads: &Reads) {
+    write(&project.join(READ), reads);
+}
+
+/// Remembers a stretch, joining it to the ones it touches.
+pub fn add_read(reads: &mut Reads, media: u32, from: f64, to: f64) {
+    let stretches = reads.entry(media).or_default();
+    stretches.push((from, to));
+    stretches.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut joined: Vec<(f64, f64)> = Vec::new();
+    for (a, b) in stretches.drain(..) {
+        match joined.last_mut() {
+            // A second apart is one stretch: the words of two calls never meet exactly.
+            Some(last) if a <= last.1 + 1.0 => last.1 = last.1.max(b),
+            _ => joined.push((a, b)),
+        }
+    }
+    *stretches = joined;
+}
+
+/// What of a file of this length has not been read, leaving out gaps too small to hide a moment.
+pub fn not_read(reads: &Reads, media: u32, length: f64) -> Vec<(f64, f64)> {
+    const SMALLEST: f64 = 60.0;
+    let mut gaps = Vec::new();
+    let mut at = 0.0;
+    for (a, b) in reads.get(&media).into_iter().flatten() {
+        if *a - at >= SMALLEST {
+            gaps.push((at, *a));
+        }
+        at = at.max(*b);
+    }
+    if length - at >= SMALLEST {
+        gaps.push((at, length));
+    }
+    gaps
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {

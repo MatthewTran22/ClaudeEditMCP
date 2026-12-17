@@ -136,7 +136,8 @@ fn off_until_set_up_then_runs_calls_and_asks_for_a_permit() {
     speak
         .send(FromBridge::Welcome {
             person: "p1".into(),
-            credits: 3,
+            access_until: None,
+            free_left: 1,
         })
         .expect("send");
 
@@ -195,7 +196,7 @@ fn off_until_set_up_then_runs_calls_and_asks_for_a_permit() {
     };
     assert_eq!((id, outcome), (2, Outcome::Worked));
 
-    // A video: the door asks for a permit first, and without credits nothing is changed.
+    // A video: the door asks for a permit first, and without access nothing is changed.
     let step = lab.engine.open().desk.now().step;
     let script = format!(
         r#"const t = timeline("Web"); t.add("m{first}", {{from: "and we are fine", to: "we are fine"}}); t.export({{name: "Web"}}); return 1"#
@@ -211,20 +212,23 @@ fn off_until_set_up_then_runs_calls_and_asks_for_a_permit() {
         panic!("a permit is asked for")
     };
     assert_eq!(jobs.len(), 1);
+    assert!(
+        !jobs[0].edit.is_empty(),
+        "the bridge needs to know the edit"
+    );
     speak
         .send(FromBridge::PermitAnswer {
-            jobs,
+            jobs: jobs.into_iter().map(|j| j.job).collect(),
             allowed: false,
-            credits: 0,
-            message: "You have no credits left.".into(),
+            message: "The free video of this account is used and there is no access.".into(),
         })
         .expect("send");
     let FromApp::Result { id, outcome, parts } = next(&mut heard, &runtime) else {
         panic!("a result")
     };
-    assert_eq!((id, outcome), (3, Outcome::NoCredits));
+    assert_eq!((id, outcome), (3, Outcome::NoAccess));
     assert!(
-        matches!(&parts[0], Part::Text { text } if text.contains("no credits")),
+        matches!(&parts[0], Part::Text { text } if text.contains("no access")),
         "{parts:?}"
     );
     assert_eq!(

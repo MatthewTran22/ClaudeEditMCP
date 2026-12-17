@@ -29,15 +29,18 @@ pub enum Post {
     Export {
         timeline: TimelineId,
         name: String,
+        /// 1080p on the short side, unless the person asked for the recording's own size.
+        size: editor_messages::ExportSize,
     },
     /// Moments to look at, as one sheet of small pictures.
-    Look {
-        shots: Vec<Shot>,
+    Look { shots: Vec<Shot> },
+    /// Put a slice (or the whole edit) in front of the person, and wait until it can be played.
+    Show {
+        timeline: TimelineId,
+        slice: Option<editor_core::SliceId>,
     },
     /// Wait until a job named by an earlier script is over.
-    Wait {
-        job: u32,
-    },
+    Wait { job: u32 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +78,10 @@ pub struct Session {
     pub log: Vec<String>,
     /// The script called `undo()`: the door takes back Claude's last step once it ends.
     pub undo_wanted: bool,
+    /// What was read with `words` in this project, before and during this script.
+    pub reads: crate::store::Reads,
+    /// `reads` has grown: the door writes it down.
+    pub reads_grew: bool,
 }
 
 /// One script may not make more changes than this, or more edits. A loop that never stops would fill the
@@ -105,6 +112,8 @@ impl Session {
             title: String::new(),
             log: Vec::new(),
             undo_wanted: false,
+            reads: crate::store::read_reads(engine.open().desk.folder()),
+            reads_grew: false,
         }
     }
 
@@ -159,6 +168,7 @@ impl Session {
             "outline" => self.outline(media_id(arg(0))?, arg(1)),
             "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2)),
             "find" => self.find_text(media_id(arg(0))?, arg(1), arg(2)),
+            "guide" => crate::help::guide(arg(0)),
             "sounds" => Ok(self.sounds(arg(0))),
             "history" => Ok(self.history()),
             "jobs" => Ok(self.jobs()),
@@ -370,6 +380,9 @@ impl Session {
         }
         out.push("edits:".into());
         out.extend(edits);
+        out.extend(self.slices_in_project());
+        out.extend(self.watching_line());
+        out.extend(self.next_line());
         json!(out)
     }
 
@@ -513,6 +526,14 @@ impl Session {
             ));
         }
         self.need_words(id, from, to)?;
+        let length = self.media(id)?.kind.length().unwrap_or(to);
+        crate::store::add_read(
+            &mut self.reads,
+            id.0,
+            from.seconds(),
+            to.min(length).seconds(),
+        );
+        self.reads_grew = true;
         let words = self.all_words(id)?;
         let a = words.partition_point(|w| w.start < from);
         let b = words.partition_point(|w| w.start < to);

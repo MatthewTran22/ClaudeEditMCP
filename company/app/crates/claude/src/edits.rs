@@ -209,13 +209,26 @@ impl Session {
                     .and_then(Value::as_str)
                     .unwrap_or(&t.name)
                     .to_string();
+                let size = match arg(0).get("size").and_then(Value::as_str) {
+                    None | Some("1080p") => editor_messages::ExportSize::P1080,
+                    Some("source") => editor_messages::ExportSize::SameAsVideo,
+                    Some(other) => {
+                        return Err(bad(format!(
+                            "size \"{other}\" is not known. Leave it out for 1080p, or size:\"source\" for the recording's own size."
+                        )));
+                    }
+                };
                 self.post.push(Post::Export {
                     timeline: tid,
                     name,
+                    size,
                 });
                 Ok(json!(
                     "The video is made after this script is saved. The answer names the job."
                 ))
+            }
+            "slices" | "keep" | "drop" | "good" | "open_again" | "order" | "show" | "look" => {
+                self.slice_call(method, tid, args)
             }
             "clips" => self.clips_text(tid),
             "items" => self.items_text(tid),
@@ -544,8 +557,23 @@ impl Session {
             InsertAt::End
         };
         let before = t.main.len();
+        // Into a slice: with no from and to, the moment is where the slice says it is.
+        let slice = match o.get("slice") {
+            Some(v) => Some(self.slice_for_add(&t, m, v, o.get("from").is_some())?),
+            None => None,
+        };
+        let own_span = match (&slice, o.get("from"), o.get("to")) {
+            (Some(s), None, None) => s.source.map(|(_, span)| span),
+            _ => None,
+        };
         let span = match media.kind {
-            editor_core::MediaKind::Video { length, .. } => self.moment(m, length, o)?,
+            editor_core::MediaKind::Video { length, .. } => match own_span {
+                Some(span) => Span {
+                    from: span.from.max(Ticks::ZERO),
+                    to: span.to.min(length),
+                },
+                None => self.moment(m, length, o)?,
+            },
             editor_core::MediaKind::Image { .. } | editor_core::MediaKind::Loop { .. } => Span {
                 from: Ticks::ZERO,
                 to: Ticks::from_seconds(seconds(o, "for").unwrap_or(3.0)),
@@ -564,7 +592,9 @@ impl Session {
                 span,
             }],
             at,
+            slice: slice.as_ref().map(|s| s.id),
         })?;
+        // Core's Insert makes an idea or kept slice a draft by itself.
         let first = *made
             .clips
             .first()
@@ -637,10 +667,56 @@ impl Session {
             "length": format!("{length:.1}s"),
             "heard": heard,
         });
+        if let Some(s) = &slice {
+            out["slice"] = json!(format!("s{}", s.id.0));
+        }
         if !warn.is_empty() {
             out["warn"] = json!(warn);
         }
         Ok(out)
+    }
+
+    /// The slice that `t.add(m, {slice})` puts footage in. A dropped one must be kept again first.
+    fn slice_for_add(
+        &self,
+        t: &Timeline,
+        m: editor_core::MediaId,
+        v: &Value,
+        has_span: bool,
+    ) -> Res<editor_core::Slice> {
+        let id = crate::slices::slice_id(v)?;
+        let s = t.slice(id).ok_or_else(|| {
+            refused(
+                "no_such_slice",
+                format!(
+                    "There is no slice s{} in {}. t.slices() lists them.",
+                    id.0, t.name
+                ),
+            )
+        })?;
+        if s.state == editor_core::SliceState::Dropped {
+            return Err(refused(
+                "slice_dropped",
+                format!(
+                    "{} is dropped. t.keep(\"s{}\") first, if the person wants it.",
+                    crate::slices::named(s),
+                    id.0
+                ),
+            ));
+        }
+        if let Some((source, _)) = s.source
+            && source != m
+            && !has_span
+        {
+            return Err(bad(format!(
+                "{} comes from m{}, not m{}. Use m{}, or give from and to.",
+                crate::slices::named(s),
+                source.0,
+                m.0,
+                source.0
+            )));
+        }
+        Ok(s.clone())
     }
 
     /// Every clip that `add` made, switched off or not: from the first one, as many as the edit has grown by.
@@ -663,7 +739,12 @@ impl Session {
     }
 
     /// The stretch of the file for `add`: words or times for `from` and `to`, moved to word edges.
-    fn moment(&mut self, m: editor_core::MediaId, length: Ticks, o: &Value) -> Res<Span> {
+    pub(crate) fn moment(
+        &mut self,
+        m: editor_core::MediaId,
+        length: Ticks,
+        o: &Value,
+    ) -> Res<Span> {
         let (from, to) = (o.get("from"), o.get("to"));
         let (Some(from), Some(to)) = (from, to) else {
             return Err(bad(
@@ -781,7 +862,11 @@ impl Session {
     }
 
     /// "Starts in the middle of a sentence", when a person would hear it as a cut.
-    fn start_end_warnings(&mut self, m: editor_core::MediaId, span: Span) -> Res<Vec<String>> {
+    pub(crate) fn start_end_warnings(
+        &mut self,
+        m: editor_core::MediaId,
+        span: Span,
+    ) -> Res<Vec<String>> {
         let words = self.all_words(m)?;
         let mut warn = Vec::new();
         let inside: Vec<&ShownWord> = words
@@ -1757,7 +1842,29 @@ impl Session {
     /// The small check: how long it is, what will be heard, and the few warnings that matter.
     fn check(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
-        let layout = lay_out(&t);
+        let whole = lay_out(&t);
+        // With a slice, only that slice is looked at, as if it were the whole edit.
+        let (layout, slice, offset) = match o.get("slice") {
+            None => (whole, None, Frames::ZERO),
+            Some(v) => {
+                let s = self.slice_of(&t, v)?;
+                let stretch = whole.slice(&t, s.id).ok_or_else(|| {
+                    bad(format!(
+                        "{} has no footage yet. Put the moment in with t.add(m, {{slice:\"s{}\"}}) first.",
+                        crate::slices::named(&s),
+                        s.id.0
+                    ))
+                })?;
+                let mut only = whole.clone();
+                only.clips.retain(|p| t.main[p.index].slice == Some(s.id));
+                only.items
+                    .retain(|p| p.from >= stretch.from && p.from < stretch.to);
+                only.joins.clear();
+                only.main_length = stretch.to;
+                only.length = stretch.to;
+                (only, Some(s), stretch.from)
+            }
+        };
         let rate = t.rate;
         let mut heard = String::new();
         let mut warnings: Vec<String> = Vec::new();
@@ -1833,7 +1940,10 @@ impl Session {
         warnings.extend(self.sound_edge_warnings(&t, &layout));
         warnings.extend(self.ending_warning(&t, &layout));
         // Something placed past the last clip makes the edit longer, with nothing to see or hear in the end.
-        if layout.main_length > Frames::ZERO && layout.length > layout.main_length + Frames(1) {
+        if slice.is_none()
+            && layout.main_length > Frames::ZERO
+            && layout.length > layout.main_length + Frames(1)
+        {
             let late: Vec<String> = layout
                 .items
                 .iter()
@@ -1849,7 +1959,8 @@ impl Session {
         warnings.extend(self.burnt_in_captions(&t, &layout));
         warnings.truncate(12);
         // Only the start and the end of every long piece, so the answer stays small. {full:true} gives it all.
-        if o.get("full").and_then(Value::as_bool) != Some(true) {
+        // A slice is short, and what is said in it is what must be judged: all of it, in full.
+        if slice.is_none() && o.get("full").and_then(Value::as_bool) != Some(true) {
             heard = heard
                 .split(" / ")
                 .map(|p| {
@@ -1878,15 +1989,28 @@ impl Session {
                 });
             }
         }
-        Ok(json!({
-            "length": format!("{} ({:.1}s)", on_clock(&t, layout.length), layout.length.seconds(rate)),
+        let length = layout.length - offset;
+        let mut out = json!({
+            "length": format!("{} ({:.1}s)", on_clock(&t, length), length.seconds(rate)),
             "pieces": layout.clips.len(),
             "heard": heard,
             // Always a list, so `if (w.length)` works. Empty means nothing to say.
             "warnings": warnings,
             "not_checked": "how it sounds and looks: use look() for pictures. How a line was delivered cannot be known from words.",
-        }))
+        });
+        if let Some(s) = &slice {
+            out["slice"] = json!(format!(
+                "{}, {}",
+                crate::slices::named(s),
+                state_word(s.state)
+            ));
+        }
+        Ok(out)
     }
+}
+
+fn state_word(state: editor_core::SliceState) -> &'static str {
+    crate::slices::state_word(state)
 }
 
 /// Does the sound go on across a cut? The words of a file can be off by a second or more, but the

@@ -1,7 +1,7 @@
 use editor_core::Refused;
 use serde::{Deserialize, Serialize};
 
-/// What the door writes down for every script, so that we can decide later what a credit should buy.
+/// What the door writes down for every script, so that we know what the app is used for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Receipt {
     /// Seconds since 1970.
@@ -27,7 +27,7 @@ pub struct Receipt {
     pub answer_length: usize,
 }
 
-/// Failed work must be easy to recognise: it will never cost credits.
+/// Failed work must be easy to recognise: it never uses up a free video.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Outcome {
     Changed,

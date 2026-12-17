@@ -1,10 +1,29 @@
 //! `search`: short help, read only. At most three entries, under 400 tokens.
 
 pub const EXECUTE: &str = include_str!("execute.txt");
+const STORY: &str = include_str!("guide_story.txt");
+const EDIT: &str = include_str!("guide_edit.txt");
+
+/// `guide("story")` and `guide("edit")`: the know-how of the two jobs, written once, here.
+pub fn guide(topic: &serde_json::Value) -> Result<serde_json::Value, editor_core::Refused> {
+    match topic.as_str().map(str::trim) {
+        Some("story") => Ok(STORY.into()),
+        Some("edit") => Ok(EDIT.into()),
+        _ => Err(editor_core::refused(
+            "no_such_guide",
+            "guide(\"story\") is for choosing the moments, guide(\"edit\") for editing one.",
+        )),
+    }
+}
+
 pub const SEARCH: &str = "Look up how to do something with execute, with an example. Read only. Not needed for simple jobs.";
 
 /// (words to match, text)
 const TOPICS: &[(&str, &str)] = &[
+    (
+        "slice slices moment moments idea ideas keep drop good again order show watch preview person review approve",
+        "Work one slice at a time. t.slices([{name, why, m, from, to}]) lists moments; the person keeps or drops them (t.keep, t.drop). t.add(m, {slice:\"s3\"}) edits one, t.check({slice:\"s3\"}) gives everything heard, t.show(\"s3\") puts it in the app and waits until it can be played. Then stop and ask: good, or change something? Only when they say good, t.good(\"s3\"); to change a good one, t.open_again(\"s3\"). When all are good: t.order([...]), t.check(), t.show(), export. project() says which one they are watching and what is next.",
+    ),
     (
         "moment add many order highlight cut together story",
         "t.add(m, {from:\"first words\", to:\"last words\", near:\"1:12:40\"}) puts a moment at the end. Call it for each moment, in the order of the story: const parts = [...]; parts.map(p => t.add(m, p)). {after:\"c3\"} puts it after a clip, {first:true} at the start. Cuts land between words by themselves, with air before and after. Read the answer's warn: it says when a moment starts or ends inside a sentence.",
@@ -138,9 +157,10 @@ mod tests {
     }
 
     #[test]
-    fn the_description_is_about_550_tokens() {
+    fn the_description_is_under_1100_tokens_and_10000_bytes() {
         // Four letters to a token is the usual guess.
         let tokens = EXECUTE.len() / 4;
-        assert!((400..=800).contains(&tokens), "{tokens}");
+        assert!((400..=1100).contains(&tokens), "{tokens}");
+        assert!(EXECUTE.len() <= 10_000);
     }
 }

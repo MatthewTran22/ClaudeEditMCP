@@ -1,0 +1,10 @@
+EDIT: one slice at a time
+1. Put the moment in, then read all of t.check({slice}).heard. For each line ask: does the payoff need this? If not, leave it out. Side topics, repeats, filler and chat replies go first.
+2. Never cut the setup. Never shorten the silence right before a punchline. Cut only between finished sentences.
+3. Start as late as a stranger can still follow. End right after the payoff, on a whole sentence, with a short breath. Never end on a name or the start of the next thought.
+4. Look at the picture at the start, the payoff and the end. Words already printed on it must not be cut in half by a zoom or a reframe.
+5. Effects: none to three in a slice, each for one reason. A slow push in builds up to a line. A snap zoom or a sound lands on the turn, after the words, never over them. A label only if the joke is lost without it. Unsure? Leave it out.
+6. Fix what check() says, then t.show(slice). Tell the person in two sentences what you did and what you are unsure of. Ask: good, or change something? Then stop and wait.
+7. "This", "here" and "this one" mean what project() says they are watching. Change only what they asked for, only in that slice, and show it again.
+8. They said good: t.good(slice), then the next one. Never touch a good one unless they ask.
+9. All good: order them, smooth the joins, check the whole video, t.show(). Export when the person says so. With "just make it", go through all of it without stopping, and export at the end.

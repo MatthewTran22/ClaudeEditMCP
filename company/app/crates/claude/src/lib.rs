@@ -1,8 +1,8 @@
 //! Everything for Claude. The editor does not know this crate; it only offers `editor_engine::Assistant`.
 //!
 //! Ways in (`mcp`, `cli`, `bridge`) only receive a script and say who sent it. They never run anything
-//! themselves: `door::run_script_as` is the one place where scripts run, and where a credit check
-//! can be added later.
+//! themselves: `door::run_script_as` is the one place where scripts run, and where access is
+//! checked before a video is made.
 
 mod bridge;
 pub mod cli;
@@ -13,6 +13,7 @@ mod host;
 mod mcp;
 mod receipt;
 mod sandbox;
+mod slices;
 mod store;
 
 use std::collections::HashMap;
@@ -128,12 +129,20 @@ impl Claude {
             .thread_name("claude")
             .build()
             .map_err(|e| refused("cannot_start", e.to_string()))?;
+        // After a restart an allowed Claude is still known. It must show in the window, where the person
+        // can remove it, before it has run a script.
+        let known = store::read_connections(&folder);
+        let first_state = if known.iter().any(|c| c.allowed) {
+            AssistantState::Connected
+        } else {
+            AssistantState::NotConnected
+        };
         let secret = format!("{:032x}", rand::random::<u128>());
         let claude = Claude {
             engine: engine.clone(),
-            state: Mutex::new(AssistantState::NotConnected),
+            state: Mutex::new(first_state),
             result: Mutex::new(None),
-            connections: Mutex::new(store::read_connections(&folder)),
+            connections: Mutex::new(known),
             answered: Condvar::new(),
             settings: Mutex::new(Settings::load(&folder)),
             abort: Arc::new(AtomicBool::new(false)),
@@ -336,3 +345,6 @@ impl Claude {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod slice_tests;

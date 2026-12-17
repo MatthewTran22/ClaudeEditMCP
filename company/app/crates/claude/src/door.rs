@@ -1,5 +1,5 @@
 //! The one door. Every script, from MCP, the command line or the bridge, goes through `run_script_as`.
-//! A credit check can be added here later, and nowhere else.
+//! The check for access before a video is made (`Permit`) is here, and nowhere else.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -40,12 +40,80 @@ impl Answer {
     }
 }
 
-/// Asked before a video is made, by a way in that has credits to look after. The bridge is one.
+/// Asked before a video is made, by a way in that looks after access. The bridge is one.
 pub trait Permit: Send + Sync {
-    /// One id for each name, in the same order. `Err` holds the sentence for Claude.
-    fn ask(&self, videos: &[String]) -> Result<Vec<String>, String>;
+    /// One id for each video, in the same order. `Err` holds the sentence for Claude.
+    fn ask(&self, videos: &[Wanted]) -> Result<Vec<String>, String>;
     /// How it ended, for these ids: true when the video was made. Called exactly once for every id that `ask` gave.
     fn done(&self, jobs: &[String], made: bool);
+}
+
+/// A video a script wants made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    pub name: String,
+    /// What it is made of, from `edit_fingerprint`. The same edit again is the same video.
+    pub edit: String,
+}
+
+/// What a video is made of, without any name or id: the same edit renamed, or a copy of it, gives the
+/// same fingerprint, so that making it again is not counted as a new video. A changed cut, effect,
+/// file or size gives a new one.
+pub fn edit_fingerprint(
+    project: &editor_core::Project,
+    t: &editor_core::Timeline,
+    size: ExportSize,
+) -> String {
+    use editor_core::{Anchor, ClipId, End, ItemId, TimelineId};
+    let mut t = t.clone();
+    // Ids become places, so a copy, whose ids are new, looks the same.
+    let place: std::collections::HashMap<ClipId, u32> = t
+        .main
+        .iter()
+        .enumerate()
+        .map(|(n, c)| (c.id, n as u32))
+        .collect();
+    let anchor = |a: &mut Anchor| {
+        if let Anchor::Moment { clip, .. } = a {
+            *clip = ClipId(place.get(clip).copied().unwrap_or(u32::MAX));
+        }
+    };
+    t.id = TimelineId(0);
+    t.name.clear();
+    t.slices.clear();
+    for (n, clip) in t.main.iter_mut().enumerate() {
+        clip.id = ClipId(n as u32);
+        clip.slice = None;
+        clip.by_hand.clear();
+    }
+    for (n, item) in t.items.iter_mut().enumerate() {
+        item.id = ItemId(n as u32);
+        item.by_hand.clear();
+        anchor(&mut item.start);
+        if let End::At(a) = &mut item.end {
+            anchor(a);
+        }
+    }
+    // The files themselves, and the spelling fixes that change the captions.
+    let mut files: Vec<_> = t
+        .main
+        .iter()
+        .filter_map(|c| c.media())
+        .chain(t.items.iter().flat_map(|i| i.what.media()))
+        .collect();
+    files.sort();
+    files.dedup();
+    let files: Vec<_> = files
+        .iter()
+        .filter_map(|id| project.media(*id))
+        .map(|m| (m.id, &m.fingerprint, &m.word_fixes))
+        .collect();
+    let text = serde_json::to_string(&(&t, files, size)).unwrap_or_default();
+    // FNV-1a: the same on every computer and in every version, unlike Rust's own hasher.
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 /// Who sends a script.
@@ -111,7 +179,7 @@ pub fn run_script_as(claude: &Claude, who: &Who, script: &str) -> Answer {
     let began = Instant::now();
     let mut report = Report::default();
     let result = admit_and_run(claude, who, script, began, &mut report);
-    // The credit was held, and the script ended without starting a video: let it go.
+    // A video was permitted, and the script ended without starting it: give the permit back.
     if result.is_err() {
         release(who, &mut report);
     }
@@ -193,8 +261,8 @@ struct Report {
     seconds_changed: f64,
     seconds_exported: f64,
     videos: u32,
-    /// The names the permit allowed, and the ids it gave for them, until a video starts or the script ends.
-    permitted: Vec<String>,
+    /// The videos the permit allowed, and the ids it gave for them, until a video starts or the script ends.
+    permitted: Vec<Wanted>,
     held: Vec<String>,
 }
 
@@ -261,6 +329,10 @@ fn admit_and_run(
         let session = Rc::try_unwrap(session)
             .map_err(|_| refused("internal", "The script did not end cleanly."))?
             .into_inner();
+        if session.reads_grew {
+            // Reading counts even when the script then fails: the person's words were still read.
+            crate::store::write_reads(open.desk.folder(), &session.reads);
+        }
         report.commands = session.commands.clone();
         report.seconds_read = session.seconds_read;
         let text = match ran {
@@ -291,15 +363,23 @@ fn admit_and_run(
             .collect::<String>()
             + &text;
         let changed = session.changed();
-        let wants_export: Vec<String> = session
+        let wants_export: Vec<Wanted> = session
             .post
             .iter()
             .filter_map(|p| {
-                if let Post::Export { name, .. } = p {
-                    Some(name.clone())
-                } else {
-                    None
-                }
+                let Post::Export {
+                    timeline,
+                    name,
+                    size,
+                } = p
+                else {
+                    return None;
+                };
+                let t = session.draft.project.timeline(*timeline)?;
+                Some(Wanted {
+                    name: name.clone(),
+                    edit: edit_fingerprint(&session.draft.project, t, *size),
+                })
             })
             .collect();
         if (changed || session.undo_wanted || !wants_export.is_empty()) && claude.is_paused() {
@@ -317,7 +397,7 @@ fn admit_and_run(
                 if let Some(permit) = &who.permit {
                     report.held = permit
                         .ask(&wants_export)
-                        .map_err(|sentence| refused("no_credits", sentence))?;
+                        .map_err(|sentence| refused("no_access", sentence))?;
                 }
                 report.permitted = wants_export.clone();
             }
@@ -579,7 +659,11 @@ fn after_saved(
     }
     for post in posts {
         match post {
-            Post::Export { timeline, name } => {
+            Post::Export {
+                timeline,
+                name,
+                size,
+            } => {
                 let length = open
                     .desk
                     .now()
@@ -595,8 +679,9 @@ fn after_saved(
                         .join("exports")
                         .to_string_lossy()
                         .to_string(),
-                    size: ExportSize::SameAsVideo,
+                    size: *size,
                     without_missing: false,
+                    stretch: None,
                 };
                 // The id that the permit gave to this video, matched by place, never by its name.
                 let jobs: Vec<String> = ids.next().into_iter().collect();
@@ -622,6 +707,9 @@ fn after_saved(
                 }
             }
             Post::Wait { job } => text.push_str(&follow_job(open, JobId(*job), began, &[], who)),
+            Post::Show { timeline, slice } => {
+                text.push_str(&crate::slices::show(claude, open, *timeline, *slice, began))
+            }
             Post::Look { .. } => {}
         }
     }

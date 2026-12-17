@@ -66,7 +66,7 @@ impl Lab {
 struct NoPermit;
 
 impl door::Permit for NoPermit {
-    fn ask(&self, _videos: &[String]) -> Result<Vec<String>, String> {
+    fn ask(&self, _videos: &[door::Wanted]) -> Result<Vec<String>, String> {
         Ok(Vec::new())
     }
     fn done(&self, _jobs: &[String], _made: bool) {}

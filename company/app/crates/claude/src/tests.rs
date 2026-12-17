@@ -11,7 +11,7 @@ use editor_core::{
 };
 use editor_engine::{Engine, NoWindow, Options as EngineOptions};
 use editor_media::Tools;
-use editor_messages::AssistantOrder;
+use editor_messages::{AssistantOrder, ExportSize};
 
 use crate::door::{self, Who};
 use crate::{Claude, Options, Outcome, start_with};
@@ -184,7 +184,7 @@ pub fn library(lab: &Lab) {
 }
 
 /// Scripts say "m1" for the first file; the first name in a new project is m2.
-fn run(lab: &Lab, script: &str) -> door::Answer {
+pub fn run(lab: &Lab, script: &str) -> door::Answer {
     let first = lab
         .engine
         .open()
@@ -1245,11 +1245,11 @@ struct Pretend {
 }
 
 impl door::Permit for Pretend {
-    fn ask(&self, videos: &[String]) -> Result<Vec<String>, String> {
+    fn ask(&self, videos: &[door::Wanted]) -> Result<Vec<String>, String> {
         let mut asked = crate::lock(&self.asked);
         let ids: Vec<String> = videos
             .iter()
-            .map(|v| format!("job{}-{v}", asked.len()))
+            .map(|v| format!("job{}-{}", asked.len(), v.name))
             .collect();
         asked.extend(ids.clone());
         Ok(ids)
@@ -1278,6 +1278,57 @@ fn all_settled_once(permit: &Pretend) {
     let mut wanted = asked.clone();
     wanted.sort();
     assert_eq!(settled, wanted, "asked {asked:?}");
+}
+
+/// The bridge counts a video by what it is made of: a renamed copy is the same video, a change is not.
+#[test]
+fn a_copy_of_an_edit_is_the_same_video_for_the_permit() {
+    let lab = lab("same_video");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let desk = lab.engine.open().desk;
+    let first = desk.now().project.media[0].id.0;
+    let script = format!(
+        r#"const t = timeline("V"); t.add("m{first}", {{from:"so the alarm goes off", to:"we are fine"}}); return 1"#
+    );
+    assert!(!run(&lab, &script).failed());
+    let original = desk.now().project.timelines[0].id;
+    desk.edit(
+        "Copy",
+        &[Command::CopyTimeline {
+            timeline: original,
+            name: "Another name".into(),
+        }],
+    )
+    .expect("the person copies it");
+    let project = desk.now().project;
+    let (a, b) = (&project.timelines[0], &project.timelines[1]);
+    assert_ne!(a.main[0].id, b.main[0].id, "a copy has its own ids");
+    let print = |t, size| door::edit_fingerprint(&project, t, size);
+    assert_eq!(print(a, ExportSize::P1080), print(b, ExportSize::P1080));
+    assert_ne!(
+        print(a, ExportSize::P1080),
+        print(a, ExportSize::SameAsVideo)
+    );
+
+    let copy = b.id;
+    let clip = b.main[0].id;
+    desk.edit(
+        "Quieter",
+        &[Command::ChangeClips {
+            clips: vec![clip],
+            to: editor_core::ClipChange {
+                volume: Some(50),
+                ..Default::default()
+            },
+        }],
+    )
+    .expect("the person changes the copy");
+    let project = desk.now().project;
+    let changed = project.timeline(copy).expect("copy");
+    assert_ne!(
+        door::edit_fingerprint(&project, &project.timelines[0], ExportSize::P1080),
+        door::edit_fingerprint(&project, changed, ExportSize::P1080)
+    );
 }
 
 #[test]

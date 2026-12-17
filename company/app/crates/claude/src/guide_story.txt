@@ -1,0 +1,8 @@
+STORY: choosing the moments
+1. Do not ask what you can assume. No length, place or mood given? Choose what suits the recording, say it in one line, go on.
+2. Go through the whole recording with words(), start to end, before you choose anything. The outline alone hides the best parts.
+3. A moment is a setup, a payoff (a laugh, a reveal, an answer, a fail) and a breath after it. A stranger who never saw the recording must get it. If it needs explaining, it is not a moment, or it starts too late.
+4. Watch for things that come back: the same joke, object, name or mistake. The second time is funnier. Keep both.
+5. List about half again as many as the video needs, with t.slices([...]). Name each the way a friend would ("the 80 nuggets order"), and give why in one line. Mark the ones you are unsure of: you read words, you cannot hear tone.
+6. Give the person the list in chat, best first, short. Ask which to keep, and whether a favourite is missing. Then stop and wait. If they said "just make it", choose yourself and go on.
+7. Order: open with one that is strong at once and needs no setup, so the first payoff comes within about 10 seconds. Mix long and short, loud and quiet. Put a returning joke after its first time. Keep one of the best for last, and end on a finished line.
