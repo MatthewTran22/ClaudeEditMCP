@@ -129,3 +129,11 @@ What people buy is videos edited through their own Claude. The app is the free h
 - Whatever happens, Claude's side can only run the editor's own commands on media the person added. It can never open other files, run programs, read the clipboard or see the screen. No command may take a file path.
 - The app shows when Claude is working, and has a Stop button.
 - Launch needs real sign-in, with one address for everybody and no secret in it.
+
+## Nothing from Claude's side can destroy anything (17 December)
+Assume a stranger is sending the commands.
+- The person's original files are only ever read. No part of the app changes, moves or deletes them, whoever asks.
+- Claude has no command that permanently deletes. Removing a clip, an edit or a finished video moves it to the project's own bin, kept 30 days, and only the person can empty it, in the app. The demo's delete command removes finished clips for good: do not copy that.
+- Every change from Claude is an undo step that survives closing the app, and "put everything back to before this Claude connected" is one click.
+- A new finished video never overwrites an older one.
+- Limits, so nobody can burn through credits or fill the disk: a cap on videos per hour that the person can raise, and a stop when the disk runs low.
