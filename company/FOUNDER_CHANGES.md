@@ -1,0 +1,75 @@
+# Founder's changes, 16 December 2026
+
+This file beats SPEC.md wherever they disagree. The founder tested a rough version on a 2 hour 31 minute stream, liked the clips, and changed the direction.
+
+## Skip for now
+- Accounts, sign-in, the cloud server, the website, Stripe, prices, usage limits, installers, code signing, updates. The app opens straight to the editor and works fully offline.
+- Do not leave half-built hooks for these. Keep the core separate from the window so they can be added later.
+
+## Must have: long videos
+- Built for long footage from the start: 2.5 hours must feel as quick as 2 minutes. No length limit.
+- Speech to text runs on this computer with Whisper, as in the demo. Nothing is sent anywhere by the app itself.
+
+## Must have: a person can do everything by hand
+- This is a real editor first. Claude is a fast pair of hands, not the only way in.
+- By hand: import, trim, split, move, delete, ripple delete, copy, paste, duplicate, undo, redo, zoom the timeline, change volume, edit captions, export.
+- The same piece of footage can be used more than once. This replaces the "each moment appears at most once" rule, so bringing back a cut and following the words need a design that allows it.
+
+## Must have: mixed media
+- Video (mp4, mov, mkv, webm), images (png, jpg, webp, and gif), and sound (mp3, wav, m4a).
+- Bring things in by dragging files in, picking them, or pasting. Pasting an image from the clipboard must work.
+- Several lanes: main video, overlay lanes above it for images and extra video (move, resize, fade, choose how long), text, and sound lanes with volume and fades.
+- Claude can place all of these too, and can see what is in the media list.
+
+## Must have: Claude through MCP
+- Claude works on the same project the person has open, live, and every Claude change is one undo step.
+- Learn from the demo's tools in editor/src: reading words in compact chunks, cutting by first and last words, searching, small picture sheets only when needed, slow work in the background, several finished clips from one long video.
+- Keep it cheap. Finding and cutting 5 clips from a 2.5 hour stream cost about 40,000 tokens on top of start-up. Do not go above that.
+
+## Known problems in the demo, to solve properly
+- Whisper hides silences inside words, so word times need checking against the sound.
+- Claude chooses by reading only. It cannot tell how a line was delivered.
+- Clips can open on leftover on-screen captions from the line before.
+
+## Speed goals, on this computer (RTX 3060, 20 threads)
+- Open a 2.5 hour project again: under 2 seconds.
+- Click anywhere on the timeline: picture within 150 ms.
+- Dragging, trimming and zooming the timeline: smooth at 60 frames a second with 1,000 clips.
+- Playing across cuts: no visible freeze.
+- First look at a new 2.5 hour video: playing and cutting work within 5 seconds, while words, sound waves and pictures fill in behind.
+- Memory under 1.5 GB for that project.
+
+## Look
+- The founder called the first demo's look "slopped" and wants it pleasing to the eye with the feel of a normal video editor, in the family of CapCut but not a copy of it.
+
+## Must have: edits that are fun to watch
+- Zooms with easing, aimed at a point, for drama and comedy: slow push-ins, snap zooms, holds.
+- Sound effects on their own lane, placed to the exact moment, with the talking turned down or up around them.
+- Animated text and images: pop, slide, shake, fade. Freeze frames, speed changes, and simple flash or shake effects.
+- All of it possible by hand and by Claude.
+- FIELD_NOTES.md, if it exists, holds what went wrong when Claude made a full highlight video with the demo. Treat it as requirements.
+
+## Must have: Claude's side is two tools, not many
+The founder's decision, after Cloudflare's "Code Mode". It replaces the tool list in SPEC.md section 7.
+- `search`: find what the editor can do, with short examples. `execute`: run a small script against the open project that can do many steps in one go: search words, choose, cut, place media, zoom, add sounds, check, export.
+- Why: cheaper for creators, and a reason to choose this editor. Measured on the 5 clip job in the demo: tool descriptions about 1,300 tokens, reading the stream about 25,000, and 12 rounds that each go over everything again. So the saving must come mostly from fewer rounds and from filtering inside the script, not from shorter descriptions.
+- The most common commands belong in the description of `execute`, so a simple job needs no search first.
+- Results are short by default. A script returns only what it asks for. Pictures only when asked.
+- A script runs in a sandbox inside the app: no files, no internet, no other programs, with time and memory limits. One script is one undo step, and if it fails halfway nothing is changed.
+- The app reads and writes the person's files. Claude chat itself cannot open them, so the script names media by its id in the project.
+- The same commands also work from a command line, for Claude Code and for testing.
+- Keep every command in one list that the window, the script and the command line all share.
+- company/TOOLS_TEST.md, if it exists, holds measured results of this approach against separate tools. Use them.
+
+## How it makes money (decided 17 December)
+- People use their own Claude, any plan including Free, through our MCP connection. There is no Claude chat inside the app, no Claude key of ours, and no place to paste a key.
+- Using Claude with the editor costs credits that people buy from us, the way Higgsfield sells credits, but for editing. Editing by hand is free.
+- The editor is meant to be open source. The connection to Claude and the credits are a separate, private part.
+- Later, not in this build: a small cloud server holds accounts and credits and is what Claude connects to. The app connects out to it, so nothing on a customer's computer is open to the internet. Only commands, words and small pictures pass through; the video stays on the computer.
+
+What that means for this build:
+- No accounts, credits or server yet. Claude reaches the app through a local MCP address, for testing.
+- Put everything for Claude (search, execute, the local MCP address) in its own crate that the open source editor does not depend on and builds without.
+- Every script from Claude goes through one door in that crate, where a credit check can be added later. Have it write down, for each script, what was done and how many seconds of video were read, changed and exported, so we can decide what a credit should buy.
+- A script that fails must be easy to recognise there, because failed work will never cost credits.
+- Cheap in tokens matters even more now: someone on Claude's Free plan has little to spend.
