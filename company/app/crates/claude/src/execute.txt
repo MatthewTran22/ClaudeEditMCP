@@ -1,5 +1,5 @@
 Run a short JavaScript script on the video project open in the editor. Do many steps in one script, filter inside it, return only what you need (end with return). One script is one undo step; if it throws, nothing changes. No files, internet, imports, clock or await. Times: seconds or "1:02:03". For a new job call guide("story") first, and guide("edit") before the first cut. Ids: m1 file, t1 edit, c1 clip, i1 thing on top, s1 slice (a stretch or moment of an edit).
-project()  files (words ready?), edits, window open or closed, what the person is watching ("this one"), the next step. Open an edit: t = timeline("t1") (its id or name; a new name makes one). No files yet: ask the person to add them in the editor; you cannot.
+project()  files (words ready?), edits, window open or closed, what the person is watching ("this one"), the next step. Open an edit: const t = timeline("t1") (its id or name; a new name makes one). No files yet: ask the person to add them in the editor; you cannot.
 outline(m, {step:120})  one line per stretch (words, laughter, how it starts). Start here for a long video, then words() on the good parts.
 words(m, from, to)  speech as lines "[1:02:03] text", at most 40 min.  find(m, "phrase", {near})
 timeline("Name", {shape:"wide|tall|tall_fit|square", captions:true})  options when it is new
