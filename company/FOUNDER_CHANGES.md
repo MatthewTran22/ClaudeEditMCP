@@ -197,3 +197,7 @@ An agent forgets everything when its job ends. So each person keeps notes in `co
 ## Do not disturb the main monitor (17 Dec 2026)
 
 The founder works on the main monitor, in VS Code. Tests run in a hidden browser. Any window that must be visible opens on the other monitor, the left one that is not primary (x from -2560 to 0), and never takes the focus. Go by position: Windows calls the primary one DISPLAY2. Nobody takes over the mouse or keyboard without the founder's yes.
+
+## The person can delete anything they see (17 December)
+
+Nothing on the screen is untouchable. Every thing drawn on the timeline (clips, captions, text, pictures, effects, music, sounds, raw footage, stretches) can be clicked, shows that it is chosen, and goes away with Delete, as one step that can be undone. A whole row can be emptied from its name. Captions can be edited and removed one by one or all at once. The person's original files are still never touched.
