@@ -178,3 +178,12 @@ Proposed to the founder, not built yet:
 ## The bridge runs on Vercel, serverless (17 Dec 2026)
 
 The founder wants the MCP server on Vercel for now, as a serverless architecture. The plan is VERCEL.md. Nothing goes online without the founder's yes.
+
+## One timeline: the reel on the left, raw footage on the right (17 Dec 2026)
+
+The founder corrected our picture of "slice by slice". It is not a list of moments to pick from. It means:
+- The recording lies on the timeline of the desktop app. Claude works through it from the start, one stretch at a time, for example minute 0 to 30.
+- What it has done is one highlight reel on the left, snipped together and playable as one video.
+- To the right of it, on the same timeline, is the rest of the raw footage that was not edited yet.
+- The person sees this in the real editor, watches the reel so far, asks for changes, and Claude goes on with the next stretch.
+This replaces the list of moments in SLICES.md as the main way of working, and needs the timeline screen that was on hold.

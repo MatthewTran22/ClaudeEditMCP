@@ -104,6 +104,7 @@ body { overflow: auto; }
 .simple .slice.after::after { bottom: -1px; }
 .simple .slice .grip { color: var(--text-3); cursor: grab; flex: none; }
 .simple .slice .number { width: 16px; color: var(--text-3); text-align: right; flex: none; }
+.simple .slice .still { width: 80px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; background: var(--rule); flex: none; }
 .simple .slice .info { flex: 1 1 200px; gap: 2px; }
 .simple .slice .name { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
 .simple .slice .why { color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }

@@ -1,7 +1,7 @@
 //! "Your video": the moments of the video in order, what the person can do with each, and the small
 //! player where one is watched. Nothing here ever starts playing by itself: only a press on Play does.
 
-use editor_core::{Command, Slice, SliceChange, SliceId, SliceState};
+use editor_core::{Command, Frames, MediaId, Slice, SliceChange, SliceId, SliceState, Span, Ticks};
 use editor_messages::{
     ExportOrder, ExportSize, Preview, PreviewState, Reply, Request, Watching, address,
 };
@@ -46,6 +46,19 @@ fn open(e: Editor, front: Front, target: Option<SliceId>, play: bool) {
     let round = front.round.get_untracked() + 1;
     front.round.set(round);
     let timeline = e.open_timeline.get_untracked();
+    if target.is_some_and(|id| uncut(e, id).is_some()) {
+        // The recording itself is shown. There is nothing to make.
+        let watching = Watching {
+            timeline,
+            slice: target,
+            at: Frames(0),
+            playing: false,
+        };
+        spawn_local(async move {
+            drop(ask(Request::Watching(watching)).await);
+        });
+        return;
+    }
     spawn_local(async move {
         let answer = ask(Request::Preview {
             timeline,
@@ -65,6 +78,14 @@ fn open(e: Editor, front: Front, target: Option<SliceId>, play: bool) {
             Err(problem) => front.failed.set(Some(problem.message)),
         }
     });
+}
+
+/// Where in the recording a moment is that nobody edited yet. None once it has clips of its own.
+fn uncut(e: Editor, id: SliceId) -> Option<(MediaId, Span)> {
+    e.timeline
+        .with(|t| t.slice(id).cloned())
+        .filter(|s| matches!(s.state, SliceState::Idea | SliceState::Kept))
+        .and_then(|s| s.source)
 }
 
 /// What is being watched and where it is stopped, for Claude's "this one". Sent when it changes, never
@@ -265,6 +286,8 @@ pub fn Watching() -> impl IntoView {
         _ => None,
     };
     let title = move || slice().map_or("The whole video".to_string(), |s| s.name);
+    // A memo, so that pressing Keep does not stop what is playing.
+    let raw = Memo::new(move |_| front.target.get().flatten().and_then(|id| uncut(e, id)));
     let section = NodeRef::<leptos::html::Section>::new();
     // Pressing Play on a row far down the page must bring the player into view.
     Effect::new(move |_| {
@@ -281,7 +304,9 @@ pub fn Watching() -> impl IntoView {
                 <button class="b box" on:click=move |_| { front.target.set(None); front.reply.set(None); front.not_yet.set(false) }><Picture icon=Icon::Close/>"Close"</button>
             </h2>
             <div class="body">
-                {move || match (front.failed.get(), shown.get()) {
+                {move || match raw.get() {
+                    Some((media, span)) => recording_box(front, media, span).into_any(),
+                    None => match (front.failed.get(), shown.get()) {
                     (Some(message), _) => view! {
                         <p class="problem"><Picture icon=Icon::Warning/><span>{crate::say::tidy_message(&message)}</span></p>
                     }.into_any(),
@@ -293,7 +318,17 @@ pub fn Watching() -> impl IntoView {
                         }.into_any(),
                         PreviewState::Ready => watch_box(e, front, p).into_any(),
                     },
+                    },
                 }}
+                {move || slice().filter(|s| s.state == SliceState::Idea).map(|s| {
+                    let dropped = s.clone();
+                    view! {
+                        <div class="actions">
+                            <button class="b box" on:click=move |_| set_state(e, &s, SliceState::Kept, "Keep")><Picture icon=Icon::Check/>"Keep"</button>
+                            <button class="b box" on:click=move |_| { set_state(e, &dropped, SliceState::Dropped, "Drop"); front.target.set(None) }>"Drop"</button>
+                        </div>
+                    }
+                })}
                 {move || slice().filter(|s| s.state == SliceState::Draft).map(|s| {
                     view! {
                         <div class="actions">
@@ -310,6 +345,48 @@ pub fn Watching() -> impl IntoView {
                 })}
             </div>
         </section>
+    }
+}
+
+/// A moment nobody edited yet, played from the recording itself. The browser stops at the end of it.
+fn recording_box(front: Front, media: MediaId, span: Span) -> impl IntoView {
+    let (from, to) = (span.from.seconds(), span.to.seconds());
+    let src = format!("{}#t={from:.2},{to:.2}", address::original(media));
+    let video = NodeRef::<leptos::html::Video>::new();
+    let broken = RwSignal::new(false);
+    view! {
+        <video
+            node_ref=video
+            controls=true
+            preload="auto"
+            src=src
+            on:error=move |_| broken.set(true)
+            on:canplay=move |_| {
+                // Play was pressed on the row.
+                if front.play_when_ready.get_untracked() {
+                    front.play_when_ready.set(false);
+                    if let Some(video) = video.get_untracked() {
+                        drop(video.play());
+                    }
+                }
+            }
+        ></video>
+        {move || broken.get().then(|| view! {
+            <p class="problem"><Picture icon=Icon::Warning/><span>"This recording cannot be played here."</span></p>
+        })}
+        <div class="actions">
+            <span class="dim grow">"Straight from your recording, not edited yet."</span>
+            <button
+                class="b box"
+                on:click=move |_| {
+                    if let Some(video) = video.get_untracked() {
+                        // Asking for the part again makes the browser stop at its end again.
+                        video.set_src(&format!("{}#t={from:.2},{to:.2}", address::original(media)));
+                        front.play_when_ready.set(true);
+                    }
+                }
+            ><Picture icon=Icon::Play/>"From the start"</button>
+        </div>
     }
 }
 
@@ -404,7 +481,8 @@ fn SliceRow(
     };
     // How far the preview of this one is, while it is the one in the player and still being made.
     let being_made = move || {
-        if front.target.get() != Some(Some(id)) {
+        // A moment that is not edited yet plays from the recording: nothing is made for it.
+        if front.target.get() != Some(Some(id)) || uncut(e, id).is_some() {
             return None;
         }
         let reply = front.reply.get();
@@ -424,13 +502,28 @@ fn SliceRow(
     let name = slice.name.clone();
     let (a, b) = (slice.clone(), slice.clone());
     let why_full = slice.why.clone();
+    // A picture from a little way in: the very first one is often still the scene before.
+    let picture = slice.source.map(|(media, span)| {
+        let at = Ticks(span.from.0 + (span.to.0 - span.from.0) / 3);
+        address::still(media, at, 160)
+    });
+    let watch_recording = {
+        let has_source = slice.source.is_some();
+        move || {
+            has_source.then(|| view! {
+            <button class="b box" title="Watch this part of your recording" on:click=move |_| open(e, front, Some(id), true)><Picture icon=Icon::Play/>"Play"</button>
+        })
+        }
+    };
     let buttons = match state {
         SliceState::Idea => view! {
+            {watch_recording()}
             <button class="b box" on:click=move |_| set_state(e, &a, SliceState::Kept, "Keep")><Picture icon=Icon::Check/>"Keep"</button>
             <button class="b box" on:click=move |_| set_state(e, &b, SliceState::Dropped, "Drop")>"Drop"</button>
         }
         .into_any(),
         SliceState::Kept => view! {
+            {watch_recording()}
             <button class="b box" title="Leave it out of the video. You can bring it back." on:click=move |_| set_state(e, &a, SliceState::Dropped, "Drop")>"Drop"</button>
         }
         .into_any(),
@@ -497,6 +590,7 @@ fn SliceRow(
         >
             <span class="grip"><Picture icon=Icon::Grip/></span>
             <span class="number num">{index + 1}</span>
+            {picture.map(|src| view! { <img class="still" src=src loading="lazy" alt="" draggable="false"/> })}
             <span class="info">
                 <span class="name" title=name.clone()>{name.clone()}</span>
                 {(!why_full.is_empty()).then(|| view! { <span class="why" title=why_full.clone()>{why_full.clone()}</span> })}
