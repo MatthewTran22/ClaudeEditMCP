@@ -91,13 +91,13 @@ impl Shared {
                     let words = captions(&now.project, &now.library, t, &layout);
                     let mut renderer =
                         Renderer::new(self.clone(), now.project.clone(), t.rate, w, h);
-                    let picture = renderer.draw(&layers_at(
-                        &now.project,
-                        t,
-                        &layout,
-                        &words,
-                        at.max(Frames::ZERO),
-                    ))?;
+                    // A file that is gone is left out of the picture: the person is told by whoever asked.
+                    let layers: Vec<_> =
+                        layers_at(&now.project, t, &layout, &words, at.max(Frames::ZERO))
+                            .into_iter()
+                            .filter(|l| !uses_missing_file(&now.project, l))
+                            .collect();
+                    let picture = renderer.draw_without_unreadable(&layers)?;
                     let file = work.join(format!("{i}.png"));
                     picture.save_png(&file).map_err(|e| {
                         refused("cannot_write", format!("Can't save a picture: {e}"))
@@ -140,6 +140,21 @@ impl Shared {
         ]);
         self.procs.run_ok(command)
     }
+}
+
+/// A layer drawn from a file that is not there any more, or is not the one that was added.
+fn uses_missing_file(project: &editor_core::Project, layer: &editor_core::layers::Layer) -> bool {
+    use editor_core::layers::Paint;
+    let (Paint::Image { media }
+    | Paint::Frozen { media, .. }
+    | Paint::Video { media, .. }
+    | Paint::Loop { media, .. }) = &layer.paint
+    else {
+        return false;
+    };
+    project.media(*media).is_some_and(|m| {
+        !std::path::Path::new(&m.path).exists() || crate::probe::content_changed(m)
+    })
 }
 
 /// "1:02:03.5", "2:03.5" or "3.5".

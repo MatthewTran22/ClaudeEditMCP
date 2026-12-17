@@ -35,6 +35,7 @@
   const noClock = () => { throw new Error("There is no clock or random number in a script. Use the times of the video."); };
   Math.random = noClock;
   globalThis.Date = function () { noClock(); };
+  try { Object.defineProperty(globalThis.performance, "now", { value: noClock }); } catch (e) { delete globalThis.performance; }
   Object.assign(globalThis, {
     project: () => run("project"),
     guide: (topic) => run("guide", topic),
@@ -45,7 +46,8 @@
     history: () => run("history"),
     jobs: () => run("jobs"),
     wait_for: (j) => run("wait_for", j),
-    look: (what, times) => run("look", id(what), times),
+    // Pictures of a file at its times, or of an edit as it will be exported: the same as t.look(times).
+    look: (what, times) => (/^t\d+$/.test(String(id(what))) ? run("t.look", id(what), times === undefined ? {} : times) : run("look", id(what), times)),
     person_asked: (yes) => run("person_asked", yes !== false),
     fix_words: (m, heard, text) => run("fix_words", id(m), heard, text),
     restore: (t) => run("restore", id(t)),

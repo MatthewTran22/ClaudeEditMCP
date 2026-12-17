@@ -17,7 +17,7 @@ fn minutes(m: f64) -> Ticks {
 }
 
 /// An edit called "Reel" whose raw footage is the whole recording, as the app makes it on import.
-fn raw_reel(name: &str) -> (Lab, MediaId, TimelineId) {
+pub(crate) fn raw_reel(name: &str) -> (Lab, MediaId, TimelineId) {
     let lab = lab(name);
     let media = video(&lab, "Stream.mp4", 3600.0, PLANTS);
     assert!(!run(&lab, r#"timeline("Reel")"#).failed());

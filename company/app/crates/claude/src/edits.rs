@@ -2295,7 +2295,7 @@ fn describe(what: &What) -> String {
         What::Picture { media, .. } => format!("picture m{}", media.0),
         What::Text { text, .. } => format!("text \"{text}\""),
         What::Sound { media, volume, .. } => format!("sound m{} volume {volume}", media.0),
-        What::Zoom { amount, .. } => format!("zoom {amount:.2}x"),
+        What::Zoom { amount, x, y, .. } => format!("zoom {amount:.2}x aim {x:.2},{y:.2}"),
         What::Flash { .. } => "flash".into(),
         What::Shake { .. } => "shake".into(),
         What::Black { .. } => "black".into(),

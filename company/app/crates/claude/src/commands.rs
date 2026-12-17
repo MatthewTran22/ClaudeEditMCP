@@ -1,0 +1,206 @@
+//! Every command a script can use, once, with its arguments and one example. `search` answers from this
+//! list, and a test asks the sandbox itself for its commands and checks that each one is here.
+
+/// Where a command lives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Where {
+    /// `project()`, `words(...)`: a global of the script.
+    Global,
+    /// `t.zoom(...)`: a command of an open edit, `t = timeline("t1")`.
+    Edit,
+}
+
+pub struct Command {
+    pub name: &'static str,
+    pub at: Where,
+    pub args: &'static str,
+    pub what: &'static str,
+    pub example: &'static str,
+    /// Other words a person (or Claude) would look it up by.
+    pub keys: &'static str,
+}
+
+impl Command {
+    /// `t.zoom` or `words`.
+    pub fn full_name(&self) -> String {
+        match self.at {
+            Where::Global => self.name.to_string(),
+            Where::Edit => format!("t.{}", self.name),
+        }
+    }
+
+    pub fn text(&self) -> String {
+        format!(
+            "{}({}): {} Example: {}",
+            self.full_name(),
+            self.args,
+            self.what,
+            self.example
+        )
+    }
+}
+
+#[rustfmt::skip]
+const fn g(
+    name: &'static str,
+    args: &'static str,
+    what: &'static str,
+    example: &'static str,
+    keys: &'static str,
+) -> Command {
+    Command { name, at: Where::Global, args, what, example, keys }
+}
+
+#[rustfmt::skip]
+const fn e(
+    name: &'static str,
+    args: &'static str,
+    what: &'static str,
+    example: &'static str,
+    keys: &'static str,
+) -> Command {
+    Command { name, at: Where::Edit, args, what, example, keys }
+}
+
+#[rustfmt::skip]
+pub const COMMANDS: &[Command] = &[
+    g("project", "", "files, edits, window, what the person watches, the next step.", "return project()", "open edits list files"),
+    g("guide", "\"story\"|\"edit\"", "the know-how of turning a recording into a reel, and of editing one.", "return guide(\"edit\")", ""),
+    g("outline", "m, {step:120}", "one line per stretch of a long file: words, laughter, how it starts.", "return outline(\"m1\", {step:300})", "overview stream"),
+    g("words", "m, from, to", "the speech as lines \"[1:02:03] text\", at most 40 minutes.", "return words(\"m1\", \"1:02:00\", \"1:10:00\")", "read transcript speech"),
+    g("find", "m, \"phrase\", {near}", "where a phrase is said in a file.", "return find(\"m1\", \"pull up\", {near:\"1:12:40\"})", "search phrase said"),
+    g("sounds", "\"what for\"", "the app's own sound effects, searchable by what they are for.", "return sounds(\"stop awkward\")", "library effects"),
+    g("history", "", "the last steps, the person's and yours; undone ones are marked.", "return history()", "steps undo"),
+    g("jobs", "", "videos being made or finished, with their ids.", "return jobs()", "export progress"),
+    g("wait_for", "\"j7\"", "waits for a video that an earlier script started.", "return wait_for(\"j7\")", "export job finish"),
+    g("look", "m or t, times", "pictures of a file at times (look(\"m2\", [\"9:16\"])), or of an edit as exported, zooms in (look(t, [\"0:30\"])). Same as t.look(times).", "look(\"m2\", [\"1:02:03\", 4000])", "picture frame still screenshot see check zoom"),
+    g("person_asked", "true", "at the top of a script: the person asked in chat, so what they set by hand may change.", "person_asked(true)", "hand allowed"),
+    g("fix_words", "m, \"heard\", \"text\"", "corrects a misheard name everywhere in a file's words.", "fix_words(\"m1\", \"Vidal\", \"Vedal\")", "spelling name"),
+    g("restore", "\"c13\"|\"t2\"", "brings back a removed clip, or an edit from the bin.", "restore(\"t2\")", "bin undelete"),
+    g("undo", "", "takes back your own last step; a script of its own.", "undo()", "back"),
+    g("title", "\"text\"", "names this script's step in History.", "title(\"Tighten the intro\")", "name step"),
+    g("timeline", "\"t1\" or \"Name\", {shape, captions}", "opens an edit by its id or name, or makes a new one. The answer is t, which has the edit's commands.", "const t = timeline(\"t1\")", "edit open edits new create make"),
+    g("sec", "\"1:02:03\"", "a time as seconds.", "sec(\"1:02:03\")", "seconds convert"),
+    g("clock", "seconds", "seconds as \"1:02:03\".", "clock(3723)", "time format"),
+    g("log", "anything", "adds a line to the answer without returning.", "log(\"checking\", t.clips())", "print console"),
+    e("add", "m, {from, to, near, leave_out, pauses, after, first, slice}", "puts one moment of a file in the edit, by first and last words or times.", "t.add(\"m1\", {from:\"pull up\", to:\"we are fine\", pauses:\"gentle\"})", "moment clip put cut together story"),
+    e("cut", "\"words\", {why}", "cuts words out of the edit.", "t.cut(\"um so\", {why:\"filler\"})", "words remove"),
+    e("bring_back", "c", "brings back a clip that was cut away.", "t.bring_back(\"c4\")", "restore"),
+    e("remove", "c or \"t2\"", "switches a clip off, or puts an edit in the bin. Nothing is deleted for good.", "t.remove(\"c3\")", "delete bin"),
+    e("move", "c, {after}|{first:true}", "moves a clip.", "t.move(\"c3\", {after:\"c1\"})", "order"),
+    e("trim", "c, {start, end}", "moves a clip's edges, in seconds of the footage or by words.", "t.trim(\"c3\", {end:\"though.\"})", "shorten edge"),
+    e("split", "c, at", "splits a clip in two.", "t.split(\"c3\", 1234.5)", "cut"),
+    e("freeze", "c, at, {for}", "holds one frame of a clip.", "t.freeze(\"c3\", 1234.5, {for:1.5})", "hold still"),
+    e("speed", "c, factor", "0.5 is half speed, 2 is double.", "t.speed(\"c3\", 0.5)", "slow fast"),
+    e("volume", "c, percent", "sets a clip's volume.", "t.volume(\"c3\", 80)", "loud quiet"),
+    e("sound_early", "c, seconds", "lets a clip's sound lead its picture.", "t.sound_early(\"c3\", 0.2)", "join audio"),
+    e("fade", "c, {in, out}", "fades a clip in and out, in seconds.", "t.fade(\"c3\", {in:0.2, out:0.3})", "dissolve"),
+    e("reframe", "clips|undefined, {scale, alternate}", "closer framing, to hide a jump between pieces of one shot.", "t.reframe(undefined, {scale:1.25, alternate:true})", "jump cut crop"),
+    e("shorten_pauses", "clips|undefined, \"gentle|medium|strong\"", "shortens pauses, never inside a sentence, a breath is left.", "t.shorten_pauses(undefined, \"gentle\")", "silence pause breath"),
+    e("zoom", "{at, until, amount, aim, box, arrive, ease}", "zooms to a point (aim:[x,y]) or box with easing.", "t.zoom({at:\"wait\", until:\"we are fine\", amount:1.4, aim:[0.5,0.35], arrive:0.5})", "push snap face punch"),
+    e("flash", "{at}", "a short white flash.", "t.flash({at:\"wait\"})", "effect"),
+    e("shake", "{at, for}", "a short shake.", "t.shake({at:\"wait\", for:0.4})", "effect"),
+    e("black", "{at, for}", "goes to black and back.", "t.black({at:12, for:1})", "fade effect"),
+    e("grey", "{at, for}", "black and white.", "t.grey({at:12, for:3})", "gray effect"),
+    e("cover", "{at, for, box:[l,t,r,b]}", "hides words already printed on the picture with a blurred box.", "t.cover({at:0, for:60, box:[0,0.72,1,1]})", "hide captions burnt"),
+    e("text", "\"words\", {at, for, y, enter, leave, colour, size}", "puts a label on the picture.", "t.text(\"He soared\", {at:\"soared\", for:2.5, enter:\"pop\"})", "label title"),
+    e("sound", "\"name\", {at, volume, talk}", "puts a sound effect from the library on a word or time.", "t.sound(\"record_scratch\", {at:\"wait\", volume:80, talk:40})", "effect hit"),
+    e("music", "m, {volume, under_talk}", "a music bed for the whole edit.", "t.music(\"m5\", {volume:30, under_talk:40})", "background"),
+    e("place", "m, {at, for, x, y, width, enter}", "puts a picture, gif or second video on top.", "t.place(\"m4\", {at:\"words\", for:3, x:0.8, y:0.25, width:0.3})", "overlay image picture"),
+    e("captions", "{on, look, words, place}", "our own captions on or off.", "t.captions({on:true, look:\"bold\", words:4})", "subtitles"),
+    e("settings", "{volume, fit, shape}", "volume, fit and shape of the edit.", "t.settings({volume:90, fit:\"whole\"})", "shape tall square"),
+    e("hide_words", "\"words\"", "removes words from the captions.", "t.hide_words(\"um so\")", "captions"),
+    e("check", "{slice, full, pictures}", "length, what will be heard, and warnings.", "return t.check()", "warnings review verify heard"),
+    e("export", "{name, size}", "makes the video after the script is saved.", "t.export({name:\"Best of\"})", "render finish video"),
+    e("clips", "", "lists the clips that play.", "return t.clips()", "list"),
+    e("items", "", "lists what is on top: text, pictures, sounds, effects (a zoom shows its aim).", "return t.items()", "list effects zoom"),
+    e("rename", "\"name\"", "renames the edit.", "t.rename(\"Best of\")", "name"),
+    e("stretch", "{minutes}|{to}", "starts the next stretch of raw footage.", "const s = t.stretch({minutes:30})", "raw reel"),
+    e("done", "\"s1\"", "ends a stretch: raw moves up, the reel opens in the app.", "t.done(\"s1\")", "raw reel"),
+    e("slices", "[{name, why, m, from, to}]", "lists moments as ideas, or lists them with no argument.", "t.slices([{name:\"the fall\", why:\"funny\", m:\"m1\", from:\"1:02:00\", to:\"1:03:00\"}])", "moments ideas"),
+    e("keep", "[\"s1\"]", "the person keeps these moments.", "t.keep([\"s1\"])", "slice"),
+    e("drop", "[\"s1\"]", "drops moments.", "t.drop([\"s2\"])", "slice"),
+    e("good", "\"s3\"", "only when the person said it is good.", "t.good(\"s3\")", "slice approve"),
+    e("open_again", "\"s3\"", "reopens a good slice, only when the person asked.", "t.open_again(\"s3\")", "slice"),
+    e("order", "[\"s4\",\"s1\"]", "puts the slices in this order.", "t.order([\"s4\", \"s1\"])", "slice"),
+    e("show", "\"s3\"", "puts a slice or the whole edit in front of the person in the app; never plays it.", "t.show(\"s3\")", "watch preview slice"),
+    e("look", "times | {at} | {slice}", "pictures of the finished edit at times of the edit, zooms and effects drawn (to check a zoom's aim); with no time, the start, middle, effects and end. A missing file is left out and named.", "t.look([\"0:30\", \"1:10\"])", "picture frame still see check zoom"),
+];
+
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut last = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let now = row[j + 1];
+            row[j + 1] = (last + usize::from(x != y))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            last = now;
+        }
+    }
+    row[b.len()]
+}
+
+/// A sentence for a name that does not exist: the nearest real command, with its arguments and example.
+pub fn nearest(name: &str) -> Option<String> {
+    let plain: String = name
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    const ALIASES: &[(&str, &str)] = &[
+        ("edit", "timeline"),
+        ("edits", "timeline"),
+        ("open", "timeline"),
+        ("openedit", "timeline"),
+        ("opentimeline", "timeline"),
+        ("gettimeline", "timeline"),
+        ("newtimeline", "timeline"),
+        ("createtimeline", "timeline"),
+        ("newedit", "timeline"),
+        ("timelines", "timeline"),
+        ("getproject", "project"),
+        ("files", "project"),
+        ("media", "project"),
+        ("transcript", "words"),
+        ("search", "find"),
+        ("screenshot", "look"),
+        ("preview", "look"),
+        ("frame", "look"),
+        ("print", "log"),
+        ("seconds", "sec"),
+    ];
+    let aliased = ALIASES.iter().find(|(a, _)| *a == plain).map(|(_, c)| *c);
+    let found = aliased
+        .and_then(|c| {
+            COMMANDS
+                .iter()
+                .find(|x| x.name == c && x.at == Where::Global)
+        })
+        .or_else(|| {
+            // `zoom` alone is a command of an edit.
+            COMMANDS.iter().find(|c| c.name == name)
+        })
+        .or_else(|| {
+            let limit = (plain.len() / 3).max(2);
+            COMMANDS
+                .iter()
+                .map(|c| (distance(&plain, &c.name.replace('_', "")), c))
+                .filter(|(d, _)| *d <= limit)
+                .min_by_key(|(d, c)| (*d, c.at == Where::Edit))
+                .map(|(_, c)| c)
+        })?;
+    let how = if found.at == Where::Edit {
+        " (a command of an edit: t = timeline(\"t1\") first)"
+    } else {
+        ""
+    };
+    Some(format!(
+        "There is no command {name}. The nearest is {}{how}. {}",
+        found.full_name(),
+        found.text()
+    ))
+}

@@ -33,6 +33,10 @@ const TOPICS: &[(&str, &str)] = &[
         "t.add(m, {from:\"first words\", to:\"last words\", near:\"1:12:40\"}) puts a moment at the end. Call it for each moment, in the order of the story: const parts = [...]; parts.map(p => t.add(m, p)). {after:\"c3\"} puts it after a clip, {first:true} at the start. Cuts land between words by themselves, with air before and after. Read the answer's warn: it says when a moment starts or ends inside a sentence.",
     ),
     (
+        "edit edits open timeline new create make name t1 reopen",
+        "Open an edit: t = timeline(\"t1\") by its id or name (project() lists them), or timeline(\"Best of\", {shape:\"tall_fit\"}) to make one. Then t.add(...), t.zoom(...) and the rest are commands of t.",
+    ),
+    (
         "pause pauses silence shorten shorter short length trim breath choppy natural",
         "t.add(m, {..., pauses:\"gentle\"}) shortens the pauses of the pieces it adds, and t.shorten_pauses(clips, \"medium\") does it later on clips you name (leave clips out for all). The same rule as the window: strength gentle, medium or strong, never inside a sentence, a breath is left, and cuts land on the quietest 10 ms. The answer says how many were cut and how many were kept.",
     ),
@@ -99,6 +103,27 @@ fn same_start(a: &str, b: &str) -> bool {
     a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count() >= 5
 }
 
+/// The commands a query names, by their own name: `look`, `t.zoom`, `timeline(`.
+fn named_commands(query: &str) -> Vec<&'static crate::commands::Command> {
+    let mut found: Vec<&'static crate::commands::Command> = Vec::new();
+    for token in query
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
+        .map(|w| w.trim_matches('.').to_lowercase())
+    {
+        let (on_edit, bare) = match token.strip_prefix("t.") {
+            Some(rest) => (true, rest.to_string()),
+            None => (false, token.clone()),
+        };
+        for c in crate::commands::COMMANDS.iter().filter(|c| c.name == bare) {
+            let wanted = !on_edit || c.at == crate::commands::Where::Edit;
+            if wanted && !found.iter().any(|f| std::ptr::eq(*f, c)) {
+                found.push(c);
+            }
+        }
+    }
+    found
+}
+
 pub fn search(query: &str) -> String {
     let words: Vec<String> = query
         .split_whitespace()
@@ -109,26 +134,36 @@ pub fn search(query: &str) -> String {
         })
         .filter(|w| w.len() > 2)
         .collect();
-    let mut scored: Vec<(usize, &str)> = TOPICS
+    let matches = |keys: &str| -> usize {
+        words
+            .iter()
+            .filter(|w| {
+                keys.split(' ')
+                    .filter(|k| !k.is_empty())
+                    .any(|k| k.starts_with(w.as_str()) || w.starts_with(k) || same_start(k, w))
+            })
+            .count()
+    };
+    let mut scored: Vec<(usize, String)> = TOPICS
         .iter()
-        .map(|(keys, text)| {
-            (
-                words
-                    .iter()
-                    .filter(|w| {
-                        keys.split(' ').any(|k| {
-                            k.starts_with(w.as_str()) || w.starts_with(k) || same_start(k, w)
-                        })
-                    })
-                    .count(),
-                *text,
-            )
-        })
+        .map(|(keys, text)| (matches(keys), text.to_string()))
         .filter(|(n, _)| *n > 0)
         .collect();
+    // A command asked for by its own name comes first, with its arguments and an example.
+    let named = named_commands(query);
+    for c in crate::commands::COMMANDS {
+        if named.iter().any(|f| std::ptr::eq(*f, c)) {
+            scored.push((1000, c.text()));
+        } else {
+            let n = matches(&format!("{} {}", c.name, c.keys));
+            if n > 0 {
+                scored.push((n, c.text()));
+            }
+        }
+    }
     scored.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
     if scored.is_empty() {
-        return "Nothing matches. Try one word: moment, pause, zoom, text, sound, picture, captions, speed, jump cut, check, export, words, undo, time, shape.".into();
+        return "Nothing matches. Try one word, or the name of a command: edit, look, moment, pause, zoom, text, sound, picture, captions, speed, jump cut, check, export, words, undo, time, shape.".into();
     }
     // About 400 tokens, whatever the entries are.
     let mut out = String::new();
@@ -136,7 +171,7 @@ pub fn search(query: &str) -> String {
         if out.len() + text.len() > 1600 {
             break;
         }
-        out.push_str(text);
+        out.push_str(&text);
         out.push_str("\n\n");
     }
     out.trim_end().to_string()

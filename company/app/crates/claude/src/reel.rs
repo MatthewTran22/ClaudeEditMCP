@@ -52,7 +52,16 @@ pub fn raw_text(t: &Timeline) -> String {
 /// `reel: 3:10 from 0:00 to 30:00 | raw: 30:00 to 2:31:09 not edited yet`. Nothing for an edit with no
 /// raw footage.
 pub fn reel_line(t: &Timeline) -> Option<String> {
-    let part = working(t, None).or(t.raw.last())?;
+    // The person may have taken all the raw footage off (RemoveRaw): the reel stays, and that is said.
+    let Some(part) = working(t, None).or(t.raw.last()) else {
+        let from_a_recording = t.slices.iter().any(|s| s.source.is_some());
+        return from_a_recording.then(|| {
+            format!(
+                "reel: {} | raw: none left (the rest was taken off the timeline, by the person or all of it was used)",
+                clock(Ticks::from_seconds(lay_out(t).length.seconds(t.rate)))
+            )
+        });
+    };
     let length = lay_out(t).length;
     let reel = match length.0 {
         0 => "empty".to_string(),

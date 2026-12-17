@@ -193,12 +193,21 @@ pub fn run_script_as(claude: &Claude, who: &Who, script: &str) -> Answer {
                 Outcome::OnlyRead
             },
         ),
-        Err(problem) => (
+        Err(problem) => {
+            // The one place where every failure leaves: no place on the disk, nothing a program printed.
+            let problem = Refused {
+                message: crate::clean::failure_for_claude(&problem.code, &problem.message),
+                ..problem
+            };
+            (
             format!("{}\nNothing was changed.", problem),
             Vec::new(),
             Outcome::Failed(problem),
-        ),
+            )
+        }
     };
+    // And what is left of a program's voice in an answer that did not fail (a picture that was not made).
+    text = crate::clean::answer_for_claude(&text);
     if text.chars().count() > LONGEST_ANSWER {
         text = text.chars().take(LONGEST_ANSWER).collect::<String>()
             + "\n(cut short: the answer was too long. Return less, or read a shorter stretch.)";
@@ -653,7 +662,7 @@ fn after_saved(
             Ok(jpeg) => pictures.push(jpeg),
             Err(problem) => text.push_str(&format!(
                 "\npictures: {}",
-                crate::host::short(&problem.message)
+                crate::host::short(&crate::clean::for_claude(&problem.code, &problem.message))
             )),
         }
     }
