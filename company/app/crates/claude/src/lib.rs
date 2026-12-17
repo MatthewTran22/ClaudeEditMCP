@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use editor_core::{Refused, refused};
 use editor_engine::{Assistant, Engine};
-use editor_messages::{AssistantOrder, AssistantState, AssistantStatus, Connection, Event};
+use editor_messages::{AssistantOrder, AssistantState, AssistantStatus, Connection, Event, JobId};
 
 pub use door::Who;
 pub use receipt::{Outcome, Receipt};
@@ -65,6 +65,8 @@ pub struct Claude {
     pub(crate) seen_step: Mutex<u64>,
     /// When each video was started, for "videos per hour".
     pub(crate) exports: Mutex<Vec<u64>>,
+    /// The exports Claude started while the app runs, so that Stop can cancel them too.
+    pub(crate) started_jobs: Mutex<Vec<JobId>>,
     /// For each connection: the session and the time of its last call, to tell where a visit begins.
     visits: Mutex<HashMap<String, (Option<String>, u64)>>,
     pub(crate) port: AtomicU16,
@@ -137,6 +139,7 @@ impl Claude {
             script_line: Mutex::new(()),
             seen_step: Mutex::new(engine.open().desk.now().step),
             exports: Mutex::new(store::recent_exports(&folder)),
+            started_jobs: Mutex::new(Vec::new()),
             visits: Mutex::new(HashMap::new()),
             port: AtomicU16::new(0),
             secret,
@@ -241,7 +244,7 @@ impl Claude {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 let message = format!(
-                    "A new Claude ({}) is waiting for the person to press Allow in the editor. Nothing was run. Ask them, then try again.",
+                    "A new Claude ({}) is waiting for the person to press Allow in the editor. Nothing was run. The editor window has been opened for them, also from the tray. Tell the person to press Allow, wait about a minute, then send the same script again: once allowed, it stays allowed.",
                     who.name
                 );
                 return Err(refused("not_allowed", message));
@@ -273,6 +276,12 @@ impl Claude {
     fn stop(&self) {
         self.paused.store(true, Ordering::Relaxed);
         self.abort.store(true, Ordering::Relaxed);
+        // Stop from the tray must not leave a video of Claude's being made. A job that is done
+        // already is not changed by a cancel.
+        let media = self.engine.open().media;
+        for job in std::mem::take(&mut *lock(&self.started_jobs)) {
+            media.cancel(job);
+        }
         self.set_state(AssistantState::Paused);
     }
 }

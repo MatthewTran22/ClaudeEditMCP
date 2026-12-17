@@ -114,7 +114,9 @@ pub fn read(folder: &Path, name: &str) -> Result<Opened, Refused> {
     // A crash while writing the project leaves a half file beside it. The whole one is still there.
     let half_file = std::fs::remove_file(folder.join(PROJECT).with_extension("new")).is_ok();
     let running = std::fs::remove_file(folder.join(RUNNING)).is_ok();
-    if half_step || half_file || running {
+    // A project that never had a single step has nothing to lose, so saying it closed badly only worries.
+    let nothing_yet = !path.exists() && opened.steps.is_empty();
+    if (half_step || half_file || running) && !nothing_yet {
         opened.bad_ending = Some(BadEnding { half_step });
     }
     opened.library = Library {

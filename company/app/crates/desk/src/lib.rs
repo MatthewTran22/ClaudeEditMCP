@@ -41,6 +41,16 @@ pub struct Desk {
 /// Bin entries older than this may go for good. The person decides before that, and only they can.
 const BIN_DAYS: u64 = 30;
 
+/// A drag older than this is taken as over (the page may have crashed before saying so).
+pub const DRAG_EXPIRES: Duration = Duration::from_secs(10);
+
+fn still_dragging(open: &Open, now: Instant) -> bool {
+    match open.dragging_since {
+        Some(since) => now.saturating_duration_since(since) < DRAG_EXPIRES,
+        None => false,
+    }
+}
+
 struct Open {
     project: Arc<Project>,
     library: Library,
@@ -50,7 +60,8 @@ struct Open {
     kept: u64,
     last_number: u64,
     version: u64,
-    dragging: bool,
+    /// When the person started dragging. Expires, because a page that dies mid-drag never says it stopped.
+    dragging_since: Option<Instant>,
 }
 
 /// The project at one moment, to read or to try edits on without holding the lock.
@@ -116,7 +127,7 @@ impl Desk {
             now: opened.now,
             kept: opened.kept,
             version: 1,
-            dragging: false,
+            dragging_since: None,
         };
         let desk = Desk {
             folder: folder.to_path_buf(),
@@ -211,7 +222,7 @@ impl Desk {
             ));
         }
         let mut open = self.lock();
-        if open.version != draft.version || open.dragging {
+        if open.version != draft.version || still_dragging(&open, Instant::now()) {
             return Err(refused(
                 "moved_on",
                 "The person changed something meanwhile.",
@@ -644,7 +655,7 @@ impl Desk {
     // ---- The person's hand ----
 
     pub fn set_dragging(&self, dragging: bool) {
-        self.lock().dragging = dragging;
+        self.lock().dragging_since = if dragging { Some(Instant::now()) } else { None };
         self.hand.notify_all();
     }
 
@@ -652,7 +663,7 @@ impl Desk {
     pub fn wait_for_hand(&self, longest: Duration) -> bool {
         let until = Instant::now() + longest;
         let mut open = self.lock();
-        while open.dragging {
+        while still_dragging(&open, Instant::now()) {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;

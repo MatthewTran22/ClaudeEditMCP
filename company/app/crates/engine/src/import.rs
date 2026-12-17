@@ -19,17 +19,36 @@ impl Engine {
         let mut sorted = paths.to_vec();
         sorted.sort();
         let (mut found, mut problems) = (Vec::new(), Vec::new());
+        let mut twins = Vec::new();
+        let now = open.desk.now();
+        let known = &now.project.media;
         for path in &sorted {
             match open.media.probe(path) {
-                Ok(media) => found.push(media),
+                Ok(media) => {
+                    // Same content as something already listed, under another path (a second drop of
+                    // a browser file is saved under a new path): say so, so it is not a silent copy.
+                    let twin = known
+                        .iter()
+                        .any(|m| m.fingerprint == media.fingerprint && m.path != media.path);
+                    if twin {
+                        twins.push(format!(
+                            "{} is already in your project. It was added again.",
+                            media.name
+                        ));
+                    }
+                    found.push(media);
+                }
                 Err(problem) => problems.push(problem),
             }
         }
         if found.is_empty() {
-            return Err(problems
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| refused("nothing_chosen", "No file was chosen.")));
+            // Every file is named, not only the first.
+            let all: Vec<String> = problems.into_iter().map(|p| p.message).collect();
+            return Err(if all.is_empty() {
+                refused("nothing_chosen", "No file was chosen.")
+            } else {
+                refused("cannot_read", all.join(" "))
+            });
         }
         let title = if found.len() == 1 {
             format!("Add {}", found[0].name)
@@ -41,6 +60,7 @@ impl Engine {
             .edit_with(&title, |draft| add_files(draft, &found, to))?
             .made;
         made.notes.extend(problems.into_iter().map(|p| p.message));
+        made.notes.extend(twins);
         open.media.new_files(&made.media);
         Ok(Reply::Made(made))
     }
@@ -55,7 +75,7 @@ impl Engine {
 
     /// `numbered`: always "name 1", "name 2" (pasted pictures). Otherwise the plain name if it is free (files
     /// that a browser sends, which have names of their own).
-    pub(crate) fn free_pasted_name(
+    pub fn free_pasted_name(
         &self,
         name: &str,
         ending: &str,
@@ -74,6 +94,18 @@ impl Engine {
         let plain = folder.join(format!("{name}.{ending}"));
         if !numbered && !plain.exists() {
             return Ok(plain);
+        }
+        if !numbered {
+            // A file a person dropped keeps the name they know it by, in a folder of its own.
+            for n in 1.. {
+                let own = folder.join(n.to_string());
+                if !own.exists() {
+                    std::fs::create_dir_all(&own).map_err(|e| {
+                        refused("cannot_write", format!("Can't use {}: {e}", own.display()))
+                    })?;
+                    return Ok(own.join(format!("{name}.{ending}")));
+                }
+            }
         }
         let free = (1..)
             .map(|n| folder.join(format!("{name} {n}.{ending}")))

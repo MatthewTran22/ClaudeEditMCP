@@ -250,7 +250,7 @@ impl Shared {
     }
 
     pub fn status(&self, media: &Media, now: &Now) -> MediaStatus {
-        let missing = !Path::new(&media.path).exists();
+        let missing = !Path::new(&media.path).exists() || crate::probe::size_changed(media);
         let how = self.plays_how(media.id);
         let plays = match how {
             None => PlayFrom::Unknown,
@@ -290,11 +290,12 @@ impl Shared {
             plays,
             ready,
             words: self.words_status(media, now),
+            app_sound: is_library_sound(media, now),
         }
     }
 
     pub fn words_status(&self, media: &Media, now: &Now) -> WordsStatus {
-        if !media.kind.has_sound() || is_library_sound(media, now) {
+        if !media.kind.has_sound() || is_library_sound(media, now) || is_short_sound(media) {
             return WordsStatus::NoSpeech;
         }
         if let Some(message) = self.lock().words_failed.get(&media.id) {
@@ -302,7 +303,14 @@ impl Shared {
                 message: message.clone(),
             };
         }
-        let Some(speech) = now.library.speech.get(&media.id) else {
+        let speech = now.library.speech.get(&media.id);
+        if speech.is_none_or(|s| !s.finished)
+            && let Some(message) = self.tools.whisper_missing()
+        {
+            // Not kept as a failure of this file: once the model is put in place, the words start by themselves.
+            return WordsStatus::Failed { message };
+        }
+        let Some(speech) = speech else {
             return WordsStatus::NotStarted;
         };
         if speech.finished {
@@ -1044,3 +1052,11 @@ pub(crate) fn is_library_sound(media: &Media, now: &Now) -> bool {
         .iter()
         .any(|s| s.media.fingerprint == media.fingerprint)
 }
+
+/// A sound file this short is a sound effect, a click or a boop. Nobody speaks in it, and listening
+/// to it would only fail where the speech model is missing.
+pub(crate) fn is_short_sound(media: &Media) -> bool {
+    matches!(&media.kind, MediaKind::Sound { length } if length.seconds() <= SOUND_EFFECT_SECONDS)
+}
+
+const SOUND_EFFECT_SECONDS: f64 = 8.0;

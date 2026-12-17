@@ -49,6 +49,10 @@ impl Shared {
 
     /// The next part of the next file to listen to, in seconds.
     fn pick_words(&self) -> Option<(Media, f64, f64)> {
+        // Nothing to try while Whisper or its model is missing: that is shown as it is, not as a failure.
+        if self.tools.whisper_missing().is_some() {
+            return None;
+        }
         let now = self.desk.now();
         let focus = self.focus(&now.project);
         let (wanted, failed) = {
@@ -64,7 +68,7 @@ impl Shared {
                 m.kind.has_sound() && Path::new(&m.path).exists() && !failed.contains_key(&m.id)
             })
             .filter(|m| !now.library.speech.get(&m.id).is_some_and(|s| s.finished))
-            .filter(|m| !crate::work::is_library_sound(m, &now))
+            .filter(|m| !crate::work::is_library_sound(m, &now) && !crate::work::is_short_sound(m))
             // Whisper needs the sound pass to be over: its numbers are what the words are checked with.
             .filter(|m| {
                 self.dir(m).join("audio16k.s16").exists() && self.dir(m).join("loud.bin").exists()
@@ -98,13 +102,10 @@ impl Shared {
         let ears = self
             .ears(media)
             .ok_or("The sound of this file has not been looked at yet.")?;
-        let model = self.tools.whisper_model();
-        if !model.exists() {
-            return Err(format!(
-                "The speech model is missing. Put turbo.bin (Whisper large-v3-turbo) at {}.",
-                model.display()
-            ));
+        if let Some(message) = self.tools.whisper_missing() {
+            return Err(message);
         }
+        let model = self.tools.whisper_model();
         let length = media.kind.length().map_or(0.0, |l| l.seconds());
         // Whisper hears a little more on each side, and only the words that start inside the part are kept.
         let (pad_from, pad_to) = ((from - PAD).max(0.0), (to + PAD).min(length));

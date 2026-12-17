@@ -699,7 +699,7 @@ impl Session {
             return otherwise;
         };
         match key.and_then(|k| editor_core::words::word_index(&speech, k)) {
-            Some(i) => editor_core::words::cut_after(&speech, i),
+            Some(i) => tighten_end(&speech, i, editor_core::words::cut_after(&speech, i)),
             None => otherwise,
         }
     }
@@ -1034,7 +1034,56 @@ impl Session {
                 },
             })?;
         }
-        Ok(json!(format!("{} clips reframed", list.len())))
+        let mut out = json!({ "reframed": format!("{} clips reframed", list.len()) });
+        let mut warn = self.soft_warnings(tid)?;
+        // Two pieces of one shot that still meet with the same framing: say so now, not after the video.
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        let same: Vec<String> =
+            editor_core::check::check(&self.draft.project, &self.draft.library, &t, &layout)
+                .into_iter()
+                .filter(|w| w.kind == editor_core::check::WarningKind::JumpCut)
+                .filter_map(|w| w.clip)
+                .filter_map(|c| {
+                    let pos = layout.clips.iter().position(|p| p.id == c)?;
+                    Some(format!("c{}", layout.clips.get(pos.checked_sub(1)?)?.id.0))
+                })
+                .collect();
+        if !same.is_empty() {
+            warn.push(format!(
+                "{} joins still have the same framing (after {}). Name every clip in one call: t.reframe(undefined, {{scale:1.25, alternate:true}}); a part of the clips only moves the warning along.",
+                same.len(),
+                same.join(",")
+            ));
+        }
+        if !warn.is_empty() {
+            out["warn"] = json!(warn);
+        }
+        Ok(out)
+    }
+
+    /// Zoom that is too much for the footage, counting the clip's own framing and the zoom items together.
+    fn soft_warnings(&self, tid: TimelineId) -> Res<Vec<String>> {
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        Ok(
+            editor_core::check::check(&self.draft.project, &self.draft.library, &t, &layout)
+                .into_iter()
+                .filter(|w| w.kind == editor_core::check::WarningKind::Soft)
+                .map(|w| {
+                    let who = match (w.clip, w.item) {
+                        (Some(c), _) => format!("c{}", c.0),
+                        (None, Some(i)) => format!("i{}", i.0),
+                        _ => String::new(),
+                    };
+                    format!(
+                        "{} {who}: {} Fix: a smaller zoom amount, or t.reframe with a scale closer to 1.",
+                        on_clock(&t, w.at),
+                        w.message
+                    )
+                })
+                .collect(),
+        )
     }
 
     // ---- Things on top ----
@@ -1071,15 +1120,15 @@ impl Session {
         };
         let id = self.put_item(tid, LaneKind::Effects, what, spot.anchor(), end)?;
         let mut out = json!({ "item": format!("i{}", id.0) });
-        let width = self
-            .draft
-            .project
-            .media(self.clip_media(&t, spot.clip))
-            .map_or(0, |m| m.kind.size().map_or(0, |s| s.0));
-        if amount > 1.7 && width > 0 && width < 1000 {
-            out["warn"] = json!(format!(
-                "{amount:.1}x on a {width}px wide video will look soft. Keep it under 1.7x."
-            ));
+        // The zoom multiplies with the clip's own framing, so 1.5x on a clip reframed to 1.25x is 1.9x.
+        let mine = format!(" i{}:", id.0);
+        let soft: Vec<String> = self
+            .soft_warnings(tid)?
+            .into_iter()
+            .filter(|w| w.contains(&mine))
+            .collect();
+        if !soft.is_empty() {
+            out["warn"] = json!(soft);
         }
         Ok(out)
     }
@@ -1369,6 +1418,113 @@ impl Session {
         Ok(json!(lines))
     }
 
+    /// The last piece of the edit ends while someone is still talking: the video stops in the middle of a
+    /// word or the next sentence. The joins between pieces are core's; the end of the video is nobody's else.
+    fn ending_warning(&self, t: &Timeline, layout: &Layout) -> Option<String> {
+        let placed = layout.clips.last()?;
+        let clip = &t.main[placed.index];
+        let Source::Media(m) = clip.source else {
+            return None;
+        };
+        if clip.fade_out >= Frames(3) {
+            return None;
+        }
+        let speech = self.speech(m)?;
+        let end = clip.end(t.rate);
+        let at = speech.words.partition_point(|w| w.middle() < end);
+        let said_last = at.checked_sub(1).and_then(|n| speech.words.get(n));
+        let say = |what: &str| {
+            let id = clip.id.0;
+            Some(format!(
+                "{} c{id}: {what} Fix: t.trim(\"c{id}\", {{end}}) to the end of the last sentence, or t.fade(\"c{id}\", {{out:0.3}}).",
+                on_clock(t, placed.to),
+            ))
+        };
+        if let Some(word) = said_last.filter(|w| w.start >= clip.start)
+            && (word.end - end).seconds() > 0.04
+        {
+            return say(&format!(
+                "the video ends in the middle of \"{}\".",
+                word.text
+            ));
+        }
+        // The next word has started a little before the end, or the sound is as loud at the very end as in the talk.
+        if let Some(next) = speech.words.get(at)
+            && (next.start - end).seconds() < 0.0
+        {
+            return say(&format!("the video ends as \"{}\" begins.", next.text));
+        }
+        let bin = |t: Ticks| (t.0.max(0) * 100 / editor_core::time::TICKS_PER_SECOND) as usize;
+        let (a, b) = (bin(clip.start), bin(end));
+        let body: Vec<u32> = speech
+            .loudness
+            .get(a..b.min(speech.loudness.len()))
+            .unwrap_or_default()
+            .iter()
+            .map(|l| u32::from(*l))
+            .collect();
+        if body.len() > 100 {
+            let tail = &body[body.len() - 10..];
+            let tail_level = tail.iter().sum::<u32>() / 10;
+            let mut sorted = body.clone();
+            sorted.sort_unstable();
+            let loud = sorted[sorted.len() * 3 / 4];
+            if loud >= 20 && tail_level * 10 >= loud * 7 {
+                return say(
+                    "the sound is still as loud at the very end as in the talk: someone is still talking.",
+                );
+            }
+        }
+        None
+    }
+
+    /// The stream's own captions on the picture: a zoomed-in picture cuts them off at the bottom edge, and a
+    /// piece that starts mid-sentence starts on the line from before. Our own captions or a cover fix both.
+    fn burnt_in_captions(&self, t: &Timeline, layout: &Layout) -> Option<String> {
+        let covers: Vec<(Frames, Frames)> = layout
+            .items
+            .iter()
+            .filter(|p| matches!(t.items[p.index].what, What::Cover { .. }))
+            .map(|p| (p.from, p.to))
+            .collect();
+        let mut zoomed = Vec::new();
+        let mut plain = Vec::new();
+        for p in &layout.clips {
+            let clip = &t.main[p.index];
+            let burnt = clip
+                .media()
+                .and_then(|m| self.draft.library.facts.get(&m))
+                .and_then(|f| f.words_on_picture)
+                == Some(true);
+            let covered = covers.iter().any(|(a, b)| *a <= p.from && *b >= p.to);
+            if burnt && !covered {
+                if clip.framing.scale > 1.05 {
+                    zoomed.push(format!("c{}", clip.id.0));
+                } else {
+                    plain.push(format!("c{}", clip.id.0));
+                }
+            }
+        }
+        if zoomed.is_empty() && plain.is_empty() {
+            return None;
+        }
+        let all: Vec<String> = zoomed.iter().chain(&plain).cloned().collect();
+        let crop = if zoomed.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " {} are zoomed in, which cuts the stream's lines off at the bottom edge.",
+                zoomed.join(",")
+            )
+        };
+        Some(format!(
+            "{} places: {}: the stream's own captions are on the picture.{crop} A piece also may start on the line from before it. Fix: t.cover({{at:0, for:{:.0}, box:[0,0.72,1,1]}}) hides them for the whole edit, then t.captions({{on:true}}) for your own.",
+            all.len(),
+            all.join(","),
+            layout.length.seconds(t.rate).ceil()
+        ))
+    }
+
     /// The small check: how long it is, what will be heard, and the few warnings that matter.
     fn check(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
@@ -1404,17 +1560,31 @@ impl Session {
         let mut groups: Vec<(editor_core::check::WarningKind, String, Frames, Vec<String>)> =
             Vec::new();
         for w in editor_core::check::check(&self.draft.project, &self.draft.library, &t, &layout) {
-            let who = match (w.clip, w.item) {
-                (Some(c), _) => format!("c{}", c.0),
-                (None, Some(i)) => format!("i{}", i.0),
-                _ => String::new(),
+            let mut who: Vec<String> = match (w.clip, w.item) {
+                (Some(c), _) => vec![format!("c{}", c.0)],
+                (None, Some(i)) => vec![format!("i{}", i.0)],
+                _ => Vec::new(),
             };
+            // A jump cut is about two clips that meet: name the one before as well.
+            if w.kind == editor_core::check::WarningKind::JumpCut
+                && let Some(c) = w.clip
+                && let Some(pos) = layout.clips.iter().position(|p| p.id == c)
+                && pos > 0
+            {
+                who.insert(0, format!("c{}", layout.clips[pos - 1].id.0));
+            }
             match groups
                 .iter_mut()
                 .find(|g| g.0 == w.kind && g.1 == w.message)
             {
-                Some(group) => group.3.push(who),
-                None => groups.push((w.kind, w.message, w.at, vec![who])),
+                Some(group) => {
+                    for id in who {
+                        if !group.3.contains(&id) {
+                            group.3.push(id);
+                        }
+                    }
+                }
+                None => groups.push((w.kind, w.message, w.at, who)),
             }
         }
         for (kind, message, at, who) in groups {
@@ -1430,9 +1600,11 @@ impl Session {
                 hint_for(kind)
             ));
         }
+        warnings.extend(self.ending_warning(&t, &layout));
+        warnings.extend(self.burnt_in_captions(&t, &layout));
         warnings.truncate(12);
-        // A long edit shows only the start and the end of every piece, so the answer stays small.
-        if heard.len() > 3000 && o.get("full").and_then(Value::as_bool) != Some(true) {
+        // Only the start and the end of every long piece, so the answer stays small. {full:true} gives it all.
+        if o.get("full").and_then(Value::as_bool) != Some(true) {
             heard = heard
                 .split(" / ")
                 .map(|p| {
@@ -1465,10 +1637,55 @@ impl Session {
             "length": format!("{} ({:.1}s)", on_clock(&t, layout.length), layout.length.seconds(rate)),
             "pieces": layout.clips.len(),
             "heard": heard,
-            "warnings": if warnings.is_empty() { json!("none") } else { json!(warnings) },
+            // Always a list, so `if (w.length)` works. Empty means nothing to say.
+            "warnings": warnings,
             "not_checked": "how it sounds and looks: use look() for pictures. How a line was delivered cannot be known from words.",
         }))
     }
+}
+
+/// Whisper often stretches the last word of a sentence over the pause after it, so the end of the word
+/// is no use for finding where the speaker stopped. Then the cut would land in the next sentence. The
+/// sound is asked again: the first real silence inside the word's stretch, and the next word's start.
+/// Never later than the cut core found, and never before the word has had time to be said.
+fn tighten_end(speech: &editor_core::Speech, i: usize, cut: Ticks) -> Ticks {
+    let word = &speech.words[i];
+    let air = Ticks::from_seconds(0.15);
+    // A word needs at least this long to be said.
+    let said = word.start + Ticks::from_seconds(0.25);
+    let mut best = cut;
+    // 1. The sound: the first silence after the word has begun, if it is well before the cut. A cut
+    // that is only a little after the silence is core's, which looked for the quietest 10 ms.
+    if let Some(q) = speech
+        .quiet
+        .iter()
+        .find(|q| q.from >= said && q.from + Ticks::from_seconds(0.5) < cut && q.to > q.from)
+    {
+        let room = Ticks((q.to.0 - q.from.0) / 2).min(air);
+        best = best.min(q.from + room);
+    }
+    // 2. A word that is longer than any word is said: the pause is inside it. Only trusted when the
+    // loudness is known, so a word that is really drawn out ("nooo") is not cut short by a guess.
+    let letters = word.text.chars().filter(|c| c.is_alphanumeric()).count() as f64;
+    let plausible = word.start + Ticks::from_seconds(0.3 + 0.09 * letters);
+    if !speech.loudness.is_empty() && best > plausible + Ticks::from_seconds(1.2) {
+        let target = plausible + air;
+        let found = editor_core::words::quietest(
+            speech,
+            plausible - Ticks::from_seconds(0.1),
+            plausible + Ticks::from_seconds(0.6),
+            target,
+        );
+        best = best.min(found);
+    }
+    // 3. The next word has begun by the cut: stop before it.
+    if let Some(next) = speech.words.get(i + 1)
+        && next.start > word.start
+        && next.start < best
+    {
+        best = (next.start - Ticks::from_seconds(0.05)).max(said);
+    }
+    best.min(cut).max(said.min(cut))
 }
 
 /// The one command that fixes a kind of warning.
@@ -1477,9 +1694,13 @@ fn hint_for(kind: editor_core::check::WarningKind) -> &'static str {
     match kind {
         Choppy => "fewer, longer moments, or t.shorten_pauses(clips, \"gentle\") less.",
         MidSentence => "t.trim(c, {start|end}) to the sentence edge, or pick other words.",
-        JumpCut => "t.reframe(c, {scale: 1.25}).",
+        JumpCut => {
+            "t.reframe(undefined, {scale:1.25, alternate:true}) for all clips in one call: naming only some moves the warning along."
+        }
         ShortText => "t.text(..., {for: 2}).",
-        Soft => "a smaller amount in t.zoom, under 1.7.",
+        Soft => {
+            "a smaller amount in t.zoom, or a reframe closer to 1: both multiply, keep the product under 1.7."
+        }
         Overlap => "talk: 40 on the sound, or move one with at.",
         TwiceCaptioned => "t.captions({on: false}).",
     }

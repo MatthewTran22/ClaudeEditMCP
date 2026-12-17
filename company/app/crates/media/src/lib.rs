@@ -286,8 +286,11 @@ impl MediaRoom {
         let Some(file) = self.shared.media_of(media) else {
             return false;
         };
-        if !file.kind.has_sound() {
+        if !file.kind.has_sound() || work::is_short_sound(&file) {
             return true;
+        }
+        if self.shared.tools.whisper_missing().is_some() {
+            return false;
         }
         self.shared.lock().wanted_words = Some((media, from.seconds(), to.seconds()));
         self.shared.wake.notify_all();

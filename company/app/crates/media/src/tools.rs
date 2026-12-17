@@ -28,7 +28,11 @@ impl Tools {
                 .map(PathBuf::from)
                 .or_else(|| beside(name))
         };
+        // While we are building. Written out in full, so a message shows a path a person can open.
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../editor/tools");
+        let demo = std::fs::canonicalize(&demo)
+            .map(|p| plain_path(&p))
+            .unwrap_or(demo);
         Tools {
             ffmpeg: find("EDITOR_FFMPEG", "ffmpeg.exe").unwrap_or_else(|| "ffmpeg".into()),
             ffprobe: find("EDITOR_FFPROBE", "ffprobe.exe").unwrap_or_else(|| "ffprobe".into()),
@@ -56,6 +60,24 @@ impl Tools {
 
     pub fn whisper_model(&self) -> PathBuf {
         self.whisper.join("models").join("turbo.bin")
+    }
+
+    /// Why Whisper cannot start, in words for a person, or None if it can.
+    pub fn whisper_missing(&self) -> Option<String> {
+        let model = self.whisper_model();
+        if !model.exists() {
+            return Some(format!(
+                "The speech model is missing, so words cannot be written down yet. Put the Whisper model file turbo.bin in {}, then try again. Cutting by time still works.",
+                plain_path(model.parent().unwrap_or(&model)).display()
+            ));
+        }
+        if !self.whisper_cli().exists() {
+            return Some(format!(
+                "Whisper (the program that writes down speech) is not installed. It should be at {}.",
+                plain_path(&self.whisper_cli()).display()
+            ));
+        }
+        None
     }
 
     pub fn ffprobe(&self) -> Command {
@@ -101,4 +123,13 @@ pub fn quiet_command(mut command: Command) -> Result<Command, String> {
         command.creation_flags(0x0800_0000);
     }
     Ok(command)
+}
+
+/// Windows gives full paths as `\\?\C:\...`, which people do not recognise.
+pub fn plain_path(path: &std::path::Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
 }

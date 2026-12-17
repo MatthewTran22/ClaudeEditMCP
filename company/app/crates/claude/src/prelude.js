@@ -1,6 +1,12 @@
 // Turns the one Rust function into the commands a script can use. Gives back the function that writes the answer.
 ((call) => {
+  // NaN and Infinity turn into null on the way over, and null means "not given". Better to say so.
+  const real = (name, v, path) => {
+    if (typeof v === "number" && !Number.isFinite(v)) throw new Error(`${name}: ${path} is ${v}, not a real number.`);
+    if (v !== null && typeof v === "object") for (const k of Object.keys(v)) real(name, v[k], `${path}.${k}`);
+  };
   const run = (name, ...args) => {
+    args.forEach((a, n) => real(name, a, `argument ${n + 1}`));
     const r = JSON.parse(call(name, JSON.stringify(args)));
     if ("error" in r) throw new Error(r.error);
     return r.ok;
@@ -41,6 +47,7 @@
     person_asked: (yes) => run("person_asked", yes !== false),
     fix_words: (m, heard, text) => run("fix_words", id(m), heard, text),
     restore: (t) => run("restore", id(t)),
+    undo: () => run("undo"),
     title: (s) => run("set_title", s),
     timeline,
     sec: (t) => (typeof t === "number" ? t : String(t).split(":").reduce((s, p) => s * 60 + Number(p), 0)),

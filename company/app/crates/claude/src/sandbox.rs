@@ -173,6 +173,11 @@ fn explain(ctx: &Ctx, error: rquickjs::Error, code: &str) -> Refused {
             "not_defined",
             "\nThere is no network, file access or require. Use search to find the right command.",
         )
+    } else if message.contains("not a function") {
+        (
+            "script_failed",
+            "\nSomething you called is not a command, or is not what you think. items(), clips(), sounds(), history() and project() give lists: use .map, .filter, .join on them, not text methods like .split. A misspelled command name does the same. search lists the commands.",
+        )
     } else if message.contains("is not initialized") {
         (
             "not_defined",

@@ -152,7 +152,13 @@ async fn away_from_async<T: Send + 'static>(
 
 async fn events(State(s): State<Serving>, upgrade: WebSocketUpgrade) -> Response {
     let events = s.engine.events().subscribe();
-    upgrade.on_upgrade(move |socket| send_events(socket, events))
+    let engine = s.engine.clone();
+    upgrade.on_upgrade(move |socket| async move {
+        send_events(socket, events).await;
+        // A page that closed mid-drag can never say it let go, so let go for it now
+        // instead of making Claude wait for the drag to expire.
+        let _ = away_from_async(move || engine.answer(Request::Dragging { now: false })).await;
+    })
 }
 
 async fn send_events(mut socket: WebSocket, mut events: tokio::sync::broadcast::Receiver<Event>) {
@@ -419,6 +425,15 @@ async fn page(State(s): State<Serving>, uri: Uri, headers: HeaderMap) -> Respons
     if !s.web.join("index.html").exists() {
         let hint = format!(
             "The page is not built yet. Run: trunk build   (looked in {})",
+            s.web.display()
+        );
+        return (StatusCode::NOT_FOUND, hint).into_response();
+    }
+    // Say what to do instead of a bare "os error 3", for example when only the big page was built.
+    if !s.web.join(asked).exists() {
+        let hint = format!(
+            "Not found: {}. If this is a page, build it with ./build-page.sh --dist {}",
+            asked.display(),
             s.web.display()
         );
         return (StatusCode::NOT_FOUND, hint).into_response();

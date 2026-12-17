@@ -104,7 +104,7 @@ async fn upload_all(editor: Editor, files: Vec<web_sys::File>) -> Vec<String> {
     for file in files {
         match upload(&file.name(), file.into()).await {
             Ok(path) => paths.push(path),
-            Err(problem) => editor.tell(&problem.message, false),
+            Err(problem) => editor.report(&problem.message),
         }
     }
     paths

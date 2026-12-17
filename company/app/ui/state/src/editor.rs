@@ -69,6 +69,8 @@ pub struct Editor {
     pub right_tab: RwSignal<Tab>,
     /// The line in the middle of the tools row, and whether it offers Undo.
     pub notice: RwSignal<Option<(String, bool)>>,
+    /// Things that went wrong, each kept until the person closes it: a message that fades can be missed.
+    pub problems: RwSignal<Vec<String>>,
     pub files_over: RwSignal<Option<DropSpot>>,
     /// Where those files would land. Written by the part they are above.
     pub landing: RwSignal<Option<ImportTo>>,
@@ -224,6 +226,7 @@ impl Editor {
             source: RwSignal::new(None),
             right_tab: RwSignal::new(Tab::Details),
             notice: RwSignal::new(None),
+            problems: RwSignal::new(Vec::new()),
             files_over: RwSignal::new(None),
             landing: RwSignal::new(None),
             has_window: RwSignal::new(false),
@@ -284,10 +287,19 @@ impl Editor {
         match ask(request).await {
             Ok(reply) => Some(reply),
             Err(problem) => {
-                self.tell(&problem.message, false);
+                self.report(&problem.message);
                 None
             }
         }
+    }
+
+    /// Say what went wrong, and keep saying it until the person closes it.
+    pub fn report(self, text: &str) {
+        self.problems.update(|all| {
+            if !all.iter().any(|t| t == text) {
+                all.push(text.to_string());
+            }
+        });
     }
 
     /// Say something in the middle of the tools row for 6 seconds.
@@ -407,7 +419,7 @@ impl Editor {
                 self.history.set(history);
                 self.load_review();
                 for note in notes.iter().filter(|_| by == Author::Person) {
-                    self.tell(note, true);
+                    self.report(note);
                 }
             }
             Event::Reopened => self.load_everything().await,

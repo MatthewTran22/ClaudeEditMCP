@@ -258,9 +258,9 @@ impl Shared {
             .chain(t.items.iter().filter_map(|i| i.what.media()));
         let mut missing: Vec<MediaId> = used
             .filter(|id| {
-                project
-                    .media(*id)
-                    .is_some_and(|m| !Path::new(&m.path).exists())
+                project.media(*id).is_some_and(|m| {
+                    !Path::new(&m.path).exists() || crate::probe::content_changed(m)
+                })
             })
             .collect();
         missing.sort();
@@ -268,17 +268,30 @@ impl Shared {
         if missing.is_empty() || leave_black {
             return Ok(missing);
         }
-        let names: Vec<String> = missing
-            .iter()
-            .filter_map(|id| project.media(*id).map(|m| m.name.clone()))
-            .collect();
-        Err(refused(
-            "missing_files",
-            format!(
-                "These files are not where they were: {}. Find them again, or export with the missing parts left black.",
-                names.join(", ")
-            ),
-        ))
+        // A file that was overwritten after import would show other pictures than the ones that were cut.
+        let (changed, gone): (Vec<MediaId>, Vec<MediaId>) = missing.iter().partition(|id| {
+            project
+                .media(**id)
+                .is_some_and(|m| Path::new(&m.path).exists())
+        });
+        let names = |ids: &[MediaId]| -> String {
+            ids.iter()
+                .filter_map(|id| project.media(*id).map(|m| m.name.clone()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut text = String::new();
+        if !gone.is_empty() {
+            text += &format!("These files are not where they were: {}. ", names(&gone));
+        }
+        if !changed.is_empty() {
+            text += &format!(
+                "These files were changed after they were imported: {}. ",
+                names(&changed)
+            );
+        }
+        text += "Find them again, or export with those parts left black.";
+        Err(refused("missing_files", text))
     }
 
     fn export_into(
@@ -697,6 +710,9 @@ pub fn free_space(folder: &Path) -> u64 {
     fs4::available_space(folder).unwrap_or(u64::MAX)
 }
 
+/// A name longer than this is cut, so a path stays under what Windows allows.
+const MOST_LETTERS_IN_NAME: usize = 100;
+
 /// `name.mp4`, or `name 2.mp4` if that is taken. A file is never replaced.
 pub fn free_name(folder: &Path, name: &str) -> Result<PathBuf, Refused> {
     let clean: String = name
@@ -709,6 +725,8 @@ pub fn free_name(folder: &Path, name: &str) -> Result<PathBuf, Refused> {
             }
         })
         .collect();
+    // Windows refuses long names (and the folder path counts too), so keep well under the limit.
+    let clean: String = clean.chars().take(MOST_LETTERS_IN_NAME).collect();
     let clean = clean.trim().trim_end_matches('.');
     let clean = if clean.is_empty() { "Edit" } else { clean };
     for n in 1..1000 {
@@ -764,6 +782,18 @@ fn limit_file(from: &Path, to: &Path, gain: f32) -> Result<(), Refused> {
 mod tests {
     use super::*;
     use editor_core::{Clip, ClipId, Library, Media, MediaKind, Project, Rate, Source, TimelineId};
+
+    #[test]
+    fn a_very_long_name_is_cut_short_enough_for_windows() {
+        let target = free_name(&std::env::temp_dir(), &"a".repeat(400)).expect("name");
+        let file = target
+            .file_name()
+            .expect("file")
+            .to_string_lossy()
+            .to_string();
+        assert!(file.chars().count() <= MOST_LETTERS_IN_NAME + 6, "{file}");
+        assert!(file.ends_with(".mp4"));
+    }
 
     /// A tone that is the same whichever way it is asked for.
     struct Tone;

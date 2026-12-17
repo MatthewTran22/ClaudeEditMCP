@@ -156,7 +156,15 @@ pub fn run_script_as(claude: &Claude, who: &Who, script: &str) -> Answer {
             AssistantState::Failed
         }),
         Outcome::Changed => {
-            claude.set_result(Some(format!("{:.0} s changed", report.seconds_changed)));
+            // Said to the person in the window, so in words, not in seconds alone.
+            let result = if report.videos > 0 {
+                format!("Started {} video(s)", report.videos)
+            } else if report.seconds_changed >= 0.5 {
+                format!("Changed {:.0} s of the edit", report.seconds_changed)
+            } else {
+                "Changed the edit".to_string()
+            };
+            claude.set_result(Some(result));
             keep_state(claude);
         }
         Outcome::OnlyRead => keep_state(claude),
@@ -235,7 +243,12 @@ fn admit_and_run(
     let mut tries = 0;
     let mut waits = 0;
     loop {
-        if !open.desk.wait_for_hand(Duration::from_secs(5)) {
+        // Wait a little longer than a drag can last, so a page that died mid-drag
+        // costs one slow script instead of a refusal.
+        if !open
+            .desk
+            .wait_for_hand(editor_desk::DRAG_EXPIRES + Duration::from_secs(1))
+        {
             return Err(refused(
                 "person_is_editing",
                 "The person is dragging something in the editor. Try again in a few seconds.",
@@ -289,7 +302,7 @@ fn admit_and_run(
                 }
             })
             .collect();
-        if (changed || !wants_export.is_empty()) && claude.is_paused() {
+        if (changed || session.undo_wanted || !wants_export.is_empty()) && claude.is_paused() {
             return Err(refused(
                 "paused",
                 "The person paused Claude. Nothing was changed. Reading still works.",
@@ -299,7 +312,8 @@ fn admit_and_run(
             // A second run that wants other videos: what the first one was allowed is given back first.
             release(who, report);
             if !wants_export.is_empty() {
-                check_limits(claude, wants_export.len())?;
+                let longest = export_seconds(&session);
+                check_limits(claude, wants_export.len(), &longest)?;
                 if let Some(permit) = &who.permit {
                     report.held = permit
                         .ask(&wants_export)
@@ -353,6 +367,9 @@ fn admit_and_run(
             }
         }
         drop(seen);
+        if session.undo_wanted {
+            text.push_str(&take_back_own_step(&open));
+        }
         *lock(&claude.seen_step) = open.desk.now().step;
         if !made.left_alone.is_empty() {
             text.push_str(&format!(
@@ -414,8 +431,60 @@ fn person_note(claude: &Claude) -> String {
     )
 }
 
+/// Claude may take back its own last step, never the person's.
+fn take_back_own_step(open: &editor_engine::Open) -> String {
+    let history = open.desk.history();
+    let Some(step) = history.steps.iter().find(|s| s.number == history.now) else {
+        return "\nNothing to undo.".into();
+    };
+    if step.by != Author::Claude {
+        return format!(
+            "\nNot undone: the last step, s{} \"{}\", is the person's, and you cannot undo the person's steps.",
+            step.number, step.title
+        );
+    }
+    match open.desk.undo() {
+        Ok(()) => format!(
+            "\nTook back s{} \"{}\". history() marks it (undone); the person can redo it.",
+            step.number, step.title
+        ),
+        Err(problem) => format!("\n{problem}"),
+    }
+}
+
+/// How long each video this script asks for will be, in seconds.
+fn export_seconds(session: &Session) -> Vec<f64> {
+    session
+        .post
+        .iter()
+        .filter_map(|p| match p {
+            Post::Export { timeline, .. } => session
+                .draft
+                .project
+                .timeline(*timeline)
+                .map(|t| lay_out(t).length.seconds(t.rate)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// No real video is longer than this. A mistake in a script (a text for a million hours) must not become a file.
+const LONGEST_VIDEO: f64 = 6.0 * 3600.0;
+/// Temporary sound files of an export, per second of video, with room to spare.
+const TEMP_BYTES_PER_SECOND: f64 = 600_000.0;
+
 /// Videos per hour and the disk, before anything is made.
-fn check_limits(claude: &Claude, videos: usize) -> Result<(), Refused> {
+fn check_limits(claude: &Claude, videos: usize, lengths: &[f64]) -> Result<(), Refused> {
+    if let Some(long) = lengths.iter().copied().find(|l| *l > LONGEST_VIDEO) {
+        return Err(refused(
+            "video_too_long",
+            format!(
+                "The edit is {:.0} hours long. No video is made longer than {:.0} hours. Look at t.check(): something is placed far too late or for far too long.",
+                long / 3600.0,
+                LONGEST_VIDEO / 3600.0
+            ),
+        ));
+    }
     let settings = lock(&claude.settings).clone();
     let now = seconds_now();
     let mut recent = lock(&claude.exports);
@@ -434,14 +503,16 @@ fn check_limits(claude: &Claude, videos: usize) -> Result<(), Refused> {
         ));
     }
     let folder: PathBuf = claude.engine.open().desk.folder().to_path_buf();
+    let needed = lengths.iter().sum::<f64>() * TEMP_BYTES_PER_SECOND;
     if let Ok(free) = fs4::available_space(&folder)
-        && free < settings.min_free_gb * 1_000_000_000
+        && (free as f64) < settings.min_free_gb as f64 * 1e9 + needed
     {
         return Err(refused(
             "disk_low",
             format!(
-                "The disk has only {:.1} GB free, so no video is made. The person must free some space first.",
-                free as f64 / 1e9
+                "The disk has only {:.1} GB free, and this video needs about {:.1} GB for its temporary files. No video is made. The person must free some space first.",
+                free as f64 / 1e9,
+                needed / 1e9 + settings.min_free_gb as f64
             ),
         ));
     }
@@ -503,6 +574,7 @@ fn after_saved(
                 match open.media.export(&order) {
                     Ok(job) => {
                         lock(&claude.exports).push(seconds_now());
+                        lock(&claude.started_jobs).push(job);
                         report.videos += 1;
                         report.seconds_exported += length;
                         text.push_str(&follow_job(open, job, began, &jobs, who));

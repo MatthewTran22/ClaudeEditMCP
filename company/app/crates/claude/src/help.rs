@@ -10,16 +10,16 @@ const TOPICS: &[(&str, &str)] = &[
         "t.add(m, {from:\"first words\", to:\"last words\", near:\"1:12:40\"}) puts a moment at the end. Call it for each moment, in the order of the story: const parts = [...]; parts.map(p => t.add(m, p)). {after:\"c3\"} puts it after a clip, {first:true} at the start. Cuts land between words by themselves, with air before and after. Read the answer's warn: it says when a moment starts or ends inside a sentence.",
     ),
     (
-        "pause pauses silence shorten breath choppy natural",
+        "pause pauses silence shorten shorter short length trim breath choppy natural",
         "t.add(m, {..., pauses:\"gentle\"}) shortens the pauses of the pieces it adds, and t.shorten_pauses(clips, \"medium\") does it later on clips you name (leave clips out for all). The same rule as the window: strength gentle, medium or strong, never inside a sentence, a breath is left, and cuts land on the quietest 10 ms. The answer says how many were cut and how many were kept.",
     ),
     (
-        "leave out remove words cut trim split delete bin restore",
+        "leave out remove words cut trim split delete bin restore shorter length",
         "leave_out:[\"words\", {from:\"a\", to:\"b\"}] in t.add takes words out of a moment. t.cut(\"words\", {why}) cuts words from the edit. t.trim(c, {start, end}) moves the edges, in seconds of the footage. t.remove(c) switches a clip off, t.remove(\"t2\") puts an edit in the bin; restore(\"t2\") brings an edit back. Nothing is deleted for good.",
     ),
     (
         "zoom push snap face punch",
-        "t.zoom({at:\"wait\", until:\"we are fine\", amount:1.4, aim:[0.5,0.35], arrive:0}). arrive 0 snaps, 0.5 to 3 pushes in slowly. box:[l,t,r,b] zooms to a box, parts of the frame. ease: soft, straight, overshoot. Over 1.7x looks soft on small video. You cannot find a face: look at a still with look() and give the point.",
+        "t.zoom({at:\"wait\", until:\"we are fine\", amount:1.4, aim:[0.5,0.35], arrive:0}). arrive 0 snaps, 0.5 to 3 pushes in slowly. box:[l,t,r,b] zooms to a box, parts of the frame. ease: soft, straight, overshoot. The clip's own reframe multiplies with it (1.5x on a 1.25x clip is 1.9x). Over 1.7x looks soft on small video. You cannot find a face: look at a still with look() and give the point.",
     ),
     (
         "text label title words on screen caption",
@@ -43,11 +43,11 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "jump cut reframe same framing hide join",
-        "Two pieces of one shot that meet look like a mistake. t.reframe(clips, {scale:1.25, alternate:true}) alternates wide and a little closer. t.sound_early(c, 0.2) lets the sound lead the picture. Or put a zoom, a flash or a picture over the join.",
+        "Two pieces of one shot that meet look like a mistake. t.reframe(undefined, {scale:1.25, alternate:true}) alternates wide and a little closer on ALL clips; name only some and the warning moves along. t.sound_early(c, 0.2) lets the sound lead the picture. Or put a zoom, a flash or a picture over the join.",
     ),
     (
         "check warnings review verify heard",
-        "t.check() gives the length, what will be heard (\"/\" is a cut), and warnings: a cut inside a sentence, a jump cut in the same framing, choppy runs, labels too short, sounds that cover speech. {pictures:true} adds pictures at the joins. It cannot tell how a line was delivered.",
+        "t.check() gives the length, what will be heard (\"/\" is a cut), and warnings: a cut inside a sentence, a jump cut in the same framing, choppy runs, labels too short, sounds that cover speech. The answer is short: each piece shows only its first and last words ({full:true} gives all). warnings is a list, empty when fine. It warns when the video ends while someone talks, and about the stream's own captions cut off by a reframe. {pictures:true} adds pictures at the joins. It cannot tell how a line was delivered.",
     ),
     (
         "export finish video job wait render",
@@ -58,8 +58,8 @@ const TOPICS: &[(&str, &str)] = &[
         "outline(m) first: a line per 2 minutes. Then words(m, from, to) on the stretches that matter, and find(m, \"phrase\", {near}). Words carry no speaker or tone: viewer chat and the streamer run together. Names may be misheard: fix_words(m, heard, text).",
     ),
     (
-        "undo person hand changed left alone history",
-        "One script is one undo step. What the person set by hand is left alone, and the answer says so; only person_asked(true) at the top of a script changes it, when the person asked in chat. history() lists the last steps. You cannot undo the person's steps.",
+        "undo redo back person hand changed left alone history",
+        "One script is one undo step. What the person set by hand is left alone, and the answer says so; only person_asked(true) at the top of a script changes it, when the person asked in chat. history() lists the last steps, (undone) ones marked. undo() takes back your own last step; it must be a script of its own, and it refuses the person's steps. restore(\"c13\") brings a removed clip back, restore(\"t2\") an edit.",
     ),
     (
         "time at until near which words twice",
@@ -70,6 +70,11 @@ const TOPICS: &[(&str, &str)] = &[
         "timeline(\"Clip\", {shape:\"tall_fit\"}): wide, tall (fills, sides lost), tall_fit (whole picture over a blurred copy), square, portrait. t.settings({volume:90, fit:\"whole\"}).",
     ),
 ];
+
+/// "shorter" and "shorten" are one word to a person: five letters alike at the start is enough.
+fn same_start(a: &str, b: &str) -> bool {
+    a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count() >= 5
+}
 
 pub fn search(query: &str) -> String {
     let words: Vec<String> = query
@@ -88,8 +93,9 @@ pub fn search(query: &str) -> String {
                 words
                     .iter()
                     .filter(|w| {
-                        keys.split(' ')
-                            .any(|k| k.starts_with(w.as_str()) || w.starts_with(k))
+                        keys.split(' ').any(|k| {
+                            k.starts_with(w.as_str()) || w.starts_with(k) || same_start(k, w)
+                        })
                     })
                     .count(),
                 *text,

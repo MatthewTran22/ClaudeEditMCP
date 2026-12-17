@@ -20,6 +20,11 @@ pub fn probe(tools: &Tools, path: &Path) -> Result<Media, Refused> {
             format!("Can't read {name}. Use video, images or sound."),
         )
     };
+    // Windows device names such as CON or COM1 are not files: opening one waits for input forever.
+    // Anything that is not a plain file is refused before a program is started on it.
+    if is_device_name(path) || !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err(unreadable());
+    }
     let mut command = tools.ffprobe();
     command
         .args([
@@ -137,4 +142,75 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
     file.take(PART).read_to_end(&mut bytes)?;
     bytes.hash(&mut hasher);
     Ok(format!("{size}-{:016x}", hasher.finish()))
+}
+
+/// True if the file on disk is not the one that was imported. Only the size is looked at, which costs
+/// nothing, so it is fine to ask often. A file that is not there is "missing", not "changed".
+pub fn size_changed(media: &Media) -> bool {
+    let Ok(now) = std::fs::metadata(&media.path) else {
+        return false;
+    };
+    let was = media
+        .fingerprint
+        .split('-')
+        .next()
+        .and_then(|s| s.parse::<u64>().ok());
+    was.is_some_and(|was| was != now.len())
+}
+
+/// The careful check, for export: size and the first and last megabyte. Reads 2 MB, so not for polling.
+pub fn content_changed(media: &Media) -> bool {
+    match fingerprint(Path::new(&media.path)) {
+        Ok(now) => now != media.fingerprint,
+        Err(_) => false,
+    }
+}
+
+/// CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 (with any extension, in any case) mean a device on Windows.
+fn is_device_name(path: &Path) -> bool {
+    let Some(last) = path.file_name().map(|n| n.to_string_lossy().to_uppercase()) else {
+        return false;
+    };
+    let stem = last.split('.').next().unwrap_or("").trim_end();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix)
+            .is_some_and(|n| n.len() == 1 && n != "0" && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    matches!(stem, "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || numbered("COM")
+        || numbered("LPT")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_names_are_not_files() {
+        for name in [
+            "CON",
+            "con",
+            "NUL.mp4",
+            "COM1",
+            "lpt9.wav",
+            "C:\\x\\AUX.txt",
+            "PRN ",
+        ] {
+            assert!(is_device_name(Path::new(name)), "{name}");
+        }
+        for name in ["console.mp4", "COM0", "COM10", "video.mp4", "a.con"] {
+            assert!(!is_device_name(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn probing_a_device_name_answers_at_once() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let answer = probe(&Tools::find(), Path::new("CON"));
+            let _ = sender.send(answer.err().map(|e| e.code));
+        });
+        let answer = receiver.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(answer, Ok(Some("cannot_read".to_string())));
+    }
 }

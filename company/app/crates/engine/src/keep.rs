@@ -37,6 +37,10 @@ impl Engine {
 
     /// Finished videos of the open project, newest first. Also says which are gone from the disk.
     pub fn finished(&self) -> Vec<FinishedVideo> {
+        // The watcher writes the list a moment after an export is done. A page that asks
+        // in between must already see the new video, so write down what is done first.
+        let jobs = self.open().media.jobs();
+        self.note_finished(&jobs);
         let mut all = read_finished(self.open().desk.folder());
         for video in &mut all {
             video.missing = !Path::new(&video.path).exists();

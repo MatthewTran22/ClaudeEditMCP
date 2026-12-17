@@ -73,7 +73,16 @@ pub struct Session {
     pub title: String,
     /// What the script wrote with `log`.
     pub log: Vec<String>,
+    /// The script called `undo()`: the door takes back Claude's last step once it ends.
+    pub undo_wanted: bool,
 }
+
+/// One script may not make more changes than this, or more edits. A loop that never stops would fill the
+/// history and the project.
+pub const MOST_CHANGES: usize = 2000;
+pub const MOST_NEW_EDITS: usize = 20;
+/// No number given to a command is more than this: seconds, percent or parts of a frame. A day is 86 400.
+const MOST_NUMBER: f64 = 100_000.0;
 
 impl Session {
     pub fn new(engine: &Arc<Engine>, draft: Draft) -> Session {
@@ -95,6 +104,7 @@ impl Session {
             waiting: None,
             title: String::new(),
             log: Vec::new(),
+            undo_wanted: false,
         }
     }
 
@@ -104,6 +114,29 @@ impl Session {
     }
 
     pub fn apply(&mut self, command: Command) -> Res<Made> {
+        if self.undo_wanted {
+            return Err(bad(
+                "undo() takes back the last step, so it must be a script of its own. Run the changes in another script.",
+            ));
+        }
+        if self.commands.len() >= MOST_CHANGES {
+            return Err(refused(
+                "too_many_changes",
+                format!(
+                    "One script may make at most {MOST_CHANGES} changes. Do the rest in another script, or fewer, larger ones."
+                ),
+            ));
+        }
+        if matches!(command, Command::NewTimeline { .. })
+            && self.commands.iter().filter(|c| *c == "NewTimeline").count() >= MOST_NEW_EDITS
+        {
+            return Err(refused(
+                "too_many_edits",
+                format!(
+                    "One script may make at most {MOST_NEW_EDITS} new edits. Use timeline(\"name\") with the same name to go on with one."
+                ),
+            ));
+        }
         let name = format!("{command:?}");
         self.commands
             .push(name.split([' ', '{', '(']).next().unwrap_or("").to_string());
@@ -120,6 +153,7 @@ impl Session {
     /// The function a script calls. `args` are the arguments as JSON.
     pub fn call(&mut self, name: &str, args: &[Value]) -> Res<Value> {
         let arg = |n: usize| args.get(n).unwrap_or(&Value::Null);
+        too_big(name, args)?;
         match name {
             "project" => Ok(self.project_text()),
             "outline" => self.outline(media_id(arg(0))?, arg(1)),
@@ -140,10 +174,28 @@ impl Session {
                 Ok(Value::Null)
             }
             "restore" => {
+                // Edits come back from the bin; a clip that was removed comes back to its edit.
+                if arg(0).as_str().is_some_and(|s| s.starts_with('c')) {
+                    self.apply(Command::BringBack {
+                        clips: vec![clip_id(arg(0))?],
+                    })?;
+                    return Ok(json!("clip brought back"));
+                }
                 self.apply(Command::RestoreTimeline {
                     timeline: timeline_id(arg(0))?,
                 })?;
                 Ok(json!("brought back from the bin"))
+            }
+            "undo" => {
+                if self.changed() {
+                    return Err(bad(
+                        "undo() takes back the last step, so it must be a script of its own: it cannot come after changes.",
+                    ));
+                }
+                self.undo_wanted = true;
+                Ok(json!(
+                    "Your last step is taken back when the script ends, if it was yours."
+                ))
             }
             "fix_words" => self.fix_words(media_id(arg(0))?, arg(1), arg(2)),
             "timeline" => self.timeline_open(arg(0), arg(1)),
@@ -301,7 +353,13 @@ impl Session {
         } else {
             "closed (working from the tray)"
         };
-        let files: Vec<String> = project.media.iter().map(|m| self.media_line(m)).collect();
+        // The app's own sounds are not the person's files: they are named in sounds(), and used by name.
+        let files: Vec<String> = project
+            .media
+            .iter()
+            .filter(|m| !self.is_library_sound(m))
+            .map(|m| self.media_line(m))
+            .collect();
         let edits: Vec<String> = project.timelines.iter().map(|t| timeline_line(t)).collect();
         let mut out = vec![format!("window: {window}")];
         if files.is_empty() {
@@ -313,6 +371,16 @@ impl Session {
         out.push("edits:".into());
         out.extend(edits);
         json!(out)
+    }
+
+    /// One of the app's own sounds, which a script put in the project by name.
+    fn is_library_sound(&self, m: &Media) -> bool {
+        // The same file as well as the same fingerprint: the fingerprint can differ if the file was relinked.
+        self.draft
+            .library
+            .sounds
+            .iter()
+            .any(|s| s.media.fingerprint == m.fingerprint || s.media.path == m.path)
     }
 
     fn media_line(&self, m: &Media) -> String {
@@ -333,12 +401,7 @@ impl Session {
             MediaKind::Sound { length } => format!("sound {}", clock(*length)),
         };
         // The app's own sound effects have no speech, and Whisper does not listen to them.
-        let library_sound = self
-            .draft
-            .library
-            .sounds
-            .iter()
-            .any(|s| s.media.fingerprint == m.fingerprint);
+        let library_sound = self.is_library_sound(m);
         let words = match (m.kind.has_sound() && !library_sound, self.speech(m.id)) {
             (false, _) => String::new(),
             (true, _) if self.words_failure(m.id).is_some() => format!(
@@ -353,7 +416,22 @@ impl Session {
                     as u32
             ),
         };
-        format!("m{} {} | {kind}{words}", m.id.0, m.name)
+        let missing = if self.is_missing(m.id) {
+            ", MISSING or changed since it was added: the person must find it again in the editor before an export that uses it"
+        } else {
+            ""
+        };
+        format!("m{} {} | {kind}{words}{missing}", m.id.0, m.name)
+    }
+
+    /// The file is gone, or is not the one that was added any more.
+    fn is_missing(&self, id: MediaId) -> bool {
+        self.engine
+            .open()
+            .media
+            .statuses()
+            .iter()
+            .any(|s| s.id == id && s.missing)
     }
 
     /// One line for every stretch of the file: how much is said, and how it starts.
@@ -499,9 +577,11 @@ impl Session {
             let text = plain(&format!("{} {}", s.name, s.good_for));
             words.iter().all(|w| text.contains(w.as_str()))
         };
+        // A question gets the best twelve. No question lists the whole library, shortly: name and what it is for.
+        let everything = words.is_empty();
         let found: Vec<String> = list
             .filter(fits)
-            .take(12)
+            .take(if everything { 100 } else { 12 })
             .map(|s| {
                 format!(
                     "{} | {} | hit at {:.1}s",
@@ -512,7 +592,7 @@ impl Session {
             })
             .collect();
         if found.is_empty() {
-            json!("No sound fits. Try one word, or sounds() for all.")
+            json!("No sound fits. Try one word, or sounds() for the whole library.")
         } else {
             json!(found)
         }
@@ -525,7 +605,14 @@ impl Session {
             .iter()
             .rev()
             .take(12)
-            .map(|s| format!("s{} {:?} {}", s.number, s.by, s.title))
+            .map(|s| {
+                let undone = if s.number > history.now {
+                    " (undone)"
+                } else {
+                    ""
+                };
+                format!("s{} {:?} {}{undone}", s.number, s.by, s.title)
+            })
             .collect();
         json!(lines)
     }
@@ -741,6 +828,27 @@ fn is_fun(word: &str) -> bool {
 }
 
 // ---- Reading names and times out of what a script passed in ----
+
+/// A number no video has: 1e15 seconds, or a million percent. Refused, so no edit grows to an absurd length.
+fn too_big(name: &str, args: &[Value]) -> Res<()> {
+    fn walk(v: &Value) -> Option<f64> {
+        match v {
+            Value::Number(n) => n.as_f64().filter(|x| x.abs() > MOST_NUMBER),
+            Value::Array(list) => list.iter().find_map(walk),
+            Value::Object(map) => map.values().find_map(walk),
+            _ => None,
+        }
+    }
+    match args.iter().find_map(walk) {
+        Some(n) => Err(refused(
+            "number_too_big",
+            format!(
+                "{name}: {n} is too big. Times are in seconds (a day is 86400), sizes in parts of the frame or percent."
+            ),
+        )),
+        None => Ok(()),
+    }
+}
 
 pub fn id_number(v: &Value, letter: char) -> Res<u32> {
     match v {

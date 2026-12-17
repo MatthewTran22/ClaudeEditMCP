@@ -67,6 +67,10 @@ pub struct MediaStatus {
     /// Percent of the small pictures, waves and pieces that are made. 100 means ready.
     pub ready: u8,
     pub words: WordsStatus,
+    /// One of the app's own sounds that a script put in the project. The media list hides it: it is
+    /// not one of the person's files.
+    #[serde(default)]
+    pub app_sound: bool,
 }
 
 /// Which file the players should use.

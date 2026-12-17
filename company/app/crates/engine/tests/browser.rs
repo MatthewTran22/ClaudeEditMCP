@@ -274,7 +274,7 @@ fn a_waiting_claude_is_allowed_and_everything_goes_back_to_before_it_came() {
         wait_until("the script runs after Allow", || {
             *assistant.script_ran.lock().unwrap()
         });
-        page.wait_for("document.querySelector('.waiting') === null && document.body.innerText.includes('Remove')", 10.0).unwrap();
+        page.wait_for("document.querySelector('.waiting') === null && document.body.innerText.includes('Disconnect')", 10.0).unwrap();
 
         // Claude changes the name, then the person does: going back to before Claude takes both.
         let draft = engine.open().desk.draft();
@@ -300,7 +300,7 @@ fn a_waiting_claude_is_allowed_and_everything_goes_back_to_before_it_came() {
         )
         .unwrap();
 
-        click(&mut page, "Back to before");
+        click(&mut page, "Undo its work");
         page.wait_for("document.querySelector('.notice.asking') !== null && document.body.innerText.includes('Take mine back too')", 10.0).unwrap();
         assert_eq!(
             name_of(&engine),

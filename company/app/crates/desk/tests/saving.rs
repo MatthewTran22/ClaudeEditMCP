@@ -474,3 +474,23 @@ fn one_cut_among_a_thousand_clips_is_quick() {
     let _ = std::fs::remove_dir_all(&folder);
     let _unused: Option<Arc<()>> = None;
 }
+
+/// A page that crashes mid-drag never says the drag is over, so the flag has to run out by itself.
+#[test]
+fn a_forgotten_drag_expires() {
+    let folder = fresh("drag");
+    let desk = open(&folder).expect("opens");
+    desk.set_dragging(true);
+    assert!(
+        !desk.wait_for_hand(std::time::Duration::from_millis(200)),
+        "still dragging at first"
+    );
+    assert!(
+        desk.wait_for_hand(std::time::Duration::from_secs(15)),
+        "the drag should have expired"
+    );
+    desk.set_dragging(true);
+    desk.set_dragging(false);
+    assert!(desk.wait_for_hand(std::time::Duration::from_millis(50)));
+    let _ = std::fs::remove_dir_all(&folder);
+}

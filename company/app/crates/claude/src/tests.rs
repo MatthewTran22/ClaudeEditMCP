@@ -1090,7 +1090,18 @@ fn show_answers() {
 
 #[test]
 fn words_that_are_not_written_down_yet_are_a_plain_wait() {
-    let lab = lab("waiting");
+    // Stand-ins for Whisper and its model, so this test does not depend on what is installed here.
+    // The file below does not exist, so Whisper is never started.
+    let tools_folder =
+        std::env::temp_dir().join(format!("editor-claude-fake-whisper-{}", std::process::id()));
+    for file in ["models/turbo.bin", "whisper/whisper-cli.exe"] {
+        let path = tools_folder.join(file);
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        std::fs::write(&path, b"stand-in").expect("stand-in");
+    }
+    let mut tools = Tools::find();
+    tools.whisper = tools_folder.clone();
+    let lab = lab_with("waiting", tools);
     let media = Media {
         id: MediaId(0),
         name: "New.mp4".into(),
@@ -1121,6 +1132,7 @@ fn words_that_are_not_written_down_yet_are_a_plain_wait() {
             .text
             .contains("words: not yet")
     );
+    let _ = std::fs::remove_dir_all(&tools_folder);
 }
 
 #[test]
@@ -1735,4 +1747,379 @@ fn rehearsal_server() {
     while !lab.home.join("stop").exists() {
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+// ---- What the testers sent back ----
+
+/// What the script returned, without the notes the door adds around it.
+fn returned(answer: &door::Answer) -> String {
+    answer
+        .text
+        .lines()
+        .filter(|l| !l.starts_with("The person changed") && !l.starts_with("step s"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A video whose words, silences and loudness are exactly as given, for the cases the made-up talk cannot make.
+fn video_with(
+    lab: &Lab,
+    name: &str,
+    length: f64,
+    words: &[(f64, f64, &str)],
+    quiet: &[(f64, f64)],
+    loudness: Option<Vec<u8>>,
+) -> MediaId {
+    let id = video(lab, name, length, &[]);
+    let words: Vec<Word> = words
+        .iter()
+        .map(|(a, b, text)| Word {
+            start: Ticks::from_seconds(*a),
+            end: Ticks::from_seconds(*b),
+            text: text.to_string(),
+            unsure: false,
+        })
+        .collect();
+    let quiet: Vec<Span> = quiet
+        .iter()
+        .map(|(a, b)| Span {
+            from: Ticks::from_seconds(*a),
+            to: Ticks::from_seconds(*b),
+        })
+        .collect();
+    let desk = lab.engine.open().desk;
+    desk.forget_speech(id);
+    desk.heard(
+        id,
+        HeardPart {
+            span: Span {
+                from: Ticks::ZERO,
+                to: Ticks::from_seconds(length),
+            },
+            words,
+            quiet,
+            finished: true,
+        },
+        loudness,
+    );
+    id
+}
+
+/// Whisper stretched "purposes" over the pause after it, and the silence was not heard as silence.
+const STRETCHED: &[(f64, f64, &str)] = &[
+    (100.0, 100.25, "No,"),
+    (100.3, 100.55, "it's"),
+    (100.6, 100.9, "only"),
+    (100.95, 101.2, "for"),
+    (101.25, 101.9, "decorative"),
+    (101.95, 105.9, "purposes."),
+    (104.9, 105.15, "Stop"),
+    (105.2, 105.7, "avoiding"),
+    (105.75, 106.1, "the"),
+    (106.15, 106.9, "question."),
+];
+
+fn stretched_loudness() -> Vec<u8> {
+    let mut loud = vec![3u8; 20_000];
+    for (a, b) in [(100.0, 102.4), (104.9, 107.0)] {
+        for bin in loud
+            .iter_mut()
+            .take((b * 100.0) as usize)
+            .skip((a * 100.0) as usize)
+        {
+            *bin = 60;
+        }
+    }
+    loud
+}
+
+#[test]
+fn the_last_moment_stops_after_its_last_word_and_not_in_the_next_sentence() {
+    let lab = lab("stretched");
+    video_with(
+        &lab,
+        "Stream.mp4",
+        200.0,
+        STRETCHED,
+        &[],
+        Some(stretched_loudness()),
+    );
+    let answer = run(
+        &lab,
+        r#"const t = timeline("E"); t.add("m1", {from:"it's only for decorative", to:"only for decorative purposes", pauses:"gentle"}); return t.check()"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let project = lab.engine.open().desk.now().project;
+    let t = &project.timelines[0];
+    let end = t.main.last().expect("a clip").end(t.rate).seconds();
+    assert!(
+        end < 103.5,
+        "the clip ends at {end} s, in the next sentence"
+    );
+    assert!(
+        end > 102.3,
+        "the clip ends at {end} s, before the word is said"
+    );
+    assert!(
+        !answer.text.contains("Stop"),
+        "the next sentence is heard: {}",
+        answer.text
+    );
+}
+
+#[test]
+fn a_video_that_ends_in_the_next_sentence_is_warned_about() {
+    let lab = lab("ending");
+    video_with(
+        &lab,
+        "Stream.mp4",
+        200.0,
+        STRETCHED,
+        &[],
+        Some(stretched_loudness()),
+    );
+    let answer = run(
+        &lab,
+        r#"const t = timeline("E"); const a = t.add("m1", {from:"it's only for decorative", to:"only for decorative purposes"}); t.trim(a.clips[0], {end: 105.4}); return t.check().warnings"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        answer.text.contains("the video ends") && answer.text.contains("t.trim"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn claude_takes_back_its_own_last_step_but_not_the_persons() {
+    let lab = lab("undo");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let desk = lab.engine.open().desk;
+    assert!(!run(&lab, r#"const t = timeline("U"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.text("Hi",{at:1,for:2})"#).failed());
+    assert!(!desk.now().project.timelines[0].main.is_empty());
+    // Not in a script that also changes things.
+    let mixed = run(&lab, r#"timeline("U").text("x",{at:1,for:2}); undo()"#);
+    assert!(mixed.failed(), "{}", mixed.text);
+    let undone = run(&lab, "undo()");
+    assert!(!undone.failed(), "{}", undone.text);
+    assert!(undone.text.contains("Took back"), "{}", undone.text);
+    assert!(
+        desk.now()
+            .project
+            .timelines
+            .iter()
+            .all(|t| t.main.is_empty()),
+        "the clip is gone"
+    );
+    let history = run(&lab, "return history()");
+    assert!(history.text.contains("(undone)"), "{}", history.text);
+    // The person's step is theirs.
+    let before = desk.history().now;
+    desk.edit(
+        "Rename",
+        &[Command::RenameTimeline {
+            timeline: desk.now().project.timelines[0].id,
+            name: "Mine".into(),
+        }],
+    )
+    .expect("rename");
+    let refused = run(&lab, "undo()");
+    assert!(refused.text.contains("person's"), "{}", refused.text);
+    assert!(desk.history().now > before, "the person's step stays");
+    assert_eq!(desk.now().project.timelines[0].name, "Mine");
+}
+
+#[test]
+fn a_removed_clip_comes_back_with_restore() {
+    let lab = lab("restore-clip");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("R"); const a = t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.remove(a.clips[0]); return a.clips[0]"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let clip = returned(&answer).trim().to_string();
+    assert_eq!(
+        returned(&run(&lab, "return timeline('R').check().pieces")).trim(),
+        "0"
+    );
+    assert!(!run(&lab, &format!("restore(\"{clip}\")")).failed());
+    assert_eq!(
+        returned(&run(&lab, "return timeline('R').check().pieces")).trim(),
+        "1"
+    );
+}
+
+#[test]
+fn warnings_are_always_a_list_and_the_check_is_short() {
+    let lab = lab("shape-of-check");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let clean = run(
+        &lab,
+        r#"const t = timeline("C"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); const w = t.check().warnings; return Array.isArray(w) + " " + w.length"#,
+    );
+    assert_eq!(returned(&clean).trim(), "true 0", "{}", clean.text);
+    // A long moment shows the start and the end of the piece, and everything on request.
+    let script = |opts: &str| {
+        format!(
+            r#"const t = timeline("C"); t.add("m1", {{from:"so the alarm goes off", to:"it was a trap", near:"1:40"}}); return t.check({opts}).heard"#
+        )
+    };
+    let short = run(&lab, &script("")).text;
+    let full = run(&lab, &script("{full:true}")).text;
+    assert!(short.contains("..."), "{short}");
+    assert!(full.len() > short.len() && !full.contains("..."), "{full}");
+}
+
+#[test]
+fn reframe_says_at_once_when_joins_are_still_the_same_and_when_the_zoom_adds_up() {
+    let lab = lab("reframe-says");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("F");
+const a = t.add("m1", {from:"so the alarm goes off", to:"so the alarm goes off"});
+const b = t.add("m1", {from:"and we are fine", to:"and we are fine"});
+const c = t.add("m1", {from:"pull up pull up", to:"pull up pull up"});
+const jumps = t.check().warnings;
+const some = t.reframe([a.clips[0], c.clips[0]], {scale:1.25, alternate:true});
+const all = t.reframe(undefined, {scale:1.25});
+const z = t.zoom({at:"pull up", which:1, amount:1.5});
+return {jumps, some, all, z};"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    // Both clips of a jump cut are named, c1 as well as c2.
+    let jumps = answer.text.split("some:").next().unwrap_or("");
+    assert!(jumps.contains("3 places"), "{}", answer.text);
+    // Naming only some leaves a join, and the answer says to name all.
+    assert!(
+        answer.text.contains("still have the same framing"),
+        "{}",
+        answer.text
+    );
+    // 1.5x on top of a clip at 1.25x is 1.9x, said when the zoom is made.
+    assert!(answer.text.contains("1.9x"), "{}", answer.text);
+}
+
+#[test]
+fn the_streams_own_captions_are_warned_about_when_the_picture_is_zoomed() {
+    let lab = lab("burnt");
+    let id = video(&lab, "Stream.mp4", 600.0, PLANTS);
+    lab.engine.open().desk.learn(
+        id,
+        editor_core::Facts {
+            words_on_picture: Some(true),
+        },
+    );
+    let answer = run(
+        &lab,
+        r#"const t = timeline("B"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.reframe(undefined, {scale:1.25}); return t.check().warnings"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        answer.text.contains("captions") && answer.text.contains("t.cover"),
+        "{}",
+        answer.text
+    );
+    // Covered for the whole edit, the warning is gone.
+    let answer = run(
+        &lab,
+        r#"const t = timeline("B"); t.cover({at:0, for:600, box:[0,0.72,1,1]}); return t.check().warnings"#,
+    );
+    assert!(!answer.text.contains("own captions"), "{}", answer.text);
+}
+
+#[test]
+fn search_understands_shorter_and_history() {
+    assert!(crate::help::search("make it shorter").contains("shorten_pauses"));
+    assert!(crate::help::search("history").contains("undo()"));
+}
+
+#[test]
+fn sounds_without_a_question_lists_the_whole_library_and_the_project_hides_it() {
+    let lab = lab("library-list");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    library(&lab);
+    assert!(
+        run(&lab, "return sounds('')")
+            .text
+            .contains("record_scratch")
+    );
+    let answer = run(
+        &lab,
+        r#"const t = timeline("S"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.sound("record_scratch", {at:"alarm"}); return project()"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        !answer.text.contains("record_scratch"),
+        "the app's own sound is not one of the person's files: {}",
+        answer.text
+    );
+    assert!(answer.text.contains("Stream.mp4"), "{}", answer.text);
+}
+
+#[test]
+fn numbers_no_video_has_are_refused() {
+    let lab = lab("numbers");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    for script in [
+        r#"const t = timeline("O"); t.text("x", {at:0, for:1e15})"#,
+        r#"const t = timeline("O"); const a = t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.speed(a.clips[0], NaN)"#,
+        r#"const t = timeline("O"); t.zoom({at:1, until:2, amount:NaN})"#,
+    ] {
+        let answer = run(&lab, script);
+        assert!(answer.failed(), "{script}: {}", answer.text);
+    }
+    // Nothing was made: not even the edit.
+    assert_eq!(lab.engine.open().desk.now().project.timelines.len(), 1);
+}
+
+#[test]
+fn an_edit_of_a_day_is_not_exported() {
+    let lab = lab("day-long");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("Long"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.text("x", {at:0, for:90000}); t.export({name:"Long"})"#,
+    );
+    assert!(answer.failed(), "{}", answer.text);
+    assert!(answer.text.contains("hours long"), "{}", answer.text);
+    assert!(
+        lab.engine
+            .open()
+            .desk
+            .now()
+            .project
+            .timelines
+            .iter()
+            .all(|t| t.name != "Long"),
+        "nothing was changed"
+    );
+}
+
+#[test]
+fn one_script_cannot_make_thousands_of_edits_or_changes() {
+    let lab = lab("caps");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(&lab, "for (let i = 0; i < 3000; i++) timeline('T' + i);");
+    assert!(answer.failed(), "{}", answer.text);
+    assert_eq!(lab.engine.open().desk.now().project.timelines.len(), 1);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("Many"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); for (let i = 0; i < 2100; i++) t.text("x", {at:1, for:2});"#,
+    );
+    assert!(answer.failed(), "{}", answer.text);
+    assert!(answer.text.contains("at most"), "{}", answer.text);
+}
+
+#[test]
+fn a_call_that_is_not_a_function_says_what_to_do() {
+    let lab = lab("not-a-function");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("N"); return t.items().split("\n")"#,
+    );
+    assert!(answer.failed());
+    assert!(answer.text.contains("give lists"), "{}", answer.text);
 }

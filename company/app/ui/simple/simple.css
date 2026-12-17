@@ -1,9 +1,24 @@
 /* The simple window. Only uses the tokens of kit/base.css. */
 body { overflow: auto; }
-.simple { max-width: 880px; margin: 0 auto; padding: 18px 24px 40px; display: grid; gap: 14px; }
+.simple { max-width: 1240px; margin: 0 auto; padding: 18px 24px 40px; display: grid; gap: 14px; align-items: start; font-size: 13px; line-height: 18px; }
+/* Narrow: one stack, with the finished videos second so that a video that opens is not off screen. */
+.simple .column { display: contents; }
+.simple .claude-part { order: 1; }
+.simple .finished { order: 2; }
+.simple .media { order: 3; }
+.simple .changes { order: 4; }
+.simple header, .simple .waiting { order: 0; }
+@media (min-width: 1000px) {
+  .simple { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+  .simple header, .simple .waiting { grid-column: 1 / -1; }
+  .simple .column { display: grid; gap: 14px; align-content: start; }
+  .simple .column:last-of-type { position: sticky; top: 14px; }
+  .simple section { order: 0; }
+}
 .simple header { display: flex; align-items: center; gap: 8px; height: 32px; }
-.simple header h1 { font: 600 15px/20px var(--ui); flex: 1; }
-.simple section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--corner); }
+.simple header h1 { font: 600 16px/22px var(--ui); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.simple header .hint { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.simple section { overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: var(--corner); }
 .simple section > h2 { font: 600 var(--size-l)/20px var(--ui); padding: 10px 14px 0; display: flex; align-items: center; gap: 8px; }
 .simple section > h2 .num { color: var(--text-3); font-weight: 400; }
 .simple section > h2 .grow { flex: 1; }
@@ -11,7 +26,10 @@ body { overflow: auto; }
 .simple .quiet { color: var(--text-2); }
 .simple .dim { color: var(--text-3); }
 .simple .bad { color: var(--error); }
-.simple code { font: 12px var(--num); color: var(--text); background: var(--window); padding: 2px 6px; border-radius: var(--corner); user-select: all; }
+.simple code { font: 12px var(--num); color: var(--text-2); user-select: all; word-break: break-all; }
+.simple .address { font-size: var(--size); }
+.simple .problem { display: flex; gap: 8px; align-items: flex-start; color: var(--text); background: var(--lane); border-left: 3px solid var(--error); padding: 6px 10px; border-radius: var(--corner); overflow-wrap: anywhere; }
+.simple .problem svg { color: var(--error); margin-top: 1px; }
 
 /* Claude */
 .simple .claude { display: flex; align-items: center; gap: 10px; }
@@ -22,27 +40,48 @@ body { overflow: auto; }
 @keyframes breathe { 50% { opacity: .35; } }
 
 /* The place to drop files */
-.simple .drop { border: 1px dashed var(--control); border-radius: var(--corner); padding: 18px; display: flex; align-items: center; gap: 12px; justify-content: center; color: var(--text-2); }
+.simple .drop { border: 1px dashed var(--control); border-radius: var(--corner); padding: 16px; display: flex; align-items: center; gap: 12px; justify-content: center; color: var(--text-2); }
 .simple .drop.over { border-color: var(--select); background: var(--lane); color: var(--text); }
 
-/* Lists */
+/* Lists. Every cell may shrink (minmax 0), so that a long message can never push out the name. */
 .simple .rows { display: grid; }
-.simple .row { display: grid; grid-template-columns: 56px 1fr auto auto; align-items: center; gap: 10px; min-height: 30px; padding: 3px 6px; border-top: 1px solid var(--rule); }
+.simple .row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; min-height: 34px; padding: 4px 6px; border-top: 1px solid var(--rule); }
 .simple .row:first-child { border-top: 0; }
 .simple .row:hover { background: var(--lane); }
-.simple .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.simple .row .kind { font-size: var(--size-s); color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
-.simple .row.changes { grid-template-columns: 14px 1fr auto auto; }
+.simple .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.simple .row .kind { color: var(--text-3); }
+.simple .info { display: grid; min-width: 0; gap: 1px; }
+.simple .sub { display: flex; gap: 8px; align-items: center; min-width: 0; color: var(--text-3); font-size: var(--size); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.simple .sub .bad { overflow: hidden; text-overflow: ellipsis; }
+.simple .row.media-row { grid-template-columns: 72px minmax(0, 1fr) auto auto; }
+.simple .thumb { width: 72px; height: 40px; border-radius: var(--corner); background: var(--window); overflow: hidden; display: block; position: relative; }
+.simple .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.simple .thumb.sound { background: var(--sound); }
+.simple .thumb.sound::after { content: "\266A"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--sound-ink); font-size: 18px; }
+.simple .player { display: grid; gap: 6px; }
+.simple .player-bar { display: flex; gap: 8px; align-items: center; }
+.simple .player-bar .name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.simple .player audio { width: 100%; }
+.simple .player img.big { width: 100%; max-height: 360px; object-fit: contain; background: #000; border-radius: var(--corner); }
+.simple .row.exporting { grid-template-columns: minmax(0, 1fr) 80px auto auto; }
+.simple .row.finished-row { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.simple .flag { color: var(--error); display: grid; }
+.simple .row.changes { grid-template-columns: 10px minmax(0, 1fr) auto auto; }
+.simple .row.changes .name { white-space: normal; }
+.simple .row.changes .sub { white-space: normal; }
 .simple .row.chosen { background: var(--control); }
-.simple .row.undone .name { color: var(--text-3); text-decoration: line-through; }
+.simple .row.undone .info { color: var(--text-3); text-decoration: line-through; }
 .simple .mark { width: 8px; height: 14px; background: var(--claude); display: block; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
 .simple .bar { height: 3px; background: var(--control); border-radius: 2px; overflow: hidden; width: 80px; }
 .simple .bar > i { display: block; height: 100%; background: var(--text-2); }
-.simple video { width: 100%; max-height: 420px; background: #000; border-radius: var(--corner); }
-.simple .notice { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--lane); box-shadow: var(--float); padding: 6px 12px; border-radius: var(--corner); display: flex; gap: 10px; align-items: center; }
+.simple video { width: 100%; max-height: 60vh; background: #000; border-radius: var(--corner); }
+.notice { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--lane); box-shadow: var(--float); padding: 6px 12px; border-radius: var(--corner); display: flex; gap: 10px; align-items: center; }
 
 /* A Claude that waits for Allow: at the top, and loud */
 .simple .waiting { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--lane); border: 2px solid var(--claude); border-radius: var(--corner); }
 .simple .waiting .grow { flex: 1; }
-.simple .row.allowed { grid-template-columns: 1fr auto auto auto; }
-.simple .notice.asking { z-index: 10; max-width: 90vw; }
+.simple .row.allowed { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+.notice.asking { z-index: 10; max-width: 90vw; }
+
+.simple .problems { position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; max-width: 90vw; z-index: 9; }
+.simple .notice.problem { position: static; transform: none; }

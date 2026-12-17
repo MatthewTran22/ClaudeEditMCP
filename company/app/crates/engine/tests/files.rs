@@ -174,3 +174,61 @@ fn a_moved_project_is_found_again() {
     engine.close();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn rejected_files_are_all_named_and_a_second_drop_is_said_to_be_a_copy() {
+    let root = fresh("rejects");
+    let engine = start(&root.join("home"), None);
+    let (broken, notes, good) = (
+        root.join("broken.mp4"),
+        root.join("notes.txt"),
+        root.join("pic.png"),
+    );
+    std::fs::write(
+        &broken,
+        (0..2000u32)
+            .map(|n| (n * 7 % 251) as u8)
+            .collect::<Vec<u8>>(),
+    )
+    .unwrap();
+    std::fs::write(&notes, "hello").unwrap();
+    picture(&good, "red");
+    let say = |paths: Vec<&Path>| {
+        engine.answer(Request::Import {
+            paths: paths
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect(),
+            to: ImportTo::List,
+        })
+    };
+    // Only bad files: one refusal that names both.
+    let Err(refusal) = say(vec![&broken, &notes]) else {
+        panic!("bad files were accepted");
+    };
+    assert!(refusal.message.contains("broken.mp4") && refusal.message.contains("notes.txt"));
+    // A good file beside them: the notes name both bad ones.
+    let Reply::Made(made) = say(vec![&broken, &notes, &good]).unwrap() else {
+        panic!("not made");
+    };
+    assert!(made.notes.iter().any(|n| n.contains("broken.mp4")));
+    assert!(made.notes.iter().any(|n| n.contains("notes.txt")));
+    // The same picture again, saved under another path as a browser does: it is said to be a copy.
+    let again = engine.free_pasted_name("pic", "png", false).unwrap();
+    std::fs::copy(&good, &again).unwrap();
+    let again2 = engine.free_pasted_name("pic", "png", false).unwrap();
+    std::fs::copy(&good, &again2).unwrap();
+    assert_eq!(
+        again2.file_name().unwrap(),
+        "pic.png",
+        "the dropped name is kept"
+    );
+    let Reply::Made(made) = say(vec![&again]).unwrap() else {
+        panic!("not made");
+    };
+    assert!(
+        made.notes
+            .iter()
+            .any(|n| n.contains("pic.png") && n.contains("already"))
+    );
+}
