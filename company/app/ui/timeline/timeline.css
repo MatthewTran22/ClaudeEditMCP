@@ -133,3 +133,5 @@
 .lane .first { pointer-events: none; }
 #ruler .head .num { position: static; }
 #box { pointer-events: none; }
+
+.lane .hint { position: absolute; left: 10px; top: 0; bottom: 0; display: flex; align-items: center; color: var(--text-3); font-style: italic; pointer-events: none; opacity: .7; }

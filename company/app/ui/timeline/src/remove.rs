@@ -482,17 +482,39 @@ mod tests {
     }
 
     #[test]
-    fn the_quiet_band_is_one_thing_and_delete_turns_captions_off() {
-        let mut w = world();
-        // 0.5 px a frame: each caption is a few pixels wide.
+    fn in_a_band_a_click_still_chooses_the_one_caption_under_it() {
+        let w = world();
+        let captions = w.captions();
+        // 0.5 px a frame: each caption is a few pixels wide, so they are drawn as a band.
         let (scene, strip, view) = w.scene(0.5);
         assert!(scene.captions_are_a_band(0.0, view.place(view.width), 0.5));
-        for x in [2.0, 10.0, 500.0] {
+        for caption in &captions {
+            let key = |c: &Caption| (c.words.first().unwrap().key, c.words.last().unwrap().key);
+            let (first, last) = key(caption);
+            let middle = view.x_of((caption.from.0 + caption.to.0) as f64 / 2.0);
             assert_eq!(
-                scene.hit(LaneKind::Captions, &view, &strip, x, 10.0, 26.0),
-                Hit::CaptionsRow
+                scene.hit(LaneKind::Captions, &view, &strip, middle, 10.0, 26.0),
+                Hit::Caption(caption.clip, first, last)
             );
         }
+        // Far from any caption there is nothing to choose.
+        assert_eq!(
+            scene.hit(LaneKind::Captions, &view, &strip, 900.0, 10.0, 26.0),
+            Hit::Empty
+        );
+        // Zoomed far out a caption is under one pixel: a click one pixel beside it still finds it.
+        let (scene, strip, view) = w.scene(0.02);
+        let c = &captions[1];
+        let x = view.x_of(c.to.0 as f64) + 2.0;
+        assert!(matches!(
+            scene.hit(LaneKind::Captions, &view, &strip, x, 10.0, 26.0),
+            Hit::Caption(clip, ..) if clip == c.clip
+        ));
+    }
+
+    #[test]
+    fn only_the_name_of_the_row_chooses_all_captions_and_delete_turns_them_off() {
+        let mut w = world();
         let s = Selection {
             whole: Some(Whole::Lane(LaneKind::Captions)),
             ..Selection::default()
@@ -513,14 +535,55 @@ mod tests {
     }
 
     #[test]
-    fn what_is_drawn_and_what_is_clicked_agree_on_the_band() {
+    fn what_is_drawn_and_what_is_clicked_agree_at_every_zoom() {
         let w = world();
+        let captions = w.captions();
         for ppf in [0.05, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0] {
             let (scene, strip, view) = w.scene(ppf);
-            let band = scene.captions_are_a_band(view.from, view.place(view.width), ppf);
-            let hit = scene.hit(LaneKind::Captions, &view, &strip, 20.0, 10.0, 26.0);
-            assert_eq!(band, hit == Hit::CaptionsRow, "{ppf}: {hit:?}");
+            for c in &captions {
+                let middle = view.x_of((c.from.0 + c.to.0) as f64 / 2.0);
+                let hit = scene.hit(LaneKind::Captions, &view, &strip, middle, 10.0, 26.0);
+                assert!(
+                    matches!(hit, Hit::Caption(clip, first, _) if clip == c.clip && first == c.words[0].key),
+                    "{ppf}: {hit:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn things_that_do_not_overlap_in_time_share_a_row_whatever_their_drawn_width() {
+        let mut w = world();
+        let flash = |at| item(LaneKind::Effects, What::Flash { strength: 0.5 }, at, 20);
+        // Five short ones apart in time, and a sixth on top of the first.
+        w.run(&[
+            flash(10),
+            flash(100),
+            flash(200),
+            flash(300),
+            flash(400),
+            flash(15),
+        ]);
+        for ppf in [0.01, 1.0, 10.0] {
+            let (scene, ..) = w.scene(ppf);
+            let rows: Vec<u8> = scene.lanes[&LaneKind::Effects]
+                .iter()
+                .map(|b| b.row)
+                .collect();
+            assert_eq!(
+                rows.iter().filter(|r| **r == 0).count(),
+                5,
+                "{ppf}: {rows:?}"
+            );
+            assert_eq!(scene.rows_of(LaneKind::Effects), 2, "{ppf}");
+        }
+        // With nothing overlapping, the lane has one row.
+        let mut w = world();
+        w.run(&[
+            item(LaneKind::Effects, What::Flash { strength: 0.5 }, 10, 20),
+            item(LaneKind::Effects, What::Flash { strength: 0.5 }, 30, 20),
+        ]);
+        assert_eq!(w.scene(0.01).0.rows_of(LaneKind::Effects), 1);
     }
 
     // ---- Words of a caption ----

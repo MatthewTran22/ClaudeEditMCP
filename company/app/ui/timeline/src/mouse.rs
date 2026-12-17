@@ -189,15 +189,6 @@ pub fn down(row: Row, ev: PointerEvent, parts: Parts) {
             e.seek_place(view.place(x));
             Some(Drag::Scrub)
         }
-        Hit::CaptionsRow => {
-            // Drawn as one quiet band, so the row is one thing.
-            e.choose(Selection {
-                whole: Some(Whole::Lane(editor_core::LaneKind::Captions)),
-                ..Selection::default()
-            });
-            e.seek_place(view.place(x));
-            Some(Drag::Scrub)
-        }
         Hit::Empty => {
             if !more {
                 e.choose(Selection::default());
@@ -584,15 +575,6 @@ pub fn context_menu(row: Row, ev: PointerEvent, parts: Parts) {
                 }),
             ]
         }
-        Hit::CaptionsRow => {
-            e.choose(Selection {
-                whole: Some(Whole::Lane(editor_core::LaneKind::Captions)),
-                ..Selection::default()
-            });
-            vec![Entry::item("Remove all captions", || {
-                crate::remove::remove_all(editor_core::LaneKind::Captions)
-            })]
-        }
         Hit::Stretch(id) => {
             e.selection.update(|s| s.slice = Some(id));
             stretch_entries(id)
@@ -670,6 +652,33 @@ fn stretch_entries(id: editor_core::SliceId) -> Vec<Entry> {
         Entry::item("Open again", move || set("Open again", SliceState::Draft)),
         Entry::item("Do this stretch again", again).disabled_if(!can_again),
     ]
+}
+
+/// The name of what is under the mouse becomes the hover text of the lane, for blocks too small to
+/// show it inside.
+pub fn hover(row: Row, ev: &PointerEvent, parts: Parts) {
+    let Row::Lane(lane) = row else { return };
+    if ev.buttons() != 0 {
+        return;
+    }
+    let Some((el, x, y, height)) = at(ev) else {
+        return;
+    };
+    let e = editor();
+    let view = e.view.get_untracked();
+    let text = parts.scene.with_untracked(|s| {
+        s.block_under(lane, &view, x, y, height)
+            .filter(|b| b.kind != crate::scene::Kind::Raw)
+            .map(|b| b.label.clone())
+    });
+    match text {
+        Some(t) => {
+            let _ = el.set_attribute("title", &t);
+        }
+        None => {
+            let _ = el.remove_attribute("title");
+        }
+    }
 }
 
 #[cfg(test)]
