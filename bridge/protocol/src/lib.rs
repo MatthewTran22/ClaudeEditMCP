@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Goes up when old apps can no longer understand the bridge.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Close codes the app must not answer with a quick reconnect.
 pub const CLOSED_REPLACED: u16 = 4000;
@@ -11,6 +11,8 @@ pub const CLOSED_BAD_MESSAGE: u16 = 4001;
 pub const CLOSED_NEW_SECRET: u16 = 4002;
 /// Another computer of the same person connected while this one was silent. Reconnecting is fine.
 pub const CLOSED_TAKEN_OVER: u16 = 4003;
+/// The person already has the most computers connected that one account may have. Reconnect slowly.
+pub const CLOSED_TOO_MANY: u16 = 4004;
 
 /// Biggest answer to one call, as JSON. The app must check this before sending.
 pub const LARGEST_ANSWER: usize = 3 * 1024 * 1024;
@@ -47,8 +49,8 @@ pub enum Outcome {
     Failed,
     /// The connection works, but the editor itself is not running.
     EditorOff,
-    /// There were not enough credits. The parts hold the bridge's sentence.
-    NoCredits,
+    /// The account has no access, and its free videos are used. The parts hold the bridge's sentence.
+    NoAccess,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,16 +63,26 @@ pub enum Leaving {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
-    /// One credit is put aside
+    /// The video is allowed and being made
     Held,
-    /// The video was finished and paid for
-    Charged,
-    /// It failed, and the credit is back
+    /// The video was finished
+    Finished,
+    /// It failed, so it does not count
     GivenBack,
-    /// Nothing was heard for too long, and the credit is back
+    /// Nothing was heard for too long, so it does not count (a late `finished` still counts)
     Expired,
     /// The bridge has never heard of this job
     Unknown,
+}
+
+/// One video that is about to be made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PermitJob {
+    /// New for every try, written to disk before asking
+    pub job: String,
+    /// What the video is made of, as a fingerprint that a new name does not change. The same
+    /// `edit` again is the same video, and costs nothing more.
+    pub edit: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,7 +106,7 @@ pub enum FromApp {
         parts: Vec<Part>,
     },
     Permit {
-        jobs: Vec<String>,
+        jobs: Vec<PermitJob>,
     },
     Finished {
         job: String,
@@ -112,7 +124,11 @@ pub enum FromApp {
 pub enum FromBridge {
     Welcome {
         person: String,
-        credits: i64,
+        /// Seconds since 1970, left out when the account has no access
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        access_until: Option<i64>,
+        /// Different edits the account may still export without access
+        free_left: i64,
     },
     UpdateNeeded {
         at_least: String,
@@ -126,13 +142,11 @@ pub enum FromBridge {
     PermitAnswer {
         jobs: Vec<String>,
         allowed: bool,
-        credits: i64,
         message: String,
     },
     Settled {
         job: String,
         state: JobState,
-        credits: i64,
     },
 }
 

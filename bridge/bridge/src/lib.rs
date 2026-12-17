@@ -1,8 +1,8 @@
 //! The bridge between Claude and the editor on a person's computer.
+pub mod access;
 pub mod calls;
 pub mod claude;
 pub mod computers;
-pub mod credits;
 pub mod who;
 
 use std::net::SocketAddr;
@@ -25,8 +25,12 @@ pub struct Settings {
     pub database: PathBuf,
     /// How people reach the bridge. Personal links start with it.
     pub address: String,
-    /// Where more credits can be had
-    pub credits_page: String,
+    /// Where access can be had
+    pub access_page: String,
+    /// Different edits an account without access may export
+    pub free_videos: usize,
+    /// Computers of one account that may be connected at the same time
+    pub max_computers: usize,
     /// Older apps are asked to update
     pub oldest_app: String,
     /// Claude gives up after 240 seconds, so every answer comes well before that.
@@ -36,7 +40,7 @@ pub struct Settings {
     pub heartbeat: Duration,
     /// A computer that is silent for this long is gone.
     pub silence: Duration,
-    /// A credit is put aside for at most this long.
+    /// A video that is allowed but never reported on stops counting after this long.
     pub longest_hold: Duration,
     /// How often old holds and old results are cleared
     pub sweep: Duration,
@@ -47,7 +51,9 @@ impl Default for Settings {
         Settings {
             database: "data/bridge.db".into(),
             address: "http://127.0.0.1:4360".into(),
-            credits_page: "https://example.com/credits".into(),
+            access_page: "https://example.com/access".into(),
+            free_videos: access::FREE_VIDEOS,
+            max_computers: computers::MAX_COMPUTERS,
             oldest_app: "0.1.0".into(),
             answer_within: Duration::from_secs(220),
             longest_call: Duration::from_secs(30 * 60),
@@ -82,7 +88,7 @@ pub async fn open_database(path: &std::path::Path) -> Result<Db> {
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(SqliteJournalMode::Wal)
-        // Credits must survive a power cut, so every write waits for the disk.
+        // What was allowed must survive a power cut, so every write waits for the disk.
         .synchronous(SqliteSynchronous::Full)
         .busy_timeout(Duration::from_secs(10));
     let db = SqlitePoolOptions::new()
@@ -93,6 +99,7 @@ pub async fn open_database(path: &std::path::Path) -> Result<Db> {
     sqlx::raw_sql(include_str!("schema.sql"))
         .execute(&db)
         .await?;
+    access::migrate(&db).await?;
     Ok(db)
 }
 
@@ -132,13 +139,13 @@ pub async fn listen(port: u16) -> Result<tokio::net::TcpListener> {
 
 async fn sweep(bridge: Arc<Bridge>) {
     loop {
-        if let Err(e) = credits::expire(
+        if let Err(e) = access::expire(
             &bridge.db,
             now() - bridge.settings.longest_hold.as_secs() as i64,
         )
         .await
         {
-            eprintln!("Could not give back old holds: {e}");
+            eprintln!("Could not clear old videos: {e}");
         }
         bridge.jobs.forget_old();
         tokio::time::sleep(bridge.settings.sweep).await;

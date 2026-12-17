@@ -20,7 +20,9 @@ pub enum Stage {
     Made,
     /// Not finished, and the bridge has not confirmed it yet
     Failed,
-    Paid,
+    /// Finished and confirmed. The clip keeps its place, so changing or renaming it is the same video.
+    #[serde(alias = "Paid")]
+    Counted,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -107,7 +109,7 @@ impl Store {
         &self.jobs
     }
 
-    /// Written down before the permit is asked for, so a crash cannot lose a credit.
+    /// Written down before the permit is asked for, so a crash cannot lose a video.
     pub fn add(&mut self, folder: &str, clips: &[String]) -> Result<Vec<Job>> {
         let new: Vec<Job> = clips
             .iter()
@@ -139,7 +141,7 @@ impl Store {
     /// The bridge has heard how this job ended.
     pub fn settled(&mut self, id: &str) -> Result<()> {
         match self.jobs.iter().find(|j| j.id == id).map(|j| j.stage) {
-            Some(Stage::Made) => self.set(id, Stage::Paid),
+            Some(Stage::Made) => self.set(id, Stage::Counted),
             Some(Stage::Failed) => self.remove(id),
             _ => Ok(()),
         }
@@ -150,7 +152,7 @@ impl Store {
         self.jobs.iter().find(|j| j.id == id).cloned()
     }
 
-    /// A paid clip got a new name. The payment stays with the clip, or changing it again would cost a second credit.
+    /// A finished clip got a new name. The place stays with the clip, or changing it again would look like a second video.
     pub fn rename(&mut self, folder: &str, from: &str, to: &str) -> Result<()> {
         for job in self
             .jobs
@@ -162,11 +164,11 @@ impl Store {
         self.save()
     }
 
-    /// A paid clip that is gone from its project does not need to be remembered. One that is still there always is.
+    /// A counted clip that is gone from its project does not need to be remembered. One that is still there always is.
     pub fn forget_gone(&mut self, folder: &str, clips: &[String]) -> Result<()> {
         let before = self.jobs.len();
         self.jobs.retain(|j| {
-            !(j.stage == Stage::Paid && j.folder == folder && !clips.contains(&j.clip))
+            !(j.stage == Stage::Counted && j.folder == folder && !clips.contains(&j.clip))
         });
         if self.jobs.len() < before {
             self.save()
@@ -202,7 +204,7 @@ mod tests {
             store.settled(&job.id).unwrap();
         }
         assert_eq!(store.known()["folder"].len(), 30);
-        // Only when the clip is gone from the project is its payment forgotten.
+        // Only when the clip is gone from the project is its place forgotten.
         store.rename("folder", "clip 0", "first").unwrap();
         store
             .forget_gone(

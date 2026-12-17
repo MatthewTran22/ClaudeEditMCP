@@ -10,33 +10,23 @@ CREATE TABLE IF NOT EXISTS people (
     execute_text TEXT,
     -- never, connected, closed, sleep or lost
     presence TEXT NOT NULL DEFAULT 'never',
-    presence_at INTEGER NOT NULL DEFAULT 0
+    presence_at INTEGER NOT NULL DEFAULT 0,
+    -- Access lasts until this time. Empty: none. Only the command on the bridge machine sets it.
+    access_until INTEGER
 ) STRICT;
 
--- One permit is one video and one credit.
-CREATE TABLE IF NOT EXISTS permits (
+-- One row per video that a computer was allowed to make. A permit for the same edit again changes nothing,
+-- so what counts is the number of different edits, never the number of jobs.
+CREATE TABLE IF NOT EXISTS videos (
     person TEXT NOT NULL REFERENCES people(id),
     job TEXT NOT NULL,
-    state TEXT NOT NULL,
+    edit TEXT NOT NULL,
+    -- held, finished, given_back or expired
+    state TEXT NOT NULL CHECK (state IN ('held', 'finished', 'given_back', 'expired')),
     made_at INTEGER NOT NULL,
     PRIMARY KEY (person, job)
 ) STRICT;
-
--- Credits only ever move from one pot to another, so they always add up. Rows are never changed or deleted.
--- Pots: outside (not given yet), free (can be used), held (put aside for a video), spent.
-CREATE TABLE IF NOT EXISTS ledger (
-    id INTEGER PRIMARY KEY,
-    at INTEGER NOT NULL,
-    person TEXT NOT NULL REFERENCES people(id),
-    amount INTEGER NOT NULL CHECK (amount > 0),
-    from_pot TEXT NOT NULL,
-    to_pot TEXT NOT NULL,
-    job TEXT,
-    note TEXT NOT NULL
-) STRICT;
-CREATE INDEX IF NOT EXISTS ledger_person ON ledger(person);
--- The database itself refuses to charge a job twice, whatever the code does.
-CREATE UNIQUE INDEX IF NOT EXISTS one_charge_per_job ON ledger(person, job) WHERE to_pot = 'spent';
+CREATE INDEX IF NOT EXISTS videos_edit ON videos(person, edit);
 
 -- One row per call. Never words, pictures or secrets.
 CREATE TABLE IF NOT EXISTS calls (

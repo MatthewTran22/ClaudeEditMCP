@@ -2,11 +2,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use bridge::{Settings, credits, serve};
+use bridge::{Settings, access, serve};
 use futures_util::{SinkExt, StreamExt};
 use protocol::{
     Descriptions, FromApp, FromBridge, JobState, Leaving, NewLink, NewPerson, NewSecret, Outcome,
-    PROTOCOL, Part,
+    PROTOCOL, Part, PermitJob,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ContentBlock};
@@ -103,6 +103,13 @@ impl Running {
         })
         .await;
         app
+    }
+}
+
+fn wants(job: &str, edit: &str) -> PermitJob {
+    PermitJob {
+        job: job.into(),
+        edit: edit.into(),
     }
 }
 
@@ -257,23 +264,18 @@ async fn an_app_cannot_answer_or_settle_for_someone_else() {
     let mut other = b.app(&thief, "b").await.welcome().await;
     theirs
         .say(FromApp::Permit {
-            jobs: vec!["job".into()],
+            jobs: vec![wants("job", "edit")],
         })
         .await;
     assert!(matches!(
         theirs.hear().await,
-        Some(FromBridge::PermitAnswer {
-            allowed: true,
-            credits: 2,
-            ..
-        })
+        Some(FromBridge::PermitAnswer { allowed: true, .. })
     ));
     other.say(FromApp::Finished { job: "job".into() }).await;
     assert!(matches!(
         other.hear().await,
         Some(FromBridge::Settled {
             state: JobState::Unknown,
-            credits: 3,
             ..
         })
     ));
@@ -553,7 +555,6 @@ async fn nothing_private_is_written_down() {
         row,
         (p.person.clone(), "execute".into(), 12, 18, "worked".into())
     );
-    credits::pots(&db, &p.person).await.unwrap();
     // Look through the files themselves, so no table can be forgotten.
     let wal = b.settings.database.with_extension("db-wal");
     let bytes = [
@@ -570,29 +571,30 @@ async fn nothing_private_is_written_down() {
 }
 
 #[tokio::test]
-async fn a_held_credit_comes_back_by_itself() {
+async fn a_video_that_is_never_reported_stops_counting_by_itself() {
     let b =
         start(|s| (s.longest_hold, s.sweep) = (Duration::from_secs(1), Duration::from_millis(200)))
             .await;
     let p = b.person().await;
     let mut app = b.app(&p, "Desk").await.welcome().await;
     app.say(FromApp::Permit {
-        jobs: vec!["a".into()],
+        jobs: vec![wants("a", "x")],
     })
     .await;
     assert!(matches!(
         app.hear().await,
-        Some(FromBridge::PermitAnswer {
-            allowed: true,
-            credits: 2,
-            ..
-        })
+        Some(FromBridge::PermitAnswer { allowed: true, .. })
     ));
+    let person = bridge::who::Person(p.person.clone());
+    let free = || async {
+        access::standing(&b.db().await, &person, 1)
+            .await
+            .unwrap()
+            .free_left
+    };
+    assert_eq!(free().await, 0);
     tokio::time::sleep(Duration::from_millis(3000)).await;
-    assert_eq!(
-        credits::pots(&b.db().await, &p.person).await.unwrap().free,
-        3
-    );
+    assert_eq!(free().await, 1);
 }
 
 #[tokio::test]
@@ -679,4 +681,133 @@ async fn questions_about_a_job_cannot_pile_up() {
     }
     assert_eq!(refused, 3, "four may wait, the rest are told at once");
     drop(app);
+}
+
+/// Asks for one permit and returns the bridge's answer.
+async fn permit(app: &mut App, jobs: &[(&str, &str)]) -> (bool, String) {
+    app.say(FromApp::Permit {
+        jobs: jobs.iter().map(|(j, e)| wants(j, e)).collect(),
+    })
+    .await;
+    match app.hear().await {
+        Some(FromBridge::PermitAnswer {
+            allowed, message, ..
+        }) => (allowed, message),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_welcome_says_what_access_there_is() {
+    let b = start(|_| {}).await;
+    let p = b.person().await;
+    let mut app = b.app(&p, "Desk").await;
+    assert!(matches!(
+        app.hear().await,
+        Some(FromBridge::Welcome {
+            access_until: None,
+            free_left: 1,
+            ..
+        })
+    ));
+    let until = access::grant(&b.db().await, &p.person, 30).await.unwrap();
+    let mut again = b.app(&p, "Desk").await;
+    assert!(matches!(
+        again.hear().await,
+        Some(FromBridge::Welcome { access_until: Some(u), .. }) if u == until
+    ));
+}
+
+#[tokio::test]
+async fn one_free_video_and_then_access_is_asked_for() {
+    let b = start(|s| s.access_page = "https://example.com/get".into()).await;
+    let p = b.person().await;
+    let mut app = b.app(&p, "Desk").await.welcome().await;
+    assert_eq!(permit(&mut app, &[("a", "x")]).await, (true, String::new()));
+    let (allowed, message) = permit(&mut app, &[("b", "y")]).await;
+    assert!(
+        !allowed && message.contains("https://example.com/get"),
+        "{message}"
+    );
+    assert!(!message.to_lowercase().contains("credit"));
+    // Asking twice, the same edit under another job and another name for the same clips: all free.
+    assert!(permit(&mut app, &[("a", "x")]).await.0);
+    assert!(permit(&mut app, &[("c", "x")]).await.0);
+    // A new edit needs access, and with it the permit comes through, also after a restart of the app.
+    access::grant(&b.db().await, &p.person, 1).await.unwrap();
+    assert!(permit(&mut app, &[("b", "y")]).await.0);
+    access::end(&b.db().await, &p.person).await.unwrap();
+    let (allowed, message) = permit(&mut app, &[("d", "z")]).await;
+    assert!(!allowed && message.contains("has ended"), "{message}");
+}
+
+#[tokio::test]
+async fn an_app_cannot_give_itself_access_or_time() {
+    let b = start(|_| {}).await;
+    let p = b.person().await;
+    let mut app = b.app(&p, "Desk").await.welcome().await;
+    // A time or an edit in a message that is not in the protocol ends the connection.
+    app.0
+        .send(Message::text(
+            r#"{"type":"grant","access_until":9999999999}"#,
+        ))
+        .await
+        .unwrap();
+    assert!(app.hear().await.is_none());
+    let person = bridge::who::Person(p.person.clone());
+    let s = access::standing(&b.db().await, &person, 1).await.unwrap();
+    assert_eq!((s.until, s.ended), (None, false));
+}
+
+#[tokio::test]
+async fn the_apps_own_clock_changes_nothing() {
+    // No message of the protocol has a time. The end date is only compared with the bridge's own clock,
+    // so an app whose clock is set back gets nothing.
+    let b = start(|_| {}).await;
+    let p = b.person().await;
+    let mut app = b.app(&p, "Desk").await.welcome().await;
+    permit(&mut app, &[("a", "x")]).await;
+    access::end(&b.db().await, &p.person).await.unwrap();
+    assert!(!permit(&mut app, &[("b", "y")]).await.0);
+}
+
+#[tokio::test]
+async fn a_third_computer_is_turned_away() {
+    let b = start(|_| {}).await;
+    let p = b.person().await;
+    let _one = b.app(&p, "one").await.welcome().await;
+    let _two = b.app(&p, "two").await.welcome().await;
+    let mut three = b.app(&p, "three").await;
+    assert!(three.hear().await.is_none());
+    // Another person is not affected, and one of the two coming back (same id) is not a third.
+    let q = b.person().await;
+    b.app(&q, "one").await.welcome().await;
+    b.app(&p, "one").await.welcome().await;
+}
+
+#[tokio::test]
+async fn the_computers_that_may_be_connected_can_be_set() {
+    let b = start(|s| s.max_computers = 1).await;
+    let p = b.person().await;
+    let _one = b.app(&p, "one").await.welcome().await;
+    assert!(b.app(&p, "two").await.hear().await.is_none());
+}
+
+#[tokio::test]
+async fn an_old_app_is_asked_to_update() {
+    let b = start(|_| {}).await;
+    let p = b.person().await;
+    let mut app = App(b.socket(&p.helper_secret).await.unwrap());
+    app.say(FromApp::Hello {
+        protocol: 1,
+        app_version: "0.1.0".into(),
+        computer_id: "old".into(),
+        computer_name: "old".into(),
+        tools: None,
+    })
+    .await;
+    assert!(matches!(
+        app.hear().await,
+        Some(FromBridge::UpdateNeeded { .. })
+    ));
 }

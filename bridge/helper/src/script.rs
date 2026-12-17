@@ -55,12 +55,12 @@ pub fn older_than(folder: &str, clips: &[Seen], began: SystemTime) -> Vec<Seen> 
 pub struct Found {
     /// Videos that need a permit
     pub new: Vec<String>,
-    /// Paid clips that got another name: (old, new). Their payment goes with them.
+    /// Counted clips that got another name: (old, new). Their place goes with them.
     pub renamed: Vec<(String, String)>,
 }
 
-/// "paid" are the names of clips that have a permit. Changing those, and clips that were finished before, is free.
-pub fn find(before: &[Seen], after: &[Seen], paid: &[String]) -> Found {
+/// "counted" are the names of clips that have a permit. Changing those, and clips that were finished before, is free.
+pub fn find(before: &[Seen], after: &[Seen], counted: &[String]) -> Found {
     let after_has = |name: &str| after.iter().any(|a| a.name == name);
     // Clips that are not under their old name any more: deleted or renamed.
     let mut gone: Vec<&Seen> = before.iter().filter(|b| !after_has(&b.name)).collect();
@@ -84,11 +84,11 @@ pub fn find(before: &[Seen], after: &[Seen], paid: &[String]) -> Found {
         if clip.file.is_some() && before.iter().any(|b| b.file == clip.file) {
             continue; // a video that was there before
         }
-        if paid.contains(&clip.name) || was.is_some_and(|b| b.file.is_some()) {
+        if counted.contains(&clip.name) || was.is_some_and(|b| b.file.is_some()) {
             continue; // changing is free
         }
-        // A paid clip that was renamed and changed together: its payment goes on to the new name.
-        match gone.iter().position(|g| paid.contains(&g.name)) {
+        // A counted clip that was renamed and changed together: its place goes on to the new name.
+        match gone.iter().position(|g| counted.contains(&g.name)) {
             Some(at) => found
                 .renamed
                 .push((gone.remove(at).name.clone(), clip.name.clone())),
@@ -155,30 +155,30 @@ mod tests {
             clip("c", None, 1),
         ];
         let after = [clip("a", None, 2), clip("b", None, 1), clip("c", None, 2)];
-        // "a" was finished, "c" is paid, "b" was not touched.
+        // "a" was finished, "c" is counted, "b" was not touched.
         assert_eq!(find(&before, &after, &names(&["c"])), Found::default());
     }
 
     #[test]
     fn a_paid_clip_keeps_its_payment_when_renamed_and_changed() {
-        let before = [clip("paid", None, 1)];
-        let found = find(&before, &[clip("renamed", None, 2)], &names(&["paid"]));
+        let before = [clip("counted", None, 1)];
+        let found = find(&before, &[clip("renamed", None, 2)], &names(&["counted"]));
         assert_eq!(
             found,
             Found {
                 new: vec![],
-                renamed: vec![("paid".into(), "renamed".into())]
+                renamed: vec![("counted".into(), "renamed".into())]
             }
         );
         // Renamed with the video unchanged
         let found = find(
-            &[clip("paid", Some("p.mp4"), 1)],
+            &[clip("counted", Some("p.mp4"), 1)],
             &[clip("renamed", Some("p.mp4"), 1)],
-            &names(&["paid"]),
+            &names(&["counted"]),
         );
         assert_eq!(
             found.renamed,
-            vec![("paid".to_string(), "renamed".to_string())]
+            vec![("counted".to_string(), "renamed".to_string())]
         );
         assert!(found.new.is_empty());
     }
@@ -186,9 +186,9 @@ mod tests {
     #[test]
     fn one_payment_covers_one_video() {
         let found = find(
-            &[clip("paid", None, 1)],
+            &[clip("counted", None, 1)],
             &[clip("x", None, 2), clip("y", None, 2)],
-            &names(&["paid"]),
+            &names(&["counted"]),
         );
         assert_eq!(found.new, names(&["y"]));
     }

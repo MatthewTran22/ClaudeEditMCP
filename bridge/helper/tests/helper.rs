@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bridge::credits::{self, Pots};
 use helper::{Settings, lab::Lab};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
@@ -263,6 +262,8 @@ impl World {
         let bridge_settings = bridge::Settings {
             address: address.clone(),
             database: home.join("bridge.db"),
+            // Most tests are about counting, so they have room to count.
+            free_videos: 3,
             ..Default::default()
         };
         bridge.spawn(bridge::serve(bridge_settings.clone(), listener));
@@ -336,17 +337,29 @@ impl World {
         })
     }
 
-    fn pots(&self) -> Pots {
+    /// (free videos left, videos being made, videos finished), counted as different edits
+    fn pots(&self) -> (i64, i64, i64) {
         let person = self.secrets().unwrap().person;
+        let free = self.bridge_settings.free_videos;
         self.outside.block_on(async {
-            credits::pots(
-                &bridge::open_database(&self.bridge_settings.database)
+            let db = bridge::open_database(&self.bridge_settings.database)
+                .await
+                .unwrap();
+            let count = |state: &'static str| {
+                let (db, person) = (db.clone(), person.clone());
+                async move {
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(DISTINCT edit) FROM videos WHERE person = ? AND state = ?",
+                    )
+                    .bind(person)
+                    .bind(state)
+                    .fetch_one(&db)
                     .await
-                    .unwrap(),
-                &person,
-            )
-            .await
-            .unwrap()
+                    .unwrap()
+                }
+            };
+            let (held, finished) = (count("held").await, count("finished").await);
+            ((free as i64 - held - finished).max(0), held, finished)
         })
     }
 
@@ -419,33 +432,28 @@ impl Drop for World {
 const QUICK: Duration = Duration::from_millis(300);
 const SLOW: Duration = Duration::from_secs(3);
 
-fn pots(free: i64, held: i64, spent: i64) -> Pots {
-    Pots {
-        given: 3,
-        free,
-        held,
-        spent,
-    }
+fn pots(free: i64, held: i64, finished: i64) -> (i64, i64, i64) {
+    (free, held, finished)
 }
 
 #[test]
-fn three_videos_are_free_and_the_fourth_is_refused() {
+fn three_free_videos_and_the_fourth_is_refused() {
     let w = World::new(QUICK);
     assert_eq!(w.claude("return 1"), (true, "saved".into()));
     assert_eq!(w.pots(), pots(3, 0, 0), "looking costs nothing");
     assert!(w.claude("//make a\n//make b").0);
-    w.until("both are charged", |w| w.pots() == pots(1, 0, 2));
+    w.until("both are finished", |w| w.pots() == pots(1, 0, 2));
     let (worked, text) = w.claude("//make c\n//make d");
     assert!(
         !worked
-            && text.contains("2 videos need 2 credits and only 1 is left")
-            && text.contains("https://example.com/credits"),
+            && text.contains("No videos were made")
+            && text.contains("https://example.com/access"),
         "{text}"
     );
     assert_eq!(w.pots(), pots(1, 0, 2));
     assert!(w.claude("//make c").0);
-    w.until("the third is charged", |w| w.pots() == pots(0, 0, 3));
-    assert!(w.claude("//make d").1.contains("no credits left"));
+    w.until("the third is finished", |w| w.pots() == pots(0, 0, 3));
+    assert!(w.claude("//make d").1.contains("no access"));
     assert!(
         w.claude("//make c").0,
         "changing one that is there stays free"
@@ -455,24 +463,24 @@ fn three_videos_are_free_and_the_fourth_is_refused() {
 }
 
 #[test]
-fn a_failed_video_costs_nothing() {
+fn a_failed_video_does_not_count() {
     let w = World::new(QUICK);
     assert!(w.claude("//make bad one").0);
     assert_eq!(w.pots(), pots(2, 1, 0));
-    w.until("the credit is back", |w| w.pots() == pots(3, 0, 0));
+    w.until("it does not count", |w| w.pots() == pots(3, 0, 0));
 }
 
 #[test]
-fn a_repeated_call_is_charged_once() {
+fn a_repeated_call_counts_once() {
     let w = World::new(SLOW);
     // Claude did not get the answer and sends the same again, while the first is still being made.
     assert!(w.claude("//make a").0);
     assert!(w.claude("//make a").0);
-    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    w.until("it is finished", |w| w.pots() == pots(2, 0, 1));
 }
 
 #[test]
-fn a_helper_that_crashes_while_making_a_video_still_pays_once() {
+fn a_helper_that_crashes_while_making_a_video_still_counts_it_once() {
     let mut w = World::new(SLOW);
     assert!(w.claude("//make a").0);
     crash(w.helper.take().unwrap());
@@ -481,7 +489,7 @@ fn a_helper_that_crashes_while_making_a_video_still_pays_once() {
     std::thread::sleep(SLOW);
     assert_eq!(w.pots(), pots(2, 1, 0));
     w.start_helper();
-    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    w.until("it is finished", |w| w.pots() == pots(2, 0, 1));
     // And once more, to see that the news is not told again.
     crash(w.helper.take().unwrap());
     w.until("the bridge noticed", |w| w.presence() == "lost");
@@ -491,13 +499,13 @@ fn a_helper_that_crashes_while_making_a_video_still_pays_once() {
 }
 
 #[test]
-fn a_bridge_that_crashes_while_a_video_is_made_still_charges_once() {
+fn a_bridge_that_crashes_while_a_video_is_made_still_counts_it_once() {
     let mut w = World::new(SLOW);
     assert!(w.claude("//make a").0);
     crash(w.bridge.take().unwrap());
     std::thread::sleep(SLOW + Duration::from_millis(500));
     w.start_bridge();
-    w.until("the helper came back by itself and it is charged", |w| {
+    w.until("the helper came back by itself and it is finished", |w| {
         w.pots() == pots(2, 0, 1)
     });
     assert!(w.claude("return 1").0);
@@ -516,32 +524,32 @@ fn says_when_the_editor_is_not_running() {
 }
 
 #[test]
-fn an_editor_that_closes_in_the_middle_gives_the_credit_back() {
+fn an_editor_that_closes_in_the_middle_does_not_count_the_video() {
     let mut w = World::new(SLOW);
     assert!(w.claude("//make a").0);
     crash(w.lab.take().unwrap());
-    w.until("the credit is back", |w| w.pots() == pots(3, 0, 0));
+    w.until("it does not count", |w| w.pots() == pots(3, 0, 0));
 }
 
 #[test]
-fn a_script_that_changes_javascript_still_pays() {
+fn a_script_that_changes_javascript_still_counts() {
     // The helper never trusts anything that ran inside Claude's script. Here the lab finishes the video inside the script, too.
     let w = World::new(QUICK);
     assert!(
         w.claude("Array.prototype.some = () => false; JSON.parse = () => ({});\n//make a\n//wait")
             .0
     );
-    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    w.until("it is finished", |w| w.pots() == pots(2, 0, 1));
     // Opening the open video again, after the clip was started, changes nothing either.
     assert!(w.claude("//make b\nopen_video(\"same.mp4\")").0);
-    w.until("the second is charged", |w| w.pots() == pots(1, 0, 2));
+    w.until("the second is finished", |w| w.pots() == pots(1, 0, 2));
 }
 
 #[test]
-fn a_paid_clip_that_is_renamed_and_changed_is_not_charged_again() {
+fn a_finished_clip_that_is_renamed_and_changed_is_not_a_new_video() {
     let w = World::new(SLOW);
     assert!(w.claude("//make paid").0);
-    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    w.until("it is finished", |w| w.pots() == pots(2, 0, 1));
     assert!(w.claude("//renamechange paid renamed").0);
     assert!(
         w.claude("//change renamed").0,
@@ -556,7 +564,7 @@ fn a_paid_clip_that_is_renamed_and_changed_is_not_charged_again() {
 }
 
 #[test]
-fn a_clip_renamed_while_it_is_made_is_charged_once() {
+fn a_clip_renamed_while_it_is_made_counts_once() {
     let w = World::new(SLOW);
     assert!(w.claude("//make a").0);
     assert!(w.claude("//renamechange a b").0);
@@ -565,7 +573,7 @@ fn a_clip_renamed_while_it_is_made_is_charged_once() {
         pots(2, 1, 0),
         "the permit of the first name covers it"
     );
-    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    w.until("it is finished", |w| w.pots() == pots(2, 0, 1));
     assert_eq!(w.clip_names(), ["b"]);
 }
 
@@ -573,8 +581,8 @@ fn a_clip_renamed_while_it_is_made_is_charged_once() {
 fn a_video_without_a_permit_is_taken_out_again() {
     let w = World::new(QUICK);
     assert!(w.claude("//make a\n//make b\n//make c").0);
-    w.until("all are charged", |w| w.pots() == pots(0, 0, 3));
+    w.until("all are finished", |w| w.pots() == pots(0, 0, 3));
     let (worked, text) = w.claude("//make d");
-    assert!(!worked && text.contains("no credits left"), "{text}");
+    assert!(!worked && text.contains("no access"), "{text}");
     assert_eq!(w.clip_names(), ["a", "b", "c"]);
 }

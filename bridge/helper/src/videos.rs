@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use protocol::{FromApp, MOST_JOBS, Outcome, Part};
+use protocol::{FromApp, MOST_JOBS, Outcome, Part, PermitJob};
 
 use crate::lab::{Clip, Reply, Trouble};
 use crate::script::Seen;
@@ -109,8 +109,8 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
     let names: Vec<String> = after.iter().map(|c| c.name.clone()).collect();
     let found = {
         let mut store = lock(&helper.store);
-        let paid = store.known().remove(&folder).unwrap_or_default();
-        let found = script::find(&before, &after, &paid);
+        let counted = store.known().remove(&folder).unwrap_or_default();
+        let found = script::find(&before, &after, &counted);
         for (from, to) in &found.renamed {
             if let Err(e) = store.rename(&folder, from, to) {
                 eprintln!("Could not write down a new name: {e:#}");
@@ -145,10 +145,15 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
             );
         }
     };
-    match helper
-        .ask_permit(jobs.iter().map(|j| j.id.clone()).collect())
-        .await
-    {
+    // The clip's name stands for what it is made of, because the helper cannot see more than the project file.
+    let wanted = jobs
+        .iter()
+        .map(|j| PermitJob {
+            job: j.id.clone(),
+            edit: j.clip.clone(),
+        })
+        .collect();
+    match helper.ask_permit(wanted).await {
         None => {
             // It may have been given just before the connection dropped, so say that it is not used.
             jobs.iter().for_each(|j| end(helper, j, Stage::Failed));
@@ -165,7 +170,7 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
                 }
             }
             undo(helper, &found.new).await;
-            return say(Outcome::NoCredits, message);
+            return say(Outcome::NoAccess, message);
         }
         Some((true, _)) => {}
     }

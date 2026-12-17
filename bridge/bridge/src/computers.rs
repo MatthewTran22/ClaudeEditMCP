@@ -10,13 +10,17 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use protocol::{
-    CLOSED_BAD_MESSAGE, CLOSED_NEW_SECRET, CLOSED_REPLACED, CLOSED_TAKEN_OVER, Descriptions,
-    FromApp, FromBridge, LARGEST_MESSAGE, Leaving, MOST_JOBS, Outcome, PROTOCOL, Part,
+    CLOSED_BAD_MESSAGE, CLOSED_NEW_SECRET, CLOSED_REPLACED, CLOSED_TAKEN_OVER, CLOSED_TOO_MANY,
+    Descriptions, FromApp, FromBridge, LARGEST_MESSAGE, Leaving, MOST_JOBS, Outcome, PROTOCOL,
+    Part,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 
-use crate::{Bridge, Db, credits, now, who, who::Person};
+use crate::{Bridge, Db, access, now, who, who::Person};
+
+/// Computers of one account that may be connected at the same time.
+pub const MAX_COMPUTERS: usize = 2;
 
 /// What a call ended with. "outcome" goes into the call log.
 pub struct Answer {
@@ -112,7 +116,14 @@ impl Computers {
     /// The same computer connecting again takes the place of its old connection, which may be half dead.
     /// So does a connection that has been silent for longer than a heartbeat can explain: the computer
     /// probably went to sleep, and its owner must not be locked out until the silence runs out.
-    fn add(&self, person: &Person, new: Arc<Connection>, stale: Duration) {
+    /// Fails when the person already has `most` computers connected that are alive.
+    fn add(
+        &self,
+        person: &Person,
+        new: Arc<Connection>,
+        stale: Duration,
+        most: usize,
+    ) -> Result<(), ()> {
         let mut people = lock(&self.people);
         let list = people.entry(person.clone()).or_default();
         list.retain(|old| {
@@ -132,7 +143,11 @@ impl Computers {
             }
             !(same || silent)
         });
+        if list.len() >= most {
+            return Err(());
+        }
         list.push(new);
+        Ok(())
     }
 
     /// Returns true when this was the person's last connection.
@@ -390,11 +405,18 @@ async fn serve(
         orders,
         waiting: Default::default(),
     });
-    bridge.computers.add(
+    let room = bridge.computers.add(
         person,
         connection.clone(),
         bridge.settings.heartbeat * 3 / 2,
+        bridge.settings.max_computers,
     );
+    if room.is_err() {
+        return Ok((
+            CLOSED_TOO_MANY,
+            "this account already has the most computers",
+        ));
+    }
 
     let mut left = "lost";
     let end = talk(bridge, person, socket, &connection, &mut inbox, &mut left).await;
@@ -424,11 +446,13 @@ async fn talk(
             format!("This version is too old to work with Claude. Update to {at_least} or newer.");
         send(socket, &FromBridge::UpdateNeeded { at_least, message }).await?;
     } else {
+        let standing = access::standing(&bridge.db, person, bridge.settings.free_videos).await?;
         send(
             socket,
             &FromBridge::Welcome {
                 person: person.0.clone(),
-                credits: credits::left(&bridge.db, person).await?,
+                access_until: standing.until,
+                free_left: standing.free_left,
             },
         )
         .await?;
@@ -463,7 +487,7 @@ async fn talk(
                         return Ok(NORMAL);
                     }
                     FromApp::Hello { .. } => bail!("a second hello"),
-                    // Old apps may still report how their jobs ended, so nobody loses a credit by updating late.
+                    // Old apps may still report how their jobs ended, so a video is not lost by updating late.
                     FromApp::Permit { .. } | FromApp::Tools { .. } if me.too_old => {}
                     message => if let Some(reply) = handle(bridge, person, me, message).await? {
                         send(socket, &reply).await?;
@@ -504,8 +528,8 @@ async fn handle(
                     worked: false,
                     parts,
                 },
-                Outcome::NoCredits => Answer {
-                    outcome: "no_credits",
+                Outcome::NoAccess => Answer {
+                    outcome: "no_access",
                     worked: false,
                     parts,
                 },
@@ -527,32 +551,26 @@ async fn handle(
         FromApp::Permit { jobs } => {
             if jobs.is_empty()
                 || jobs.len() > MOST_JOBS
-                || jobs.iter().any(|j| j.is_empty() || j.len() > 100)
+                || jobs.iter().any(|j| {
+                    j.job.is_empty() || j.job.len() > 100 || j.edit.is_empty() || j.edit.len() > 200
+                })
             {
-                bail!("a permit for no jobs, too many jobs or a bad job name");
+                bail!("a permit for no jobs, too many jobs, or a bad job or edit name");
             }
-            let (allowed, credits, message) = match credits::hold(db, person, &jobs).await? {
-                credits::Permit::Allowed { left } => (true, left, String::new()),
-                credits::Permit::TooFew { left } => (
-                    false,
-                    left,
-                    too_few(jobs.len(), left, &bridge.settings.credits_page),
-                ),
-                credits::Permit::Over { left } => (
-                    false,
-                    left,
-                    "This video was given up before. Start it again.".into(),
-                ),
-                credits::Permit::Paid { left } => (
-                    false,
-                    left,
-                    "This video was paid for already. A new video needs a new job.".into(),
-                ),
+            let settings = &bridge.settings;
+            let message = match access::ask(db, person, &jobs, settings.free_videos).await? {
+                access::Permit::Allowed => String::new(),
+                access::Permit::NoAccess { ended } => {
+                    no_access(ended, jobs.len(), &settings.access_page)
+                }
+                access::Permit::Over => "This video was given up before. Start it again.".into(),
+                access::Permit::OtherEdit => {
+                    "This job belongs to another video. Every video needs its own job.".into()
+                }
             };
             Ok(Some(FromBridge::PermitAnswer {
-                jobs,
-                allowed,
-                credits,
+                jobs: jobs.into_iter().map(|j| j.job).collect(),
+                allowed: message.is_empty(),
                 message,
             }))
         }
@@ -568,27 +586,24 @@ async fn settled(
     job: String,
     finished: bool,
 ) -> Result<Option<FromBridge>> {
-    let (state, credits) = credits::settle(db, person, &job, finished).await?;
-    Ok(Some(FromBridge::Settled {
-        job,
-        state,
-        credits,
-    }))
+    let state = access::settle(db, person, &job, finished).await?;
+    Ok(Some(FromBridge::Settled { job, state }))
 }
 
-fn too_few(wanted: usize, left: i64, page: &str) -> String {
-    match (wanted, left) {
-        (1, _) => format!(
-            "No video was made because there are no credits left; more can be added at {page}."
-        ),
-        (n, 0) => format!(
-            "No videos were made because {n} videos need {n} credits and there are none left; more can be added at {page}."
-        ),
-        (n, left) => format!(
-            "No videos were made because {n} videos need {n} credits and only {left} {} left; more can be added at {page}.",
-            if left == 1 { "is" } else { "are" }
-        ),
-    }
+fn no_access(ended: bool, wanted: usize, page: &str) -> String {
+    let why = if ended {
+        "Access to this editor has ended"
+    } else {
+        "The free video of this account is used and there is no access"
+    };
+    let what = if wanted == 1 {
+        "No video was made"
+    } else {
+        "No videos were made"
+    };
+    format!(
+        "{what}. {why}. Editing and looking still work, and videos that were made before can be made again. Access can be added at {page}."
+    )
 }
 
 #[cfg(test)]

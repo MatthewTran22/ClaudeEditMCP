@@ -5,7 +5,7 @@ use anyhow::Result;
 use axum::http::{HeaderMap, StatusCode, header};
 use sha2::{Digest, Sha256};
 
-use crate::{Db, credits, now};
+use crate::{Db, now};
 
 /// Safe to write in logs. It opens nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -45,13 +45,6 @@ pub async fn new_person(db: &Db) -> Result<NewPerson> {
         .bind(hash(&new.link_secret))
         .execute(&mut *tx)
         .await?;
-    credits::give(
-        &mut tx,
-        &new.id,
-        credits::FREE_AT_START,
-        "free at the start",
-    )
-    .await?;
     tx.commit().await?;
     Ok(new)
 }
