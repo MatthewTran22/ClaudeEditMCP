@@ -47,9 +47,11 @@ const KEYS = Object.keys(CREW)
 const WORKER = 'sonnet'
 const LEAD = 'opus'
 const FIRST = ['core', 'media', 'claude', 'desktop']
-const building = modules.filter(m => FIRST.includes(m.owner) === (step === 'mcp'))
+// Export needs the sound mixer and drawn text, which are playback's. Its on-screen player waits for the second step.
+const SPLIT = { mcp: m => ({ ...m, files: m.files.filter(f => f.startsWith('crates/')), contract: `ONLY the sound mixer, the drawn text and effects, and the picture layers that export and quick previews need. Finish those first, since the media engineer is waiting for them. The on-screen player comes later.\n\n${m.contract}` }), editor: m => ({ ...m, files: m.files.filter(f => !f.startsWith('crates/')) }) }
+const building = modules.flatMap(m => m.owner === 'playback' ? [SPLIT[step](m)] : FIRST.includes(m.owner) === (step === 'mcp') ? [m] : [])
 const GOAL = step === 'mcp'
-  ? `THIS STEP: everything Claude needs through MCP, and nothing more. The timeline, playback and interface engineers are on hold, so leave their shells alone. The window for now is simple, made by the desktop engineer from the existing interface kit in the approved style: add files by dragging, picking or pasting; see the media; see what Claude is doing, with Stop; a list of finished videos to watch in the window's own video player; what Claude changed, with Bring back; undo. It must also work with the window closed, from the tray.\nPASS TEST: one fresh Claude, using only search and execute, gets "I have this stream in my project, make me a highlight video" and delivers one of 2 to 4 minutes, with moments from across the stream, natural cuts, some zooms, a few sounds and labels, and clean sound.\n\n`
+  ? `THIS STEP: everything Claude needs through MCP, and nothing more. The timeline and interface engineers and the on-screen player are on hold, so leave their shells alone. The window for now is simple, made by the desktop engineer from the existing interface kit in the approved style: add files by dragging, picking or pasting; see the media; see what Claude is doing, with Stop; a list of finished videos to watch in the window's own video player; what Claude changed, with Bring back; undo. It must also work with the window closed, from the tray.\nPASS TEST: one fresh Claude, using only search and execute, gets "I have this stream in my project, make me a highlight video" and delivers one of 2 to 4 minutes, with moments from across the stream, natural cuts, some zooms, a few sounds and labels, and clean sound.\n\n`
   : `THIS STEP: the full editor screen on top of the working engine: timeline, smooth playback and the whole interface, matching the approved design. Nothing Claude can do may break.\n\n`
 
 phase('Build')
