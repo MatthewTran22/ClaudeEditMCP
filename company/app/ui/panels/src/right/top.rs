@@ -134,14 +134,12 @@ fn ClaudeSlot() -> impl IntoView {
                 | say::Slot::Failed
         );
         let inner = match slot {
-            say::Slot::Asking { connection } => {
-                let (yes, no) = (connection.clone(), connection);
-                let say = "A new Claude wants to use your editor. Allow?";
+            // The question itself is a window in the middle (`windows.rs`); the bar only says it is open.
+            say::Slot::Asking { .. } => {
+                let say = "A new Claude is asking to use your editor.";
                 view! {
                     <i class="mark"></i>
                     <div class="say" title=say>{say}</div>
-                    <button class="b box" on:click=order(AssistantOrder::Allow { connection: yes })>"Allow"</button>
-                    <button class="b" on:click=order(AssistantOrder::Remove { connection: no })>"No"</button>
                 }
                 .into_any()
             }
