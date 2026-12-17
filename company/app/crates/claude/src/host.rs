@@ -160,7 +160,30 @@ impl Session {
     }
 
     /// The function a script calls. `args` are the arguments as JSON.
+    ///
+    /// A command that refuses leaves the draft as it was before it, even if it had already changed part of
+    /// it: a script may catch the refusal and go on, and then the half change would be saved with the step.
     pub fn call(&mut self, name: &str, args: &[Value]) -> Res<Value> {
+        let before = (
+            self.draft.project.clone(),
+            self.made.clone(),
+            self.commands.len(),
+            self.post.len(),
+            self.seconds_changed,
+        );
+        let answer = self.call_inner(name, args);
+        if answer.is_err() {
+            let (project, made, commands, post, seconds_changed) = before;
+            self.draft.project = project;
+            self.made = made;
+            self.commands.truncate(commands);
+            self.post.truncate(post);
+            self.seconds_changed = seconds_changed;
+        }
+        answer
+    }
+
+    fn call_inner(&mut self, name: &str, args: &[Value]) -> Res<Value> {
         let arg = |n: usize| args.get(n).unwrap_or(&Value::Null);
         too_big(name, args)?;
         match name {

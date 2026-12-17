@@ -66,6 +66,33 @@ fn on_clock(t: &Timeline, frame: Frames) -> String {
     clock(Ticks::from_seconds(frame.seconds(t.rate)))
 }
 
+/// The clips, if each one plays. A fade on a clip that a cut switched off would say ok and change
+/// nothing that is heard, so name the clips of the same footage that play next to it or in its place.
+fn playing(t: &Timeline, clips: Vec<ClipId>) -> Res<Vec<ClipId>> {
+    for id in &clips {
+        let Some(clip) = t.clip(*id).filter(|c| !c.is_live()) else {
+            continue;
+        };
+        let (from, to) = (clip.start, clip.end(t.rate));
+        let instead: Vec<String> = t
+            .main
+            .iter()
+            .filter(|c| c.is_live() && c.source == clip.source)
+            .filter(|c| c.start <= to && c.end(t.rate) >= from)
+            .map(|c| format!("c{}", c.id.0))
+            .collect();
+        let hint = match instead.as_slice() {
+            [] => "t.clips() lists the clips that play.".to_string(),
+            some => format!("It plays as {} now.", some.join(", ")),
+        };
+        return Err(refused(
+            "clip_is_cut",
+            format!("c{} was cut, so it does not play. {hint}", id.0),
+        ));
+    }
+    Ok(clips)
+}
+
 fn clip_list(v: &Value) -> Res<Vec<ClipId>> {
     match v {
         Value::Array(list) => list.iter().map(clip_id).collect(),
@@ -566,6 +593,18 @@ impl Session {
             (Some(s), None, None) => s.source.map(|(_, span)| span),
             _ => None,
         };
+        // The slice's own moment again would play its lines twice.
+        if let (Some(s), Some(_)) = (&slice, own_span)
+            && t.main.iter().any(|c| c.slice == Some(s.id) && c.is_live())
+        {
+            return Err(refused(
+                "slice_has_footage",
+                format!(
+                    "{} already has its footage. To start it again, t.remove its clips first; to add more, give from and to. Nothing was added.",
+                    crate::slices::named(s)
+                ),
+            ));
+        }
         let span = match media.kind {
             editor_core::MediaKind::Video { length, .. } => match own_span {
                 Some(span) => Span {
@@ -1122,11 +1161,13 @@ impl Session {
         let clip = clip_id(clip)?;
         for (key, edge) in [("start", Edge::Start), ("end", Edge::End)] {
             if let Some(to) = o.get(key) {
-                self.apply(Command::Trim {
-                    clip,
-                    edge,
-                    to: ticks(to)?,
-                })?;
+                let to = match to {
+                    Value::String(words) if !looks_like_time(words) => {
+                        self.edge_at_words(clip, words, edge)?
+                    }
+                    time => ticks(time)?,
+                };
+                self.apply(Command::Trim { clip, edge, to })?;
             }
         }
         let c = self.draft.project.timeline_with_clip(clip).and_then(|t| {
@@ -1134,6 +1175,36 @@ impl Session {
                 .map(|c| (c.start, c.end(t.rate), c.length.seconds(t.rate)))
         });
         Ok(c.map_or(json!("trimmed"), |(a, b, len)| json!({ "start": format!("{:.2}", a.seconds()), "end": format!("{:.2}", b.seconds()), "length": format!("{len:.1}s") })))
+    }
+
+    /// `t.trim(c, {end: "though."})`: the edge right after the words, or right before them for the start,
+    /// found in the sound like a cut. Times of whole seconds cannot land between two words.
+    fn edge_at_words(&mut self, clip: ClipId, words: &str, edge: Edge) -> Res<Ticks> {
+        let (m, from, to) = self
+            .draft
+            .project
+            .timeline_with_clip(clip)
+            .and_then(|t| {
+                let c = t.clip(clip)?;
+                Some((c.media()?, c.start, c.end(t.rate)))
+            })
+            .ok_or_else(|| refused("no_such_clip", format!("There is no clip c{}.", clip.0)))?;
+        // Within the clip's footage, or a little past its end, since trimming may lengthen it.
+        let reach = Ticks::from_seconds(30.0);
+        let hit = self
+            .find_hits(m, words)?
+            .into_iter()
+            .find(|h| h.from >= from - reach && h.to <= to + reach)
+            .ok_or_else(|| {
+                refused(
+                    "words_not_found",
+                    format!("\"{words}\" is not said in c{} or near it.", clip.0),
+                )
+            })?;
+        Ok(match edge {
+            Edge::Start => self.cut_start(m, Some(hit.first), hit.from),
+            Edge::End => self.cut_end(m, Some(hit.last), hit.to),
+        })
     }
 
     fn change_clips(
@@ -1157,7 +1228,7 @@ impl Session {
             ..ClipChange::default()
         };
         self.apply(Command::ChangeClips {
-            clips: clip_list(clips)?,
+            clips: playing(&t, clip_list(clips)?)?,
             to,
         })?;
         Ok(json!("ok"))
@@ -1166,14 +1237,23 @@ impl Session {
     /// Hides the jump between two pieces of one shot: a little closer on every other piece.
     fn reframe(&mut self, tid: TimelineId, clips: &Value, o: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
-        let list = if clips.is_null() {
+        // With no clips named: every clip, but not those of a good slice, which Claude may not change.
+        // Each keeps its place in the count, so wide and closer still take turns across a good slice.
+        let list: Vec<(usize, ClipId)> = if clips.is_null() {
+            let good = |c: &Clip| {
+                c.slice
+                    .and_then(|s| t.slice(s))
+                    .is_some_and(|s| s.state == editor_core::SliceState::Good)
+            };
             t.main
                 .iter()
                 .filter(|c| c.is_live())
-                .map(|c| c.id)
+                .enumerate()
+                .filter(|(_, c)| !good(c))
+                .map(|(n, c)| (n, c.id))
                 .collect()
         } else {
-            clip_list(clips)?
+            clip_list(clips)?.into_iter().enumerate().collect()
         };
         let scale = seconds(o, "scale").unwrap_or(1.25) as f32;
         let (x, y) = (
@@ -1181,7 +1261,7 @@ impl Session {
             seconds(o, "y").unwrap_or(0.5) as f32,
         );
         let alternate = o.get("alternate").and_then(Value::as_bool).unwrap_or(false);
-        for (n, clip) in list.iter().enumerate() {
+        for (n, clip) in &list {
             let framing = if alternate && n % 2 == 0 {
                 Framing::default()
             } else {
@@ -1795,10 +1875,12 @@ impl Session {
                 .clips
                 .get(n + 1)
                 .is_some_and(|next| runs_on(clip, &t.main[next.index], t.rate));
-            if start && !continues_before {
+            // A fade is the fix this warning gives: once there is one, the edge is soft and it is done.
+            let faded = |f: Frames| f.seconds(t.rate) >= 0.1;
+            if start && !continues_before && !faded(clip.fade_in) {
                 opens.push(format!("c{}", clip.id.0));
             }
-            if end && !continues_after {
+            if end && !continues_after && !faded(clip.fade_out) {
                 ends.push(format!("c{}", clip.id.0));
             }
         }
@@ -1813,7 +1895,7 @@ impl Session {
             say.push(format!("{} end", ends.join(",")));
         }
         Some(format!(
-            "{} in the middle of sound, with no pause to cut in: the end of the line before or the start of the next one may be heard, and the words may be a little off the sound. Fix: t.trim(clip, {{start}} or {{end}}) to a pause (find the pause with words(m, from, to)), or t.fade(clip, {{in:0.15}}).",
+            "{} in the middle of sound, with no pause to cut in: the end of the line before or the start of the next one may be heard, and the words may be a little off the sound. Fix: t.trim(clip, {{start}} or {{end}}) to a pause (find the pause with words(m, from, to)), or t.fade(clip, {{in:0.15}}) for an opening, {{out:0.3}} for an end.",
             say.join("; ")
         ))
     }
@@ -1848,13 +1930,9 @@ impl Session {
             None => (whole, None, Frames::ZERO),
             Some(v) => {
                 let s = self.slice_of(&t, v)?;
-                let stretch = whole.slice(&t, s.id).ok_or_else(|| {
-                    bad(format!(
-                        "{} has no footage yet. Put the moment in with t.add(m, {{slice:\"s{}\"}}) first.",
-                        crate::slices::named(&s),
-                        s.id.0
-                    ))
-                })?;
+                let stretch = whole
+                    .slice(&t, s.id)
+                    .ok_or_else(|| crate::slices::nothing_to_play(&s))?;
                 let mut only = whole.clone();
                 only.clips.retain(|p| t.main[p.index].slice == Some(s.id));
                 only.items
@@ -2105,7 +2183,7 @@ fn hint_for(kind: editor_core::check::WarningKind) -> &'static str {
         Choppy => "fewer, longer moments, or t.shorten_pauses(clips, \"gentle\") less.",
         MidSentence => "t.trim(c, {start|end}) to the sentence edge, or pick other words.",
         JumpCut => {
-            "t.reframe(undefined, {scale:1.25, alternate:true}) for all clips in one call: naming only some moves the warning along."
+            "t.reframe(undefined, {scale:1.25, alternate:true}) for all clips in one call (good slices are left as they are): naming only some moves the warning along."
         }
         ShortText => "t.text(..., {for: 2}).",
         Soft => {

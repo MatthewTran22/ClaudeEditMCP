@@ -556,7 +556,10 @@ fn said_by<'a>(library: &'a Library, t: &Timeline, clip: &Clip) -> Option<Said<'
 }
 
 /// A person hears the opening and the end of a video, and of each slice, as a whole sentence or as cut
-/// off. A last sentence of one or two words after a finished one ("...again? Chat.") is a stray end.
+/// off. A last sentence of one word after a finished one ("...again? Chat.") is a stray end. Two words
+/// are let be: a short closing line ("No refunds.") is often the joke, and words cannot tell which.
+///
+/// A good slice is left out: the person watched its ends and said good, and Claude may not change them.
 fn sentence_edges(names: &Names, library: &Library, layout: &Layout) -> Vec<Warning> {
     let t = names.t;
     let edge = |of: Option<SliceId>, first: bool| {
@@ -581,6 +584,13 @@ fn sentence_edges(names: &Names, library: &Library, layout: &Layout) -> Vec<Warn
     let mut found = Vec::new();
     for (placed, first) in edges {
         let clip = &t.main[placed.index];
+        let good = clip
+            .slice
+            .and_then(|s| t.slice(s))
+            .is_some_and(|s| s.state == SliceState::Good);
+        if good {
+            continue;
+        }
         let Some(said) = said_by(library, t, clip) else {
             continue;
         };
@@ -625,7 +635,7 @@ fn sentence_edges(names: &Names, library: &Library, layout: &Layout) -> Vec<Warn
         } else {
             let before_last = &said.words[..said.words.len() - 1];
             let finished = before_last.iter().rposition(|w| ends_sentence(&w.text));
-            if let Some(n) = finished.filter(|n| before_last.len() - 1 - n <= 1) {
+            if let Some(n) = finished.filter(|n| before_last.len() - 1 == *n) {
                 let tail: Vec<&str> = said.words[n + 1..]
                     .iter()
                     .map(|w| w.text.as_str())

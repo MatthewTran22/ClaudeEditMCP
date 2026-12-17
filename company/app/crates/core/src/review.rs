@@ -737,9 +737,22 @@ fn slices_change(cx: &mut Context, before: &Timeline, after: &Timeline) -> Optio
         _ => RowKind::Changed,
     };
     let now = cx.project.timeline(after.id);
-    let undone = involved
-        .iter()
-        .any(|id| now.is_none_or(|t| t.slice(*id) != after.slice(*id)));
+    // Taken back: a listed slice is gone, or a changed one has its old state, words or place again. A
+    // later change of the same slice (kept after it was listed) does not take this one back.
+    let undone = now.is_none_or(|t| {
+        involved.iter().any(|id| {
+            let (was, is) = (before.slice(*id), t.slice(*id));
+            match (was, after.slice(*id), is) {
+                (None, Some(_), is) => is.is_none(),
+                (Some(was), Some(made), Some(is)) => {
+                    (was.state != made.state && is.state == was.state)
+                        || ((&was.name, &was.why) != (&made.name, &made.why)
+                            && (&is.name, &is.why) == (&was.name, &was.why))
+                }
+                _ => true,
+            }
+        })
+    });
     let (mut at, mut length) = (Frames::ZERO, Frames::ZERO);
     if let Some(t) = now {
         let layout = cx.layout(t);

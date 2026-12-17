@@ -34,7 +34,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "leave out remove words cut trim split delete bin restore shorter length",
-        "leave_out:[\"words\", {from:\"a\", to:\"b\"}] in t.add takes words out of a moment. t.cut(\"words\", {why}) cuts words from the edit. t.trim(c, {start, end}) moves the edges, in seconds of the footage. t.remove(c) switches a clip off, t.remove(\"t2\") puts an edit in the bin; restore(\"t2\") brings an edit back. Nothing is deleted for good.",
+        "leave_out:[\"words\", {from:\"a\", to:\"b\"}] in t.add takes words out of a moment. t.cut(\"words\", {why}) cuts words from the edit. t.trim(c, {start, end}) moves the edges, in seconds of the footage or by words: {end: \"though.\"} ends right after them. t.remove(c) switches a clip off, t.remove(\"t2\") puts an edit in the bin; restore(\"t2\") brings an edit back. Nothing is deleted for good.",
     ),
     (
         "zoom push snap face punch",

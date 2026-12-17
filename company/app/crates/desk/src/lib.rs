@@ -631,6 +631,23 @@ impl Desk {
                     );
                 }
             }
+            // Only the slices this row is about change: the others may have moved on since.
+            let now = draft.project.timeline(to.id).ok_or_else(changed_since)?;
+            let slices = merge_slices(now, from, to)?;
+            let change = match change {
+                Change::Timeline {
+                    before,
+                    after: Some(after),
+                } => {
+                    let mut after = *after;
+                    after.slices = slices;
+                    Change::Timeline {
+                        before,
+                        after: Some(Box::new(after)),
+                    }
+                }
+                other => other,
+            };
             play(&mut draft.project, &[change]);
             Ok(made)
         })
@@ -878,6 +895,99 @@ fn changes_between(steps: &[Step], from: u64, to: u64) -> Vec<Change> {
         let redone = steps.iter().filter(|s| s.number > from && s.number <= to);
         redone.flat_map(|s| s.changes.clone()).collect()
     }
+}
+
+/// The slices of `now` with one change of slices played on them, from `from` to `to`: a slice listed is
+/// put in, one taken out is taken out, a changed one gets only the parts that changed and were not
+/// changed again later, and the ones that moved take the order of `to`. Everything else stays as it is now.
+///
+/// A slice is not taken out if it has clips or was changed after: that would leave clips in a slice that
+/// is gone, or lose what was done to it since.
+fn merge_slices(
+    now: &Timeline,
+    from: &Timeline,
+    to: &Timeline,
+) -> Result<Vec<editor_core::Slice>, Refused> {
+    let mut slices = now.slices.clone();
+    for gone in from.slices.iter().filter(|s| to.slice(s.id).is_none()) {
+        let Some(is) = now.slice(gone.id) else {
+            continue;
+        };
+        if now.main.iter().any(|c| c.slice == Some(gone.id)) {
+            return Err(refused(
+                "slice_has_clips",
+                format!(
+                    "\"{}\" has footage in it now, so it stays. Drop it instead, or take its footage out first.",
+                    is.name
+                ),
+            ));
+        }
+        if is != gone {
+            return Err(refused(
+                "slice_changed_since",
+                format!(
+                    "\"{}\" was changed after it was listed, so it stays. Drop it instead.",
+                    is.name
+                ),
+            ));
+        }
+        slices.retain(|s| s.id != gone.id);
+    }
+    for (place, slice) in to.slices.iter().enumerate() {
+        match (
+            from.slice(slice.id),
+            slices.iter_mut().find(|s| s.id == slice.id),
+        ) {
+            (Some(was), Some(is)) => {
+                if was.name != slice.name && is.name == was.name {
+                    is.name = slice.name.clone();
+                }
+                if was.why != slice.why && is.why == was.why {
+                    is.why = slice.why.clone();
+                }
+                if was.source != slice.source && is.source == was.source {
+                    is.source = slice.source;
+                }
+                if was.state != slice.state && is.state == was.state {
+                    is.state = slice.state;
+                }
+                if was.by_hand != slice.by_hand && is.by_hand == was.by_hand {
+                    is.by_hand = slice.by_hand.clone();
+                }
+            }
+            (None, None) => {
+                // After the one before it in `to`, or first.
+                let after = to.slices[..place]
+                    .iter()
+                    .rev()
+                    .find_map(|b| slices.iter().position(|s| s.id == b.id));
+                slices.insert(after.map_or(0, |i| i + 1), slice.clone());
+            }
+            _ => {}
+        }
+    }
+    // A move: the slices of `to` take its order, in the places they have now.
+    let order = |t: &Timeline| -> Vec<editor_core::SliceId> {
+        t.slices
+            .iter()
+            .map(|s| s.id)
+            .filter(|id| from.slice(*id).is_some() && to.slice(*id).is_some())
+            .collect()
+    };
+    if order(from) != order(to) {
+        let wanted: Vec<_> = to.slices.iter().map(|s| s.id).collect();
+        let places: Vec<usize> = (0..slices.len())
+            .filter(|i| wanted.contains(&slices[*i].id))
+            .collect();
+        let in_order: Vec<editor_core::Slice> = wanted
+            .iter()
+            .filter_map(|id| slices.iter().find(|s| s.id == *id).cloned())
+            .collect();
+        for (i, slice) in places.into_iter().zip(in_order) {
+            slices[i] = slice;
+        }
+    }
+    Ok(slices)
 }
 
 fn changed_since() -> Refused {

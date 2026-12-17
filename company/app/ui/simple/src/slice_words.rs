@@ -16,6 +16,14 @@ pub fn state_words(state: SliceState, next: bool) -> &'static str {
     }
 }
 
+/// The same, while its preview is still being made: it cannot be watched yet, so it is not "Ready".
+pub fn row_state_words(state: SliceState, next: bool, being_made: bool) -> &'static str {
+    match state {
+        SliceState::Draft | SliceState::Good if being_made => "Being made",
+        _ => state_words(state, next),
+    }
+}
+
 /// The picked slice that Claude edits next: the first one in order.
 pub fn next_to_edit(slices: &[Slice]) -> Option<SliceId> {
     slices
@@ -167,6 +175,14 @@ mod tests {
         assert_eq!(state_words(SliceState::Kept, true), "Next");
         assert_eq!(state_words(SliceState::Kept, false), "Picked");
         assert_eq!(state_words(SliceState::Draft, false), "Ready to watch");
+        assert_eq!(
+            row_state_words(SliceState::Draft, false, true),
+            "Being made"
+        );
+        assert_eq!(
+            row_state_words(SliceState::Draft, false, false),
+            "Ready to watch"
+        );
         let all = [
             slice(1, SliceState::Good),
             slice(2, SliceState::Kept),

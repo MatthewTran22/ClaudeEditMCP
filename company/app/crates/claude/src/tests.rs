@@ -1818,7 +1818,7 @@ fn returned(answer: &door::Answer) -> String {
 }
 
 /// A video whose words, silences and loudness are exactly as given, for the cases the made-up talk cannot make.
-fn video_with(
+pub fn video_with(
     lab: &Lab,
     name: &str,
     length: f64,
@@ -2206,6 +2206,17 @@ fn a_cut_in_the_middle_of_sound_is_warned_about_even_when_the_words_look_fine() 
     assert!(!answer.failed(), "{}", answer.text);
     assert!(
         answer.text.contains("sound is going on") && answer.text.contains("in the middle of sound"),
+        "{}",
+        answer.text
+    );
+    // The fade the warning asks for clears it.
+    let answer = run(
+        &lab,
+        r#"const t = timeline("S"); const c = JSON.stringify(t.clips()).match(/c\d+/)[0]; t.fade(c, {in: 0.15, out: 0.3}); return t.check().warnings"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        !answer.text.contains("in the middle of sound"),
         "{}",
         answer.text
     );

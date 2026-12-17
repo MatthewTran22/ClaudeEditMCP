@@ -1347,6 +1347,84 @@ fn a_stray_word_after_a_finished_sentence_is_caught() {
 }
 
 #[test]
+fn a_short_closing_line_is_not_stray_and_a_good_slice_is_not_warned_about() {
+    let (mut project, media) = with_stream(60.0, 360);
+    let library = library_with(
+        media,
+        talk(&[
+            (10.0, 14.0, "Sorry, I just opened the window."),
+            (14.2, 14.8, "No refunds."),
+            (20.0, 24.0, "out of a stall again?"),
+            (24.2, 24.8, "Chat."),
+        ]),
+    );
+    let clip = project.timelines[0].main[0].id;
+    ok(
+        &mut project,
+        &library,
+        By::PERSON,
+        Command::Delete {
+            clips: vec![clip],
+            leave_gap: false,
+            why: String::new(),
+        },
+    );
+    let ids = add_slices(&mut project, &library, &["no refunds", "chat"]);
+    footage(
+        &mut project,
+        &library,
+        By::PERSON,
+        ids[0],
+        media,
+        &[(9.8, 15.0)],
+    );
+    footage(
+        &mut project,
+        &library,
+        By::PERSON,
+        ids[1],
+        media,
+        &[(19.8, 25.0)],
+    );
+    let stray = |project: &Project| -> Vec<String> {
+        warnings(project, &library)
+            .into_iter()
+            .filter(|w| w.message.contains("stray"))
+            .map(|w| w.message)
+            .collect()
+    };
+    let found = stray(&project);
+    assert!(
+        !found.iter().any(|m| m.contains("No refunds")),
+        "{found:#?}"
+    );
+    assert!(found.iter().any(|m| m.contains("\"Chat.\"")), "{found:#?}");
+
+    // The person said good: its ends are theirs, and the warning goes, also for the whole video.
+    set_state(&mut project, &library, By::PERSON, ids[1], SliceState::Good);
+    assert!(stray(&project).is_empty(), "{:#?}", stray(&project));
+}
+
+#[test]
+fn footage_for_the_first_slice_goes_after_clips_from_before_slices() {
+    // The recording is one loose clip on Main, from before there were slices.
+    let (mut project, media) = with_stream(120.0, 360);
+    let library = library_with(media, talk(&sentences()));
+    let loose = main(&project)[0].id;
+    let ids = add_slices(&mut project, &library, &["the alarm"]);
+    let made = footage(
+        &mut project,
+        &library,
+        By::CLAUDE,
+        ids[0],
+        media,
+        &[(10.0, 14.0)],
+    );
+    let order: Vec<ClipId> = main(&project).iter().map(|c| c.id).collect();
+    assert_eq!(order, vec![loose, made[0]]);
+}
+
+#[test]
 fn a_reframe_or_zoom_that_cuts_words_printed_on_the_picture_warns() {
     let (mut project, mut library, media) = setup();
     library.facts.insert(

@@ -190,16 +190,24 @@ impl Edit<'_> {
     }
 
     /// Where the clips of a slice go so that Main follows the list: after the last clip of the nearest
-    /// slice before it that has clips, or first when there is none.
+    /// slice before it that has clips, else before the first clip of the nearest one after it, else at the
+    /// end. Clips in no slice, from before there were slices, stay in front.
     fn index_for_slice(&self, id: SliceId) -> usize {
         let Some(place) = self.t.slices.iter().position(|s| s.id == id) else {
             return self.t.main.len();
         };
-        self.t.slices[..place]
+        let before = self.t.slices[..place]
             .iter()
             .rev()
-            .find_map(|s| self.run_of(s.id))
-            .map_or(0, |(_, last)| last + 1)
+            .find_map(|s| self.run_of(s.id));
+        let after = self.t.slices[place + 1..]
+            .iter()
+            .find_map(|s| self.run_of(s.id));
+        match (before, after) {
+            (Some((_, last)), _) => last + 1,
+            (None, Some((first, _))) => first,
+            (None, None) => self.t.main.len(),
+        }
     }
 
     /// Footage for a slice. See `Command::Insert`.

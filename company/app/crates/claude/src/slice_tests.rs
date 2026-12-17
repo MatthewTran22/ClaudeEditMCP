@@ -403,3 +403,236 @@ return t"#,
     assert!(answer.text.contains("\"Uh oh\""), "{}", answer.text);
     assert!(answer.text.contains("the alarm"), "{}", answer.text);
 }
+
+/// Makes "Best of" with one slice from PLANTS, given footage and marked good. Gives its id.
+fn a_good_slice(lab: &Lab) -> SliceId {
+    video(lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        lab,
+        r#"const t = timeline("Best of");
+t.slices([{name: "the alarm", why: "x", m: "m1", from: "so the alarm goes off", to: "we are fine"}]);
+return t"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let id = slices(lab)[0].0;
+    let answer = run(
+        lab,
+        &format!(
+            r#"const t = timeline("Best of"); t.add("m1", {{slice: "s{0}"}}); return t.good("s{0}")"#,
+            id.0
+        ),
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    id
+}
+
+fn main_of(lab: &Lab) -> Vec<editor_core::Clip> {
+    let now = lab.engine.open().desk.now();
+    now.project
+        .timelines
+        .iter()
+        .find(|t| t.name == "Best of")
+        .map(|t| t.main.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_refused_change_to_a_good_slice_stays_undone_when_the_script_catches_it() {
+    let lab = lab("caught");
+    a_good_slice(&lab);
+    let before = main_of(&lab);
+    let clip = format!("c{}", before[0].id.0);
+    let answer = run(
+        &lab,
+        &format!(
+            r#"const t = timeline("Best of"); let r;
+try {{ t.trim("{clip}", {{start: 1, end: 10}}) }} catch (e) {{ r = String(e).slice(0, 40) }}
+try {{ t.remove("{clip}") }} catch (e) {{ r += String(e).slice(0, 40) }}
+return r"#
+        ),
+    );
+    assert!(answer.text.contains("slice_is_good"), "{}", answer.text);
+    assert_eq!(main_of(&lab), before, "the good slice is as it was");
+}
+
+#[test]
+fn reframing_every_clip_leaves_a_good_slice_alone_instead_of_failing() {
+    let lab = lab("reframe-good");
+    a_good_slice(&lab);
+    let before = main_of(&lab);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("Best of"); t.add("m1", {from: "pull up pull up", to: "not a single one"}); return t.reframe(undefined, {scale: 1.25})"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let after = main_of(&lab);
+    assert_eq!(after[0], before[0], "the good slice is as it was");
+    assert!(after.len() > before.len(), "{}", answer.text);
+}
+
+#[test]
+fn adding_a_slice_its_own_moment_again_is_refused_not_doubled() {
+    let lab = lab("twice");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("Best of");
+t.slices([{name: "the alarm", why: "x", m: "m1", from: "so the alarm goes off", to: "we are fine"}]);
+return t"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let id = slices(&lab)[0].0;
+    let add = format!(r#"timeline("Best of").add("m1", {{slice: "s{}"}})"#, id.0);
+    assert!(!run(&lab, &add).failed());
+    let before = main_of(&lab);
+    let answer = run(&lab, &add);
+    assert!(
+        answer.text.contains("already has its footage"),
+        "{}",
+        answer.text
+    );
+    assert_eq!(main_of(&lab), before);
+}
+
+#[test]
+fn a_fade_on_a_clip_that_was_cut_away_is_refused_with_the_one_that_plays() {
+    let lab = lab("fade-cut");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("F"); const a = t.add("m1", {from: "so the alarm goes off", to: "we are fine"});
+t.cut("so the alarm goes off");
+return [a.clips[0], t.clips()]"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let is_id =
+        |w: &&str| w.len() > 1 && w.starts_with('c') && w[1..].chars().all(|c| c.is_ascii_digit());
+    let first = answer
+        .text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .find(is_id)
+        .expect("a clip id")
+        .to_string();
+    let answer = run(
+        &lab,
+        &format!(r#"return timeline("F").fade("{first}", {{out: 0.3}})"#),
+    );
+    assert!(answer.failed(), "{}", answer.text);
+    assert!(
+        answer.text.contains("was cut") && answer.text.contains("It plays as c"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn show_does_not_say_the_person_sees_it_while_the_window_is_closed() {
+    use editor_messages::PreviewState;
+    let open = crate::slices::after_show("s3", PreviewState::Ready, true);
+    assert!(open.contains("in front of the person"), "{open}");
+    let closed = crate::slices::after_show("s3", PreviewState::Ready, false);
+    assert!(!closed.contains("in front of the person"), "{closed}");
+    assert!(closed.contains("window is closed"), "{closed}");
+    let making = crate::slices::after_show("s3", PreviewState::Making { percent: 30 }, false);
+    assert!(making.contains("window is closed"), "{making}");
+}
+
+#[test]
+fn answers_about_a_slice_without_footage_use_the_right_word() {
+    let lab = lab("words-of-state");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("Best of");
+t.slices([{name: "the alarm", why: "x", m: "m1", from: "so the alarm goes off", to: "we are fine"}]);
+return t"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let id = format!("s{}", slices(&lab)[0].0.0);
+    let answer = run(
+        &lab,
+        &format!(
+            r#"const t = timeline("Best of"); const a = t.add("m1", {{slice: "{id}"}}); t.remove(a.clips); return t.drop("{id}")"#
+        ),
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let answer = run(
+        &lab,
+        &format!(r#"return timeline("Best of").look({{slice: "{id}"}})"#),
+    );
+    assert!(answer.text.contains("is dropped"), "{}", answer.text);
+    let answer = run(&lab, &format!(r#"return timeline("Best of").keep("{id}")"#));
+    let now = state_of(&lab, slices(&lab)[0].0);
+    let word = format!("is now {}", format!("{now:?}").to_lowercase());
+    assert!(answer.text.contains(&word), "{now:?}: {}", answer.text);
+}
+
+#[test]
+fn stopped_at_the_start_of_a_slice_gives_its_first_words_not_the_ones_cut_before_it() {
+    let lab = lab("first-words");
+    let words = [
+        (99.0, 99.4, "Blow."),
+        (100.0, 100.3, "Are"),
+        (100.35, 100.5, "you"),
+        (100.55, 100.8, "guys"),
+        (100.85, 101.3, "blowing?"),
+    ];
+    crate::tests::video_with(&lab, "Stream.mp4", 600.0, &words, &[(99.4, 100.0)], None);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("Best of");
+t.slices([{name: "losing the plot", why: "x", m: "m1", from: 99.9, to: 101.5}]);
+return t.add("m1", {slice: JSON.stringify(t.slices()).match(/s\d+/)[0], from: 99.9, to: 101.5})"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let id = slices(&lab)[0].0;
+    let now = lab.engine.open().desk.now();
+    let t = now
+        .project
+        .timelines
+        .iter()
+        .find(|t| t.name == "Best of")
+        .unwrap()
+        .id;
+    lab.engine
+        .answer(editor_messages::Request::Watching(Watching {
+            timeline: t,
+            slice: Some(id),
+            at: editor_core::Frames(0),
+            playing: false,
+        }))
+        .expect("watching");
+    let answer = run(&lab, "return project()");
+    assert!(
+        answer.text.contains("on the words \"Are you guys"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn trim_by_words_ends_right_after_them() {
+    let lab = lab("trim-words");
+    let words = [
+        (100.0, 100.4, "Pretty"),
+        (100.45, 100.8, "good"),
+        (100.85, 101.3, "though."),
+        (101.6, 101.8, "We"),
+        (101.85, 102.0, "are"),
+        (102.05, 102.6, "flying."),
+    ];
+    crate::tests::video_with(&lab, "Stream.mp4", 600.0, &words, &[(101.3, 101.6)], None);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("T"); const a = t.add("m1", {from: 99.9, to: 102.8}); return t.trim(a.clips[0], {end: "though."})"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    let end: f64 = answer
+        .text
+        .split("end: ")
+        .nth(1)
+        .and_then(|s| s.lines().next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("{}", answer.text));
+    assert!((101.3..101.6).contains(&end), "{}", answer.text);
+}

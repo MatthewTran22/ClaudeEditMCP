@@ -150,3 +150,86 @@ fn a_change_that_only_renamed_the_project_can_be_undone_in_one_click() {
     desk.redo_change(rows[0].id).unwrap();
     assert_eq!(desk.now().project.name, "Nuggets");
 }
+
+fn idea(name: &str) -> Slice {
+    Slice {
+        id: SliceId(0),
+        name: name.into(),
+        why: "w".into(),
+        source: None,
+        state: SliceState::Idea,
+        by_hand: vec![],
+    }
+}
+
+fn keep(slice: SliceId) -> Command {
+    Command::ChangeSlice {
+        slice,
+        to: SliceChange {
+            state: Some(SliceState::Kept),
+            ..Default::default()
+        },
+    }
+}
+
+#[test]
+fn taking_back_the_list_out_of_order_keeps_what_was_done_since() {
+    let (desk, media) = open("list-out-of-order");
+    let listed = by_claude(
+        &desk,
+        "List",
+        &[Command::AddSlices {
+            timeline: TimelineId(1),
+            slices: vec![idea("one"), idea("two")],
+        }],
+    )
+    .slices;
+    let (one, two) = (listed[0], listed[1]);
+    let listed_row = || {
+        desk.review()
+            .into_iter()
+            .find(|r| r.title.starts_with("Listed"))
+            .expect("the row of the list")
+    };
+    // Kept later: the row of the list is not taken back by that.
+    by_claude(&desk, "Keep", &[keep(one), keep(two)]);
+    assert!(!listed_row().undone, "{:?}", listed_row());
+
+    // One has footage: taking the list back is refused, and nothing changes.
+    by_claude(
+        &desk,
+        "Add",
+        &[Command::Insert {
+            timeline: TimelineId(1),
+            pieces: vec![NewPiece {
+                source: Source::Media(media),
+                span: Span {
+                    from: Ticks::from_seconds(10.0),
+                    to: Ticks::from_seconds(20.0),
+                },
+            }],
+            at: InsertAt::End,
+            slice: Some(one),
+        }],
+    );
+    let before = desk.now().project.timelines[0].slices.clone();
+    let refused = desk.undo_change(listed_row().id).unwrap_err();
+    assert_eq!(refused.code, "slice_has_clips");
+    assert_eq!(desk.now().project.timelines[0].slices, before);
+
+    // A later change taken back alone leaves the others as they are now.
+    let kept_row = desk
+        .review()
+        .into_iter()
+        .find(|r| r.title.starts_with("Kept"))
+        .expect("the row of keeping");
+    desk.undo_change(kept_row.id).unwrap();
+    let t = &desk.now().project.timelines[0];
+    assert_eq!(
+        t.slice(one).unwrap().state,
+        SliceState::Draft,
+        "has footage"
+    );
+    assert_eq!(t.slice(two).unwrap().state, SliceState::Idea);
+    assert_eq!(t.slices.len(), 2);
+}

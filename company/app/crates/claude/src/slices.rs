@@ -331,7 +331,12 @@ impl Session {
                     ..SliceChange::default()
                 },
             })?;
-            lines.push(format!("{} is now {}.", named(&s), state_word(state)));
+            // Core has the last word: a kept slice whose clips are all gone is kept, not a draft.
+            let now = self
+                .timeline(tid)?
+                .slice(s.id)
+                .map_or(state, |now| now.state);
+            lines.push(format!("{} is now {}.", named(&s), state_word(now)));
             lines.extend(made.left_alone);
         }
         let t = self.timeline(tid)?;
@@ -406,7 +411,7 @@ impl Session {
             slice,
         });
         Ok(json!(
-            "It is made and shown in the app after this script is saved. It never starts playing by itself: tell the person to press Play."
+            "When this script ends, its preview is made and opened in the app, and the answer says when it can be played. It never starts playing by itself: tell the person to press Play."
         ))
     }
 
@@ -417,12 +422,7 @@ impl Session {
         let (from, to, what) = match o.get("slice") {
             Some(v) => {
                 let s = self.slice_of(&t, v)?;
-                let stretch = layout.slice(&t, s.id).ok_or_else(|| {
-                    bad(format!(
-                        "{} has no footage yet, so there is nothing to look at.",
-                        named(&s)
-                    ))
-                })?;
+                let stretch = layout.slice(&t, s.id).ok_or_else(|| nothing_to_play(&s))?;
                 (stretch.from, stretch.to, named(&s))
             }
             None => (Frames::ZERO, layout.length, t.name.clone()),
@@ -539,13 +539,17 @@ impl Session {
         frame: Frames,
     ) -> Option<String> {
         let (clip, at) = layout.footage_at(t, frame)?;
-        let media = t.clip(clip)?.media()?;
+        let clip = t.clip(clip)?;
+        let media = clip.media()?;
         let speech = self.speech(media)?;
+        // Three seconds of what the clip itself plays: at its very start, the words just before it were
+        // cut away, so the three seconds start with the clip.
+        let from = (at - Ticks::from_seconds(1.5)).max(clip.start);
         let shown = editor_core::words::shown_words(
             self.draft.project.media(media)?,
             &speech,
-            at - Ticks::from_seconds(1.5),
-            at + Ticks::from_seconds(1.5),
+            from,
+            (from + Ticks::from_seconds(3.0)).min(clip.end(t.rate)),
         );
         let text: Vec<&str> = shown.iter().take(8).map(|w| w.text.as_str()).collect();
         (!text.is_empty()).then(|| text.join(" "))
@@ -610,6 +614,19 @@ impl Session {
     }
 }
 
+/// Why a slice has nothing to check, look at or show: it is dropped, or it has no footage yet.
+pub(crate) fn nothing_to_play(s: &Slice) -> editor_core::Refused {
+    let id = s.id.0;
+    bad(if s.state == SliceState::Dropped {
+        format!("{} is dropped. t.keep(\"s{id}\") brings it back.", named(s))
+    } else {
+        format!(
+            "{} has no footage yet. Put the moment in with t.add(m, {{slice:\"s{id}\"}}) first.",
+            named(s)
+        )
+    })
+}
+
 /// After the script is saved: tell the page what to open, make the preview, wait until it can be played.
 /// It never starts playing: only the person's press on Play does.
 pub fn show(
@@ -628,6 +645,7 @@ pub fn show(
     if !claude.engine.window().is_open() {
         claude.engine.window().show();
     }
+    let window_open = claude.engine.window().is_open();
     open.desk.tell(Event::Watch { timeline, slice });
     let preview = match open.media.preview(timeline, slice) {
         Ok(preview) => preview,
@@ -645,12 +663,26 @@ pub fn show(
         .media
         .wait_for_preview(&preview.key, left)
         .unwrap_or(preview);
-    match preview.state {
-        PreviewState::Ready => format!(
+    after_show(&what, preview.state, window_open)
+}
+
+/// What `t.show` answers once the preview is made, or given up on. With the window closed (a test engine,
+/// or one that could not be brought up) the person sees nothing yet, so Claude must not say they do.
+pub(crate) fn after_show(what: &str, state: PreviewState, window_open: bool) -> String {
+    let closed = if window_open {
+        ""
+    } else {
+        " The app window is closed, so the person cannot see it yet: ask them to open the editor from the tray."
+    };
+    match state {
+        PreviewState::Ready if window_open => format!(
             "\n{what} is in front of the person in the app and can be played. It does not play by itself: ask them to press Play, then say good or what to change."
         ),
+        PreviewState::Ready => format!(
+            "\n{what} is ready to play in the app.{closed} It does not play by itself: then ask them to press Play, and say good or what to change."
+        ),
         PreviewState::Making { percent } => format!(
-            "\n{what} is still being made ({percent}%). It opens in the app by itself when it can be played. Run t.show() again in a minute if the person says it is not there."
+            "\n{what} is still being made ({percent}%). It opens in the app by itself when it can be played.{closed} Run t.show() again in a minute if the person says it is not there."
         ),
         PreviewState::Failed { message } => format!(
             "\n{what} could not be made for playing: {} Check it with t.check(); if that finds nothing, tell the person.",

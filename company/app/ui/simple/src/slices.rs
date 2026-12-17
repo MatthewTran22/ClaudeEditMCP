@@ -397,7 +397,6 @@ fn SliceRow(
             words::length_line(&slice, playing, t.rate)
         }
     };
-    let state_line = move || words::state_words(state, next.get() == Some(id));
     let state_class = match state {
         SliceState::Good => "state good",
         SliceState::Draft => "state ready",
@@ -419,6 +418,8 @@ fn SliceRow(
             None => None,
         }
     };
+    let state_line =
+        move || words::row_state_words(state, next.get() == Some(id), being_made().is_some());
     let chosen = move || front.target.get() == Some(Some(id));
     let name = slice.name.clone();
     let (a, b) = (slice.clone(), slice.clone());
@@ -434,13 +435,13 @@ fn SliceRow(
         }
         .into_any(),
         SliceState::Draft => view! {
-            <button class="b box" on:click=move |_| open(e, front, Some(id), true)><Picture icon=Icon::Play/>"Play"</button>
+            <button class="b box" disabled=move || being_made().is_some() title="Plays once it is made" on:click=move |_| open(e, front, Some(id), true)><Picture icon=Icon::Play/>"Play"</button>
             <button class="b box" title="Happy with it. Claude will leave it alone." on:click=move |_| set_state(e, &a, SliceState::Good, "Mark good")><Picture icon=Icon::Check/>"Good"</button>
             <button class="b box" title="Say what to change" on:click=move |_| { open(e, front, Some(id), false); front.not_yet.set(true) }>"Not yet"</button>
         }
         .into_any(),
         SliceState::Good => view! {
-            <button class="b box" on:click=move |_| open(e, front, Some(id), true)><Picture icon=Icon::Play/>"Play"</button>
+            <button class="b box" disabled=move || being_made().is_some() title="Plays once it is made" on:click=move |_| open(e, front, Some(id), true)><Picture icon=Icon::Play/>"Play"</button>
             <button class="b box" title="Let Claude change it again" on:click=move |_| set_state(e, &a, SliceState::Draft, "Open again")>"Open again"</button>
         }
         .into_any(),

@@ -16,7 +16,7 @@ Five engineers built SLICES.md in parallel: core and desk, the claude crate, med
 - **Access instead of credits:** bridge protocol 2. There are `FREE_VIDEOS` and `MAX_COMPUTERS`, and old databases are moved over. The app now refuses with `no_access`.
 
 **Tests:**
-- App: `cargo test --workspace` gave 266 passed, 0 failed, 15 ignored. `editor-claude` gave 68 passed afterwards.
+- App: `cargo test --workspace` gave 266 passed, 0 failed, 15 ignored. `editor-claude` gave 68 passed afterwards. After the last round: 277 passed, 0 failed, 15 ignored.
 - Bridge: `cargo test --workspace` gave 57 passed.
 - `cargo clippy --all-targets` is clean in both. `cargo fmt` was run only on our crates.
 
@@ -56,6 +56,26 @@ Five engineers built SLICES.md in parallel: core and desk, the claude crate, med
   - The engine was never shown to receive the `Watching` requests the page sends.
 - **Refusals that cannot be stopped:** a changed app, a new account for each free video, or a bridge clock set back (see bridge/README.md). `bridge/helper` still sends the video name as the edit, but it is only for testing the server.
 - **Older open items:** the window cannot say "speech is slow", there is no cap on project size, an unreadable file is found only at export, and the tray has never been clicked.
+
+## Last round: what the two testers found
+
+Each fix has a test that fails without it (checked by taking the fix out).
+
+- **Blocker, fixed: a caught refusal still changed a good slice.** A command that refuses could leave the draft half changed, and a script that caught the error then saved that. Now every command a script calls is all or nothing: on a refusal the draft, the list of commands and the slow work after the step go back to how they were before that call.
+- **Major, fixed: undoing "Listed N moments" out of order.** Taking back or redoing a row of slices played the whole list of slices from that step, which lost keep, draft and good, and left clips in slices that were gone. Now only the slices of that row change, and only the parts that were not changed again later. A listed slice that has footage, or was changed since, is not taken out: the row refuses and says to drop it. The row is no longer marked taken back when a slice was only kept later.
+- **Major, fixed: the stray-end warning on a punchline.** A stray end is now one word after a finished sentence ("Chat."). Two words ("No refunds.") are let be. A good slice gets no sentence-edge warnings, also not in the check of the whole video.
+- **Fixed, minor:**
+  - `t.reframe(undefined, ...)` leaves good slices out instead of failing.
+  - `t.add(m, {slice})` with no `from`/`to` on a slice that has footage is refused, not doubled.
+  - `t.fade` on a clip a cut switched off is refused, and names the clip that plays.
+  - `t.show` says when the window is closed, and its first answer says when the preview is made.
+  - `t.keep` says the state core gave. `look` and `check` on a dropped slice say it is dropped.
+  - A fade on the edge clears "in the middle of sound".
+  - `t.trim(c, {end: "though."})` trims by words.
+  - At the very start of a slice, `project()` gives its own first words, not the ones cut before it.
+  - The first slice to get footage in a project from before slices goes after the old clips, not in front.
+  - The page row says "Being made", and Play is off, while its preview is made.
+- **Not fixed: `t.cut` by words losing "Oops,".** The edges come from the sound, and this needs the stream's own sound to reproduce. I did not change the edges blind. The second case ("We" left at the end) is not the cut: the cut stopped at "Boeing.", and "We" is where the clip itself ends. Check says so.
 
 ## Start the release build with its own home, project and ports
 
