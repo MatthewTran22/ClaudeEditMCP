@@ -122,6 +122,19 @@ function judge(body) {
   return true
 }
 
+function soloists() {
+  return ls(project).flatMap(s => {
+    const dir = path.join(project, s, 'subagents')
+    return ls(dir).filter(f => f.endsWith('.meta.json')).map(f => {
+      try {
+        const role = /^([\w ]+):/.exec(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).description)?.[1]
+        const file = path.join(dir, f.replace('.meta.json', '.jsonl'))
+        return role && { file, role: role.toLowerCase(), started: fs.statSync(file).birthtimeMs }
+      } catch { return null }
+    })
+  }).filter(Boolean).sort((a, b) => a.started - b.started)
+}
+
 function state() {
   const agents = new Map()
   for (const { dir } of allRuns()) {
@@ -146,6 +159,14 @@ function state() {
         } else if (/fail|error/i.test(e.type)) a.status = 'failed'
       }
     }
+  }
+  // People sent out on their own, outside a group run. Their task is named "Timeline: what to do",
+  // and the part before the colon is their seat.
+  for (const { file, role, started } of soloists()) {
+    const t = tail(file)
+    const handedIn = t.recent.at(-1)?.text === 'Handing in the work'
+    const status = handedIn ? 'done' : Date.now() - t.last > STALE_MS ? 'quiet' : 'working'
+    agents.set('team:' + role, { label: 'team:' + role, phase: '', status, started, last: t.last, calls: t.calls, recent: t.recent, body: body(t.turns), model: t.model, result: '' })
   }
   return { now: Date.now(), agents: [...agents.values()] }
 }

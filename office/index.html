@@ -65,16 +65,16 @@ const $=i=>document.getElementById(i)
 // One standing team. Each seat lists the jobs that person has done, so the newest one shows.
 const TEAMS=[
 ["team","The team","The same people stay from job to job",[
-[["ed:lead","base:lead"],"Lead","Plans each job with the team and lays the shared base."],
-[["ed:reel","build:core"],"Core","Builds the heart of the editor: the reel, every edit and undo."],
-[["ed:player","build:media"],"Player","Plays picture and sound together, and makes the exports."],
-[["ed:timeline"],"Timeline","Builds the timeline you drag, cut and zoom."],
-[["ed:left","build:claude"],"Left panels","Builds media, words, text and effects."],
-[["ed:right","build:page"],"Right panels","Builds the top bar, details, Claude’s changes and export."],
-[["vercel:bridge","build:bridge"],"Bridge","Connects Claude on the web to the app. Next job: Vercel."],
-[["ed:fix","ed:integrate","fix","integrate"],"Integrator","Reviews everything, puts it together and fixes what testers find."],
-[["ed:test-hand","test:breaker"],"Tester by hand","Uses it like a CapCut person, and judges the looks."],
-[["ed:test-claude","test:customer"],"Tester with Claude","Has Claude edit a real stream, and complains like a customer."]]]]
+[["team:lead","ed:lead","base:lead"],"Lead","Plans each job with the team and lays the shared base."],
+[["team:core","ed:reel","build:core"],"Core","Builds the heart of the editor: the reel, every edit and undo."],
+[["team:player","ed:player","build:media"],"Player","Plays picture and sound together, and makes the exports."],
+[["team:timeline","ed:timeline"],"Timeline","Builds the timeline you drag, cut and zoom."],
+[["team:left panels","ed:left","build:claude"],"Left panels","Builds media, words, text and effects."],
+[["team:right panels","ed:right","build:page"],"Right panels","Builds the top bar, details, Claude’s changes and export."],
+[["team:bridge","vercel:bridge","build:bridge"],"Bridge","Connects Claude on the web to the app. Next job: Vercel."],
+[["team:integrator","ed:fix","ed:integrate","fix","integrate"],"Integrator","Reviews everything, puts it together and fixes what testers find."],
+[["team:tester by hand","ed:test-hand","test:breaker"],"Tester by hand","Uses it like a CapCut person, and judges the looks."],
+[["team:tester with claude","ed:test-claude","test:customer"],"Tester with Claude","Has Claude edit a real stream, and complains like a customer."]]]]
 // One dot per ~1,000 tokens, placed outward in the order the agent took it in.
 const START=50 // about what every agent here starts with
 const dots=a=>{if(!a?.body?.length)return Array(START).fill('ghost');const d=[];let sum=0;for(const [k,t] of a.body){sum+=t;while(d.length<Math.round(sum/1000))d.push(k)}return d}
