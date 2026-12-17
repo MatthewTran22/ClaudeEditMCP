@@ -92,7 +92,10 @@ fn AllowQuestion() -> impl IntoView {
                         </div>
                         <footer>
                             <button class="b" on:click=move |_| answer(false)>"Don't allow"</button>
-                            <button class="b box" on:click=move |_| answer(true)>"Allow"</button>
+                            <button class="b box" on:click=move |ev| {
+                                // Only a real click or key by the person: a script that clicks buttons does not allow.
+                                if ev.is_trusted() { answer(true) }
+                            }>"Allow"</button>
                         </footer>
                     </Frame>
                 </div>
