@@ -1,0 +1,210 @@
+//! What the picture decides, kept apart from the page so that it can be tested.
+
+use editor_core::layers::{Layer, Paint};
+use editor_core::{Frames, MediaId, Rate, Ticks};
+use editor_messages::{PIECE_SECONDS, PlayFrom, address};
+
+/// A stretch of sound fetched at once: two seconds, in whole frames so that chunks join exactly.
+pub fn chunk_frames(rate: Rate) -> Frames {
+    Frames::from_seconds(2.0, rate).max(Frames(1))
+}
+
+/// The sample a frame starts at. Chunk lengths are differences of this, so any way of cutting a
+/// stretch into chunks adds up to the same number of samples.
+pub fn sample_at(frame: Frames, rate: Rate) -> i64 {
+    (frame.seconds(rate) * address::SAMPLE_RATE as f64).round() as i64
+}
+
+/// The file to give a player for this moment, and the second in that file.
+pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks) -> (String, f64) {
+    let seconds = at.seconds().max(0.0);
+    if let PlayFrom::Pieces {
+        ready,
+        original_plays,
+    } = plays
+    {
+        let number = (seconds / PIECE_SECONDS as f64) as u32;
+        // A piece that is not made yet is 404, so the original is better if it plays at all.
+        if ready.contains(&number) || !original_plays {
+            let into = seconds - number as f64 * PIECE_SECONDS as f64;
+            return (address::piece(media, number), into);
+        }
+    }
+    (address::original(media), seconds)
+}
+
+/// Whether a player must jump to be at `target`. While running it is left alone unless it drifted:
+/// every jump is a stutter. While stopped it must be exactly there.
+pub fn needs_seek(shown: f64, target: f64, running: bool) -> bool {
+    let allowed = if running { 0.12 } else { 0.004 };
+    (shown - target).abs() > allowed
+}
+
+/// The style of one layer: where it is, how big, and what is done to it. Text is as big as its
+/// picture, which the page sizes once it has loaded.
+pub fn layer_css(layer: &Layer, frame_height: f64) -> String {
+    let is_text = matches!(layer.paint, Paint::Text { .. });
+    let mut css = format!(
+        "left:{:.4}%;top:{:.4}%;opacity:{:.3};transform:translate(-50%,-50%) rotate({:.3}deg) scale({:.4});",
+        layer.x * 100.0,
+        layer.y * 100.0,
+        layer.opacity.clamp(0.0, 1.0),
+        layer.turn,
+        layer.scale,
+    );
+    if !is_text {
+        css += &format!(
+            "width:{:.4}%;height:{:.4}%;",
+            layer.width * 100.0,
+            layer.height * 100.0
+        );
+    }
+    let blur = format!("blur({:.2}px)", layer.blur as f64 * frame_height);
+    let mut filters = Vec::new();
+    if layer.blur > 0.0 && !matches!(layer.paint, Paint::BlurBox) {
+        filters.push(blur.clone());
+    }
+    if layer.grey {
+        filters.push("grayscale(1)".to_string());
+    }
+    if !filters.is_empty() {
+        css += &format!("filter:{};", filters.join(" "));
+    }
+    // A box that blurs what lies under it.
+    if matches!(layer.paint, Paint::BlurBox) {
+        css += &format!("backdrop-filter:{blur};");
+    }
+    let c = layer.crop;
+    if c.left > 0.0 || c.top > 0.0 || c.right > 0.0 || c.bottom > 0.0 {
+        css += &format!(
+            "clip-path:inset({:.3}% {:.3}% {:.3}% {:.3}%);",
+            c.top * 100.0,
+            c.right * 100.0,
+            c.bottom * 100.0,
+            c.left * 100.0
+        );
+    }
+    css
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor_core::layers::LayerKey;
+    use editor_core::{ClipId, Crop, ItemId};
+
+    fn layer(paint: Paint) -> Layer {
+        Layer {
+            key: LayerKey::Item(ItemId(1)),
+            paint,
+            x: 0.5,
+            y: 0.25,
+            width: 0.5,
+            height: 0.4,
+            scale: 1.0,
+            turn: 0.0,
+            opacity: 1.0,
+            crop: Crop::default(),
+            blur: 0.0,
+            grey: false,
+        }
+    }
+
+    fn colour() -> Paint {
+        Paint::Colour {
+            colour: "#fff".into(),
+        }
+    }
+
+    #[test]
+    fn a_layer_is_placed_by_its_middle_in_parts_of_the_frame() {
+        let css = layer_css(&layer(colour()), 1000.0);
+        assert!(css.contains("left:50.0000%;top:25.0000%"));
+        assert!(css.contains("width:50.0000%;height:40.0000%"));
+    }
+
+    #[test]
+    fn text_gets_no_width_because_its_picture_has_one() {
+        let text = Paint::Text {
+            text: "hi".into(),
+            look: Default::default(),
+            highlight: None,
+        };
+        assert!(!layer_css(&layer(text), 1000.0).contains("width:"));
+    }
+
+    #[test]
+    fn blur_is_a_part_of_the_frame_height_and_a_blur_box_blurs_what_is_under_it() {
+        let mut l = layer(colour());
+        l.blur = 0.04;
+        assert!(layer_css(&l, 500.0).contains("filter:blur(20.00px)"));
+        l.paint = Paint::BlurBox;
+        let css = layer_css(&l, 500.0);
+        assert!(css.contains("backdrop-filter:blur(20.00px)"));
+        assert!(!css.contains(";filter:") && !css.starts_with("filter:"));
+    }
+
+    #[test]
+    fn crop_and_grey_are_applied() {
+        let mut l = layer(colour());
+        l.grey = true;
+        l.crop.left = 0.1;
+        let css = layer_css(&l, 500.0);
+        assert!(css.contains("grayscale(1)"));
+        assert!(css.contains("clip-path:inset(0.000% 0.000% 0.000% 10.000%)"));
+    }
+
+    #[test]
+    fn the_original_is_used_unless_a_piece_is_ready_or_the_original_does_not_play() {
+        let m = MediaId(7);
+        let at = Ticks::from_seconds(25.5);
+        let (url, s) = source_of(m, &PlayFrom::Original, at);
+        assert_eq!((url, s), (address::original(m), 25.5));
+        let pieces = |ready: Vec<u32>, original_plays| PlayFrom::Pieces {
+            ready,
+            original_plays,
+        };
+        let (url, s) = source_of(m, &pieces(vec![2], true), at);
+        assert_eq!(url, address::piece(m, 2));
+        assert!((s - 5.5).abs() < 1e-9);
+        assert_eq!(
+            source_of(m, &pieces(vec![], true), at).0,
+            address::original(m)
+        );
+        assert_eq!(
+            source_of(m, &pieces(vec![], false), at).0,
+            address::piece(m, 2)
+        );
+    }
+
+    #[test]
+    fn a_running_player_is_left_alone_unless_it_drifts_and_a_stopped_one_is_exact() {
+        assert!(!needs_seek(10.05, 10.0, true));
+        assert!(needs_seek(10.3, 10.0, true));
+        assert!(needs_seek(10.05, 10.0, false));
+        assert!(!needs_seek(10.001, 10.0, false));
+    }
+
+    #[test]
+    fn chunks_of_sound_add_up_to_the_same_samples_however_they_are_cut() {
+        for rate in [
+            Rate::THIRTY,
+            Rate {
+                frames: 30000,
+                seconds: 1001,
+            },
+        ] {
+            let whole = sample_at(Frames(900), rate) - sample_at(Frames(0), rate);
+            let n = chunk_frames(rate).0;
+            let mut sum = 0;
+            let mut from = 0;
+            while from < 900 {
+                let to = (from + n).min(900);
+                sum += sample_at(Frames(to), rate) - sample_at(Frames(from), rate);
+                from = to;
+            }
+            assert_eq!(sum, whole);
+        }
+        let _ = ClipId(0);
+    }
+}

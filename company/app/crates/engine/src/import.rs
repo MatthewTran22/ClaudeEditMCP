@@ -125,7 +125,7 @@ fn add_files(draft: &mut Draft, files: &[Media], to: &ImportTo) -> Result<Made, 
         .project
         .timelines
         .iter()
-        .all(|t| t.main.is_empty() && t.items.is_empty());
+        .all(|t| t.main.is_empty() && t.items.is_empty() && t.raw.is_empty());
     let mut after = Frames::ZERO;
     for file in files {
         // The same file twice is one entry in the list, but can be placed again.
@@ -176,6 +176,10 @@ fn place(
     let (timeline, lane, at, middle) = match to {
         ImportTo::List => return None,
         ImportTo::Smart { timeline } => {
+            // A long recording is raw footage: the reel starts empty and grows from it.
+            if draft.project.timeline(*timeline)?.takes_as_raw(kind) {
+                return Some((raw_part(*timeline, id, kind), Frames::ZERO));
+            }
             let goes_on_main = project_was_empty && matches!(kind, MediaKind::Video { .. });
             return goes_on_main
                 .then(|| (insert(*timeline, id, kind, InsertAt::End), Frames::ZERO));
@@ -270,6 +274,19 @@ fn place(
     Some((Command::AddItem { timeline, item }, length))
 }
 
+fn raw_part(timeline: TimelineId, id: MediaId, kind: &MediaKind) -> Command {
+    Command::AddRaw {
+        timeline,
+        part: RawPart {
+            media: id,
+            span: Span {
+                from: Ticks::ZERO,
+                to: length_of(kind),
+            },
+        },
+    }
+}
+
 fn insert(timeline: TimelineId, id: MediaId, kind: &MediaKind, at: InsertAt) -> Command {
     let span = Span {
         from: Ticks::ZERO,
@@ -288,4 +305,55 @@ fn insert(timeline: TimelineId, id: MediaId, kind: &MediaKind, at: InsertAt) -> 
 
 fn length_of(kind: &MediaKind) -> Ticks {
     kind.length().unwrap_or(Ticks::from_seconds(IMAGE_SECONDS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor_desk::Desk;
+
+    fn video(seconds: f64) -> MediaKind {
+        MediaKind::Video {
+            length: Ticks::from_seconds(seconds),
+            rate: Rate::THIRTY,
+            width: 1280,
+            height: 720,
+            has_sound: true,
+        }
+    }
+
+    fn command_for(kind: &MediaKind, name: &str) -> Command {
+        let folder =
+            std::env::temp_dir().join(format!("editor-import-{name}-{}", std::process::id()));
+        let desk = Desk::open(&folder, "Test", tokio::sync::broadcast::channel(8).0).unwrap();
+        let draft = desk.draft();
+        let timeline = draft.project.timelines[0].id;
+        let (command, _) = place(
+            &draft,
+            MediaId(1),
+            kind,
+            &ImportTo::Smart { timeline },
+            Frames::ZERO,
+            true,
+        )
+        .unwrap();
+        std::fs::remove_dir_all(folder).ok();
+        command
+    }
+
+    #[test]
+    fn a_long_recording_dropped_on_an_empty_edit_becomes_raw_footage() {
+        assert!(matches!(
+            command_for(&video(9060.0), "long"),
+            Command::AddRaw { .. }
+        ));
+    }
+
+    #[test]
+    fn a_short_video_dropped_on_an_empty_edit_stays_a_clip() {
+        assert!(matches!(
+            command_for(&video(30.0), "short"),
+            Command::Insert { .. }
+        ));
+    }
 }

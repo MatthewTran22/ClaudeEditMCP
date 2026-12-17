@@ -1,0 +1,104 @@
+//! Finds out whether the window can jump around in a file itself, so that no copy has to be made.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+use editor_core::MediaId;
+use editor_messages::{Plays, Request, address};
+use editor_ui_state::editor;
+use futures_util::future::{Either, select};
+use gloo_timers::future::TimeoutFuture;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::HtmlVideoElement;
+
+thread_local! {
+    static TRIED: RefCell<HashSet<MediaId>> = RefCell::new(HashSet::new());
+}
+
+/// Tries the file once and tells the engine. Jumps under this many milliseconds are good.
+const GOOD_JUMP_MS: f64 = 100.0;
+
+pub fn check(media: MediaId) {
+    if !TRIED.with(|t| t.borrow_mut().insert(media)) {
+        return;
+    }
+    wasm_bindgen_futures::spawn_local(async move {
+        let how = try_file(media).await;
+        editor().send(Request::OriginalPlays { media, how });
+    });
+}
+
+async fn try_file(media: MediaId) -> Plays {
+    let Some(video) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.create_element("video").ok())
+        .and_then(|e| e.dyn_into::<HtmlVideoElement>().ok())
+    else {
+        return Plays::Not;
+    };
+    video.set_muted(true);
+    video.set_preload("auto");
+    video.set_src(&address::original(media));
+    let how = jumps(&video).await;
+    video.remove_attribute("src").ok();
+    video.load();
+    how
+}
+
+async fn jumps(video: &HtmlVideoElement) -> Plays {
+    if !happened(video, "loadedmetadata").await {
+        return Plays::Not;
+    }
+    let length = video.duration();
+    if !length.is_finite() || length <= 0.0 {
+        return Plays::Not;
+    }
+    let now = || {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or(0.0, |p| p.now())
+    };
+    let mut took = Vec::new();
+    // The first jump also waits for the file to open, so it is not counted.
+    for (i, part) in [0.1, 0.4, 0.7, 0.25, 0.85].into_iter().enumerate() {
+        let start = now();
+        video.set_current_time(length * part);
+        if !happened(video, "seeked").await {
+            return Plays::Not;
+        }
+        if i > 0 {
+            took.push(now() - start);
+        }
+    }
+    took.sort_by(f64::total_cmp);
+    if took[took.len() / 2] < GOOD_JUMP_MS {
+        Plays::Well
+    } else {
+        Plays::Slowly
+    }
+}
+
+/// True when the event comes, false on an error or after ten seconds.
+async fn happened(video: &HtmlVideoElement, event: &str) -> bool {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let yes = resolve.clone();
+        let ok = Closure::once_into_js(move || {
+            yes.call1(&JsValue::NULL, &JsValue::TRUE).ok();
+        });
+        let no = Closure::once_into_js(move || {
+            resolve.call1(&JsValue::NULL, &JsValue::FALSE).ok();
+        });
+        video
+            .add_event_listener_with_callback(event, ok.unchecked_ref())
+            .ok();
+        video
+            .add_event_listener_with_callback("error", no.unchecked_ref())
+            .ok();
+    });
+    let answer = Box::pin(JsFuture::from(promise));
+    match select(answer, Box::pin(TimeoutFuture::new(10_000))).await {
+        Either::Left((value, _)) => value.is_ok_and(|v| v.is_truthy()),
+        Either::Right(_) => false,
+    }
+}

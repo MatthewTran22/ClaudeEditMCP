@@ -1,1 +1,18 @@
-/* For the playback engineer. The frame around the picture is in panels.css. */
+/* The picture. The frame around it is in right.css. */
+.stagefit { position: absolute; inset: 0; container-type: size; }
+.frame {
+  position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+  width: min(100cqw, calc(100cqh * var(--ratio, 1.7778))); aspect-ratio: var(--ratio, 1.7778);
+  overflow: hidden; background: #000;
+}
+.layers { position: absolute; inset: 0; isolation: isolate; }
+/* Every layer is placed by its middle, in parts of the frame, by the style the page writes. */
+.layers .layer { position: absolute; display: block; object-fit: fill; pointer-events: none; }
+.layers img.layer { max-width: none; }
+.layers .direct { inset: 0; width: 100%; height: 100%; object-fit: contain; transform: none; background: #000; }
+.frame .tag, .frame .missing {
+  position: absolute; z-index: 5; pointer-events: none; font-size: var(--size-s, 12px); line-height: 16px;
+  padding: 3px 8px; border-radius: 4px; background: rgba(0, 0, 0, .6); color: #fff;
+}
+.frame .tag { left: 8px; top: 8px; }
+.frame .missing { inset: 0; margin: auto; width: max-content; height: max-content; font-size: var(--size-l, 14px); padding: 8px 14px; }

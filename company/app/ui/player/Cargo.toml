@@ -13,4 +13,9 @@ editor-ui-state.workspace = true
 leptos.workspace = true
 gloo-net = { version = "0.6", features = ["http"] }
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlVideoElement", "HtmlMediaElement", "HtmlImageElement", "AudioContext", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "BaseAudioContext", "GainNode", "AudioParam", "AudioNode", "AudioScheduledSourceNode", "Performance"] }
+js-sys = "0.3"
+serde_json.workspace = true
+wasm-bindgen-futures = "0.4"
+gloo-timers = { version = "0.3", features = ["futures"] }
+futures-util = { version = "0.3", default-features = false }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlVideoElement", "HtmlMediaElement", "HtmlImageElement", "AudioContext", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "BaseAudioContext", "GainNode", "AudioParam", "AudioNode", "AudioScheduledSourceNode", "Performance", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "AddEventListenerOptions", "EventTarget", "Event", "HtmlDivElement", "AudioContextState", "Node", "DomRectReadOnly"] }

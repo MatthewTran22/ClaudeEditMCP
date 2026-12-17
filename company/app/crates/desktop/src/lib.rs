@@ -76,13 +76,10 @@ pub fn run(on_start: impl FnOnce(&Arc<Engine>) -> Result<(), Refused>) -> Result
         .unwrap_or(0);
     let server = runtime.block_on(serve(engine.clone(), built_page(), port, random_key()))?;
     // Not `?` on the address: this is the one place that knows what it looks like.
-    // For now the window shows the simple page. The full editor is at "/": set EDITOR_PAGE=full.
-    let full = std::env::var("EDITOR_PAGE").is_ok_and(|p| p == "full");
-    let address = if full {
-        server.address.clone()
-    } else {
-        server.address.replacen("/?key=", "/simple/?key=", 1)
-    };
+    let address = page_address(
+        &server.address,
+        std::env::var("EDITOR_PAGE").ok().as_deref(),
+    );
     let page = address.parse().map_err(|_| cannot("bad address".into()))?;
 
     desktop_window.attach(app.handle().clone());
@@ -203,5 +200,30 @@ fn random_key() -> String {
         .collect()
 }
 
+/// The window opens the full editor. EDITOR_PAGE=simple opens the simple page instead, until the full
+/// one can do everything the simple one can.
+fn page_address(address: &str, page: Option<&str>) -> String {
+    match page {
+        Some("simple") => address.replacen("/?key=", "/simple/?key=", 1),
+        _ => address.to_string(),
+    }
+}
+
 /// The name of the window, for tests that look for it.
 pub const WINDOW_NAME: &str = window::MAIN;
+
+#[cfg(test)]
+mod tests {
+    use super::page_address;
+
+    #[test]
+    fn the_window_opens_the_full_editor_unless_asked_for_the_simple_page() {
+        let address = "http://127.0.0.1:4370/?key=abc";
+        assert_eq!(page_address(address, None), address);
+        assert_eq!(page_address(address, Some("full")), address);
+        assert_eq!(
+            page_address(address, Some("simple")),
+            "http://127.0.0.1:4370/simple/?key=abc"
+        );
+    }
+}

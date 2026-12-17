@@ -1,23 +1,208 @@
-//! The picture itself. `Stage` fills the box the preview gives it and shows `layers_at` the playhead.
-//! While playing it moves `Editor::playhead`; the sound is the clock.
+//! The picture itself. `Stage` fills the box the preview gives it and shows `layers_at` the playhead,
+//! or raw footage, or the source view. While playing it moves `Editor::playhead`; the sound is the clock.
 
+mod player;
+mod probe;
+mod pure;
+mod scene;
+mod text;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use editor_core::layers::{LayerKey, Paint, layers_at};
 use editor_ui_state::editor;
+use leptos::html;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
 
-/// For the playback engineer. The box is black for now.
+use player::{Player, direct_of};
+use scene::{Scene, Show};
+
+/// How soon before a cut the next clip is made ready, in seconds.
+const LOOK_AHEAD: f64 = 1.5;
+/// Words are drawn for a frame this high, whatever the size of the stage: sizes are parts of it.
+const WORDS_FRAME_HEIGHT: u32 = 1080;
+
 #[component]
 pub fn Stage() -> impl IntoView {
-    view! { <div class="clipbox"><div id="pic"></div><div id="overs"></div></div> }
+    let e = editor();
+    let layers = NodeRef::<html::Div>::new();
+    let redraw = RwSignal::new(0u32);
+    let moving = RwSignal::new(false);
+    let missing = RwSignal::new(None::<String>);
+    let player: Rc<RefCell<Option<Rc<RefCell<Player>>>>> = Rc::new(RefCell::new(None));
+
+    // The player is made once the element is on the page; then the page's clock starts.
+    {
+        let player = player.clone();
+        Effect::new(move |_| {
+            let Some(root) = layers.get() else { return };
+            if player.borrow().is_some() {
+                return;
+            }
+            let shared = Rc::new(RefCell::new(Player::new(
+                Scene::new(root.unchecked_into(), redraw),
+                moving,
+            )));
+            *player.borrow_mut() = Some(shared.clone());
+            run_clock(shared, e);
+            // Draw what is there now.
+            redraw.update(|n| *n += 1);
+        });
+    }
+
+    {
+        let player = player.clone();
+        Effect::new(move |_| {
+            redraw.track();
+            let moving = moving.get();
+            let frame = e.peek.get().unwrap_or_else(|| e.playhead.get());
+            let (project, t, layout, captions) = (
+                e.project.get(),
+                e.timeline.get(),
+                e.layout.get(),
+                e.captions.get(),
+            );
+            let (speed, playing) = (e.play_speed.get(), e.playing.get());
+            let media = e.media.read();
+            let source = e.source.get();
+            let raw = e.raw_at.get();
+            let volume = e.listening_volume.get();
+            let Some(shared) = player.borrow().clone() else {
+                return;
+            };
+            // The clock is stepping at this moment; the next step draws again.
+            let Ok(mut p) = shared.try_borrow_mut() else {
+                redraw.update(|n| *n += 1);
+                return;
+            };
+            p.set_volume(volume);
+            let shape = t.shape.ratio();
+            let words = (
+                (WORDS_FRAME_HEIGHT as f32 * shape).round() as u32,
+                WORDS_FRAME_HEIGHT,
+            );
+            let coming_in = layout
+                .clip_at(frame)
+                .map_or(f64::MAX, |c| (c.to - frame).seconds(t.rate));
+            let (layers_now, coming) = if raw.is_none() && source.is_none() {
+                let now = layers_at(&project, &t, &layout, &captions, frame);
+                (
+                    now,
+                    coming_clips(&project, &t, &layout, &captions, frame, moving),
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let show = Show {
+                layers: &layers_now,
+                coming: &coming,
+                coming_in,
+                running: moving,
+                speed,
+                project: &project,
+                media: &media,
+                frame: words,
+                redraw,
+            };
+            let seen = match direct_of(e, source) {
+                Some(d) => {
+                    p.scene
+                        .show_direct(d.media, d.at, playing, volume as f64 / 100.0, &show)
+                }
+                None => p.scene.show(&show),
+            };
+            if !playing {
+                p.scene.pause_all();
+            }
+            drop((p, media));
+            missing.set(seen.missing);
+            for media in seen.to_try {
+                probe::check(media);
+            }
+        });
+    }
+
+    let ratio = move || e.timeline.read().shape.ratio();
+    view! {
+        <div class="stagefit">
+            <div class="frame" style=move || format!("--ratio:{}", ratio())>
+                <div class="layers" node_ref=layers></div>
+                <Show when=move || e.raw_at.get().is_some()>
+                    <div class="tag">"Raw footage"</div>
+                </Show>
+                {move || missing.get().map(|text| view! { <div class="missing">{text}</div> })}
+            </div>
+        </div>
+    }
+}
+
+/// The first picture of the clip that comes next, if a cut is near: its video is made ready early.
+fn coming_clips(
+    project: &editor_core::Project,
+    t: &editor_core::Timeline,
+    layout: &editor_core::layout::Layout,
+    captions: &[editor_core::captions::Caption],
+    frame: editor_core::Frames,
+    moving: bool,
+) -> Vec<editor_core::layers::Layer> {
+    let Some(placed) = moving.then(|| layout.clip_at(frame)).flatten() else {
+        return Vec::new();
+    };
+    let near = editor_core::Frames::from_seconds(LOOK_AHEAD, t.rate);
+    if placed.to - frame > near || placed.to >= layout.main_length {
+        return Vec::new();
+    }
+    layers_at(project, t, layout, captions, placed.to)
+        .into_iter()
+        .filter(|l| {
+            matches!(l.key, LayerKey::Clip(_) | LayerKey::Behind(_))
+                && matches!(l.paint, Paint::Video { .. })
+        })
+        .collect()
+}
+
+/// The step of the clock, kept so that it can ask for itself again.
+type Step = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
+
+/// Calls `Player::tick` before every picture the window draws.
+fn run_clock(player: Rc<RefCell<Player>>, e: editor_ui_state::Editor) {
+    let again: Step = Rc::new(RefCell::new(None));
+    let next = again.clone();
+    *again.borrow_mut() = Some(Closure::new(move || {
+        if let Ok(mut p) = player.try_borrow_mut() {
+            let shared = player.clone();
+            p.tick(e, &shared);
+        }
+        if let (Some(window), Some(step)) = (web_sys::window(), next.borrow().as_ref()) {
+            window
+                .request_animation_frame(step.as_ref().unchecked_ref())
+                .ok();
+        }
+    }));
+    if let (Some(window), Some(step)) = (web_sys::window(), again.borrow().as_ref()) {
+        window
+            .request_animation_frame(step.as_ref().unchecked_ref())
+            .ok();
+    }
 }
 
 /// Space, and the Play button.
 pub fn play_or_pause() {
     let e = editor();
     let playing = !e.playing.get_untracked();
+    if playing {
+        player::unlock_audio();
+    }
     e.play_speed.set(1.0);
     e.play_until.set(None);
-    // Play at the very end starts again from the beginning.
-    if playing && e.playhead.get_untracked() >= e.layout.read_untracked().length {
+    // Play at the very end starts again from the beginning, in the reel.
+    if playing
+        && e.raw_at.get_untracked().is_none()
+        && e.playhead.get_untracked() >= e.layout.read_untracked().length
+    {
         e.seek(Default::default());
     }
     e.playing.set(playing);
