@@ -30,9 +30,9 @@ if (!built) throw new Error('The builder returned nothing')
 phase('Break')
 const BUGS = { type: 'object', properties: { bugs: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, severity: { type: 'string', enum: ['blocker', 'major', 'minor'] }, repro: { type: 'string' }, fix: { type: 'string' } }, required: ['title', 'severity', 'repro', 'fix'] } }, holds: { type: 'string' } }, required: ['bugs', 'holds'] }
 const found = await agent(`${BASE}${SPEC}\nROLE: Breaker. Attack our own local copy of the bridge; change nothing in its code. Try to: reach another person's computer, guess or leak a secret, get videos without paying, get charged twice or lose a credit, confuse it with two helpers, dropped connections, repeated and reordered messages, a killed bridge in the middle of a job, huge messages, many calls at once, a helper that lies. Check the logs for words or secrets. Read the code for what you cannot trigger. Report only what you reproduced or can show in the code, at most 12, worst first.\n\nTHE BUILDER SAYS:\n${built}`,
-  { label: 'bridge:breaker', phase: 'Break', schema: BUGS })
+  { label: 'bridge:breaker', phase: 'Break', schema: BUGS, model: 'opus' })
 
 phase('Fix')
 const fixed = await agent(`${BASE}${SPEC}\nROLE: Engineer. ${found ? `A breaker attacked the bridge. Fix every blocker and major and the cheap minors, each with a test that fails without the fix:\n${JSON.stringify(found.bugs, null, 1)}` : 'The breaker did not report. Review the bridge yourself for mixed-up people, double charges and leaked secrets, and fix what you find.'}\n\nRun all tests and the real run again, update PROTOCOL.md and README.md, and stop every program you started. Return under 250 words: what was fixed, what is still open, and what it needs before real people use it from claude.ai.`,
-  { label: 'bridge:fixer', phase: 'Fix' })
+  { label: 'bridge:fixer', phase: 'Fix', model: 'sonnet' })
 return { built, found, fixed: fixed ?? 'The fixer did not finish. The bugs above may still be there.' }

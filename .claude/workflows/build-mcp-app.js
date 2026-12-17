@@ -2,7 +2,7 @@ export const meta = {
   name: 'build-mcp-app',
   description: 'Builds the app in two steps on the chief architect\'s foundation: first everything Claude needs through MCP, then the full editor screen. Tests and fixes after each',
   whenToUse: 'args: { root, video, modules: the chief architect\'s modules, step: "mcp" or "editor" }',
-  phases: [{ title: 'Build' }, { title: 'Integrate' }, { title: 'Test' }, { title: 'Fix' }],
+  phases: [{ title: 'Build' }, { title: 'Review' }, { title: 'Integrate' }, { title: 'Test' }, { title: 'Fix' }],
 }
 const { root, video, modules, step } = args || {}
 if (!root || !video || !Array.isArray(modules) || !modules.length) throw new Error('args.root, args.video and args.modules are required')
@@ -43,6 +43,9 @@ const CREW = {
   desktop: 'Desktop engineer. The Tauri window, menus, file picking, dragging in and pasting files and images, talking between window and engine, a development server that runs the same interface and engine in a normal browser, logging, test tooling.',
 }
 const KEYS = Object.keys(CREW)
+// The chief architect plans and checks on the strongest model. The people doing the work run on cheaper ones.
+const WORKER = 'sonnet'
+const LEAD = 'opus'
 const FIRST = ['core', 'media', 'claude', 'desktop']
 const building = modules.filter(m => FIRST.includes(m.owner) === (step === 'mcp'))
 const GOAL = step === 'mcp'
@@ -52,12 +55,22 @@ const GOAL = step === 'mcp'
 phase('Build')
 const built = await parallel(building.map(m => () =>
   agent(`${BASE}${STACK}${GOAL}Read ${dir}\\ARCHITECTURE.md${m.owner === 'core' || m.owner === 'claude' || m.owner === 'media' ? '' : `, ${dir}\\DESIGN.md and the mock in ${dir}\\design\\mock`}.\n\nROLE: ${CREW[m.owner]}\nChange ONLY these paths: ${m.files.join(', ')}${step === 'mcp' && m.owner === 'desktop' ? ', and one new page for the simple window inside the interface folder, which only you use' : ''}. Others are building theirs right now. If you need a shared type changed, work around it and report it.\n\nYOUR MODULE, as the architect wrote it (THIS STEP above wins where they differ):\n${m.contract}\n\nBuild it completely, not a sketch, with tests for what matters, and try it on the long video where that applies. Return under 400 words: what works and how you know, what does not, speeds you measured, and what the integrator must do.`,
-    { label: `dev:${m.owner}`, phase: 'Build' })))
+    { label: `dev:${m.owner}`, phase: 'Build', model: WORKER })))
 building.forEach((m, i) => must(built[i], `The ${m.owner} engineer`))
 
+phase('Review')
+const VERDICT = { type: 'object', properties: { modules: { type: 'array', items: { type: 'object', properties: { owner: { type: 'string', enum: KEYS }, good: { type: 'boolean' }, send_back: { type: 'string', description: 'exactly what to change and why, or empty' } }, required: ['owner', 'good', 'send_back'] } } }, required: ['modules'] }
+const review = must(await agent(`${BASE}${STACK}${GOAL}ROLE: Chief architect, checking work you handed out. You delegate and judge; you do not write code here. Read ${dir}\\ARCHITECTURE.md, then for each module read the parts others depend on and the riskiest code, not everything, and run its tests. Judge: does it do what was asked, does it fit the others, is anything faked or claimed without proof, does it break a rule in FOUNDER_CHANGES.md, will it hold for a 2.5 hour video. Send a module back only for things that matter, with exact instructions.\n\nREPORTS:\n${building.map((m, i) => `## ${m.owner} (${m.files.join(', ')})\n${built[i]}`).join('\n\n')}`,
+  { label: 'dev:architect', phase: 'Review', schema: VERDICT }), 'The chief architect')
+const back = review.modules.filter(r => !r.good && r.send_back && building.some(m => m.owner === r.owner))
+log(`Chief architect: ${building.length - back.length} modules accepted, ${back.length} sent back`)
+const redone = await parallel(back.map(r => () =>
+  agent(`${BASE}${STACK}${GOAL}Read ${dir}\\ARCHITECTURE.md.\n\nROLE: ${CREW[r.owner]}\nThe chief architect checked your module and sent it back. Change ONLY these paths: ${building.find(m => m.owner === r.owner).files.join(', ')}. Do what is asked, with tests, and return under 200 words on what changed and what is still open.\n\nFROM THE CHIEF ARCHITECT:\n${r.send_back}`,
+    { label: `dev:${r.owner}`, phase: 'Review', model: WORKER }).then(t => `${r.owner}, after being sent back: ${t ?? 'NO REPORT: assume it is not fixed'}`)))
+
 phase('Integrate')
-let report = must(await agent(`${BASE}${STACK}${GOAL}Read ${dir}\\ARCHITECTURE.md.\n\nROLE: Integrator. Put the modules together into one working app. Make cargo fmt, cargo clippy -D warnings and all tests pass. Run it through the development server and do a whole job yourself with the long video, through execute${step === 'editor' ? ' and by hand' : ''}: many moments in one video, zooms, text, an image, sounds, undo, check, export. Look at frames of the exported file and read its sound back with Whisper. Build the real Tauri program in release mode, confirm it opens, then close it.\n${SHOOT}\nWrite ${dir}\\BUILD_REPORT.md: how to start the app and the development server, what works, what does not, speeds. And ${dir}\\HOW_IT_WORKS.md: a short tour of the code for a founder new to Rust. Commit only ${app} and these two files to git when tests pass. Return the build report.\n\nENGINEERS:\n${building.map((m, i) => `## ${m.owner}\n${built[i]}`).join('\n\n')}`,
-  { label: 'dev:integrator', phase: 'Integrate' }), 'The integrator')
+let report = must(await agent(`${BASE}${STACK}${GOAL}Read ${dir}\\ARCHITECTURE.md.\n\nROLE: Integrator. Put the modules together into one working app. Make cargo fmt, cargo clippy -D warnings and all tests pass. Run it through the development server and do a whole job yourself with the long video, through execute${step === 'editor' ? ' and by hand' : ''}: many moments in one video, zooms, text, an image, sounds, undo, check, export. Look at frames of the exported file and read its sound back with Whisper. Build the real Tauri program in release mode, confirm it opens, then close it.\n${SHOOT}\nWrite ${dir}\\BUILD_REPORT.md: how to start the app and the development server, what works, what does not, speeds. And ${dir}\\HOW_IT_WORKS.md: a short tour of the code for a founder new to Rust. Commit only ${app} and these two files to git when tests pass. Return the build report.\n\nENGINEERS:\n${building.map((m, i) => `## ${m.owner}\n${built[i]}`).join('\n\n')}\n\n${redone.map((r, i) => r ?? `${back[i].owner}: the redo failed, assume it is not fixed`).join('\n\n')}`,
+  { label: 'dev:integrator', phase: 'Integrate', model: LEAD }), 'The integrator')
 
 const BUGS = {
   type: 'object',
@@ -94,7 +107,7 @@ for (let round = 1; round <= rounds; round++) {
   phase('Test')
   const found = await parallel(TESTERS.map((t, i) => () =>
     agent(`${BASE}${GOAL}Read ${dir}\\BUILD_REPORT.md and ${dir}\\OWNERS.json.\n\nROLE: ${t.role.replace('round-N', `${step}-round-${round}`)}\n\nTest the built programs with your own data folder, with the development server on port ${4332 + i}. Other testers are working too. Never change ${app} and never fix anything: you report. ${SHOOT}\nReport only what you reproduced, at most 12 bugs, worst first.${open.length ? `\n\nThese were sent back last round. Recheck yours and report any that still happen, then look for new ones:\n${JSON.stringify(open.filter(b => b.foundBy === t.key), null, 1)}` : ''}`,
-      { label: `qa:${t.key}`, phase: 'Test', schema: BUGS })))
+      { label: `qa:${t.key}`, phase: 'Test', schema: BUGS, model: WORKER })))
   missing = TESTERS.filter((t, i) => !found[i]).map(t => t.key)
   works = found.flatMap((f, i) => (f ? [`${TESTERS[i].key}: ${f.works}`] : []))
   open = found.flatMap((f, i) => (f ? f.bugs.map(b => ({ ...b, foundBy: TESTERS[i].key })) : []))
@@ -104,8 +117,8 @@ for (let round = 1; round <= rounds; round++) {
   const queues = KEYS.map(k => ({ owner: k, bugs: open.filter(b => b.owner === k) })).filter(q => q.bugs.length)
   const fixes = await parallel(queues.map(q => () =>
     agent(`${BASE}${STACK}${GOAL}Read ${dir}\\ARCHITECTURE.md.\n\nROLE: ${CREW[q.owner]}\nThe testers sent these back to you. Others are fixing theirs at the same time, so change only the paths listed under "${q.owner}" in ${dir}\\OWNERS.json${q.owner === 'desktop' ? ' and the simple window' : ''}. For each: reproduce it, find the cause, fix it, add a test that fails without the fix. Blockers and majors first; minors only if quick. If the cause is in someone else's code, say where and what to change.\n\nBUGS:\n${JSON.stringify(q.bugs, null, 1)}\n\nReturn one line per bug.`,
-      { label: `dev:${q.owner}`, phase: 'Fix' })))
+      { label: `dev:${q.owner}`, phase: 'Fix', model: WORKER })))
   report = must(await agent(`${BASE}${STACK}${GOAL}ROLE: Integrator. Engineers fixed bugs in parallel. Make the changes they left for others, get fmt, clippy and all tests passing, build the release programs, and do one whole job again through execute. Update ${dir}\\BUILD_REPORT.md with the true state, including what is still broken, and commit ${app} and the report to git. Return the report.\n\n${queues.map((q, i) => `## ${q.owner}\n${fixes[i] ?? 'NO REPORT: assume these bugs are not fixed'}`).join('\n\n')}`,
-    { label: 'dev:integrator', phase: 'Fix' }), 'The integrator')
+    { label: 'dev:integrator', phase: 'Fix', model: LEAD }), 'The integrator')
 }
 return { step, report, works, last_bugs_found: open, missing, note: 'Bugs found in the last round were sent for fixing but not tested again.' }
