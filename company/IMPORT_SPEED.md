@@ -1,0 +1,154 @@
+# Import speed: the 8 h 35 min VOD (investigation, 17 December 2026)
+
+Measured on the running app (editor.exe 28480, release folder rel-next) on the founder's PC (i5-13600K, 20 threads, RTX 3060), and read from the code. Nothing was built or changed. The file in the project is `xqcTest.mp4` (12 595 551 484 bytes, 1280x720, 60 fps, H.264 Main, AAC, 3.26 Mbit/s, 30 899 s = 8 h 34 min 59 s). ffprobe on the header takes 0.56 s.
+
+Numbers marked (m) were measured, (e) are my estimates, (c) come from reading the code.
+
+## 1. What the 50% is
+
+The "Getting xqcTest.mp4 ready" bar is `work.rs status()`: the plain average of a few yes/no and fraction parts. For this file the parts are:
+
+| Part | Counts when | Here |
+|---|---|---|
+| Sound pass (wave, loudness, 16 kHz copy) | `wave.bin` and `loud.bin` exist: 0 or 1 | done at 15:20:51 |
+| Picture sheets | the file `thumbs/done` exists: 0 or 1, nothing in between | done at about 15:23:32 |
+| Preview copy | only if the page said the original plays "slowly" or "not" | not part of it: no `pieces` folder, the original plays |
+
+So 50% = (1 + 0) / 2. The bar sat at exactly 50% from the end of the sound pass until the sheet pass ended: **about 2 min 40 s** (m). The founder's "3 to 5 minutes" fits: the sheet pass ran 15:20:07 to about 15:23:32 = **3 min 25 s** (m), and the page may be a little behind.
+
+It was not stuck and it is not the bug fixed in a4c26c5. That bug rebuilt everything for sheets asked past the end. Here one ffmpeg ran normally the whole time, CPU time 208 s after 195 s of wall time (about one core, m), and wrote one sheet file every 0.65 s on average, 309 in all (m). It is a slow step shown by a bar with no steps inside it. It is done now: `thumbs/done` exists, 309 sheets, 6.8 MB.
+
+What would never sit still: the sheet pass can report real progress for free. Sheets are written in order into `thumbs/`, and the total is known before it starts (30 899 s / 5 s / 20 per sheet = 309). Counting files gives "sheets 140 of 309". Nothing in the code does this today. `Job.seconds_left` is also always `None` for media work (work.rs lines 983 and 998; only export fills it), so no "time left" is ever shown for getting a file ready or for words.
+
+## 2. Every step of an import, in order (c, with times m)
+
+All times are for this file, import started 15:20:04 (the file dialog took 7.9 s of that: "PickFiles took 7888 ms" in editor.log; ffprobe itself is 0.56 s).
+
+| # | Step | Produces | Needed before the person sees and plays the video? | Runs | Uses the graphics card? | Passes over the 12.6 GB file | Time here |
+|---|---|---|---|---|---|---|---|
+| 1 | `probe`: ffprobe header + fingerprint (first and last 1 MB) | name, length, size, rate; the item on the timeline (raw footage) | yes, nothing shows before it | first, alone | no | none (2 MB) | under 1 s (m) |
+| 2 | The page tries to play the original (`OriginalPlays`) | says "Original" or "Slowly" or "Not" | yes for playing; if "Original", no preview copy is ever made | in the page | the browser's own decoder (unknown from outside, not observed) | reads from the playhead | not observed |
+| 3 | Sound pass `audio_pass`: 3 ffmpegs at once, each decodes a third of the audio to 16 kHz mono, plus wave and loudness every 10 ms | `audio16k.s16` (989 MB), `wave.bin`, `loud.bin` (3.1 MB each) | no, but the wave grows on screen while it runs, and Whisper and Claude's `outline` need it | ffmpeg thread 1, alongside step 4 | no (audio decode is CPU) | 1 (all three share one read: AAC is interleaved with the video, so the demuxer reads it all) | 15:20:07 to 15:20:51 = **44 s** (m) |
+| 4 | Sheet pass `thumbs_pass`: ONE ffmpeg, `-skip_frame nokey`, `fps=1/5`, scale 96x54, `tile=20x1`, JPEG | 309 sheets of 20 pictures, 6.8 MB | no, but until it ends there are no pictures on the timeline strip | ffmpeg thread 2, alongside step 3 and step 5 | **no**: no `-hwaccel`, software H.264 decode of about 15 400 key frames (a key frame every 2 s), 1 core | 1 (reads everything: 61 MB/s) | 15:20:07 to about 15:23:32 = **3 min 25 s** (m) |
+| 5 | Facts: 12 single-frame ffmpeg seeks to look for burnt-in captions | `facts.json` | no | ffmpeg thread 3 | no | 12 small seeks | about 13 s (m: file written 15:20:20) |
+| 6 | Words, Whisper (`hear.rs`): first 60 s, then 10 minute parts, always from minute 0 on, one `whisper-cli` process per part | `words/m2.json`, grows every part | no; Claude's words and captions need them | its own thread, starts when step 3 has finished, **by itself, no one asked** | **yes**: ggml-cuda, GPU 86 to 100% busy, decoder 0%, encoder 0%, about 4.8 GB video memory (m) | none on the video: it reads the 989 MB 16 kHz copy, and re-reads all of it into memory for every part (about 50 times) | see section 3 |
+| 7 | Sound for playing: 60 s of 48 kHz stereo, one ffmpeg `-ss` per part, as the playhead moves | `sound/N.s16`, up to 60 parts kept | yes for hearing it, made on demand ahead of the playhead | on demand | no | small seeks | not observed |
+| 8 | Preview copy (10 s pieces, 540p30, h264_nvenc p1) | `pieces/N.mp4` | only if the original does not play | on demand, playhead first | **encode yes** (NVENC), decode no | one seek per piece | not made for this file |
+
+Passes over the whole 12.6 GB: **two** (steps 3 and 4), running at the same time, so the disk is read about twice (the page cache cannot hold 12.6 GB). Everything else reads small parts or the 989 MB audio copy. Hardware decode is used nowhere (`grep hwaccel/cuda/nvdec` finds nothing in crates/media); the only graphics-card uses are NVENC for preview pieces and export, and CUDA in Whisper. The ffmpeg build lists `cuda`, `d3d11va`, `h264_cuvid` as available.
+
+## 3. Whisper on this file (m)
+
+- Parts: 60 s, then 600 s each, each a new `whisper-cli` process (model `turbo.bin`, `-dtw`, auto language, default beam settings: the faster `-bs 1 -bo 1` is only used on a CPU-only machine).
+- Heard at 15:22:55: 51 min (2 min 4 s after the sound pass ended, about 25x real time, but the first parts include a lot of silence).
+- Since 15:24:17 the steady rate is **32 s per 10 min of video, about 19x real time** (checked at 61, 71, 81, 91 min).
+- At 15:26:07 it had heard 91 min and 13 495 words; the GPU was at 100% (m).
+- Estimate for the rest: 424 min to go, about 42 parts at 32 s = about 23 min. **Whisper ends around 15:49 (range 15:45 to 15:55)**, so the whole import is **about 29 min** (e), almost all of it Whisper. Speech-dense parts take longer.
+- Not measured, estimated: each part starts a new process that loads the 1.6 GB model again, probably 3 to 6 s of the 32 s.
+- Useful already: words of minute 0 to 1 were there about 15 s after the sound pass; minute 0 to 30 about 2 min after it. The design (first part short, playhead first, `wanted_words`) is right for "Claude starts on the first stretch". It is just not asked for: it runs the whole file from minute 0 with no one asking, which is what the founder saw on the GPU.
+
+### Time table for this file
+
+| Step | Minutes now | What the person can do meanwhile |
+|---|---|---|
+| Choose file, probe | 0.1 | video appears on the timeline as raw footage |
+| Sound pass | 0.7 | wave fills in while it runs |
+| Sheet pass (50% bar sits here) | 3.4 | scrub and play the original (if the page decided "Original"; I could not look at the window); no pictures on the strip |
+| Facts | 0.2 | nothing |
+| Words, first 60 s / first 30 min / everything | 0.25 / 2.5 / about 28.5 (e) | Claude can read words of what is heard; "words: N% heard" |
+| **Everything done** | **about 29** | |
+
+## 4. What the cache scales to
+
+Earlier 2 h 31 min stream, 360p, measured in `edtest/show`: 277 MB 16 kHz audio + 198 MB playing sound + 2.5 MB sheets + 1.8 MB wave/loud = about 480 MB (the founder's 450 MB).
+
+For 8 h 35 min at 720p60:
+
+| What | Size | How |
+|---|---|---|
+| 16 kHz audio | 989 MB (m, exact: 32 kB per second) | grows with length only |
+| wave + loudness | 6.2 MB (m) | |
+| picture sheets | 6.8 MB (m) | sheets are 96 px wide, resolution does not matter |
+| words json | about 30 to 40 MB when done (e; 9.4 MB at 91 min, and the whole file is rewritten after every part) | |
+| playing sound | at most 691 MB (60 parts of 11.5 MB kept, c) | only what was played |
+| preview copy | none for this file; if the original did not play, 540p30 NVENC pieces, about 9 to 11 GB (e, a guess from 2.5 Mbit/s) | the default cache limit is 20 GB |
+
+So about **1.1 GB right after import, up to about 1.8 GB after playing**. Resolution and frame rate do not change it; only a preview copy would. The project folder is 984 MB right now (m).
+
+## 5. What the person sees and can do while this runs (c, plus the log; I did not look at the window)
+
+- Play and scrub: yes as soon as the page says the original plays (step 2). The sound for playing is cut on demand, a minute ahead.
+- Progress: "Getting xqcTest.mp4 ready, 50%" for 3.4 minutes, then 100%. After that a second line "Writing down words N%" (percent of the whole file heard) for about 28 minutes. **No time left is ever shown** for either.
+- The Words tab says "No words" when words are not started (say.rs line 95), which reads as "this video has no speech", not as "not made yet".
+- Claude: `project()` says "words: N% heard"; a words, find, or add-by-words script on an unheard stretch returns `words_not_ready` ("still being written down (N% so far)": N is the whole file, not the stretch). The door waits for the stretch up to 150 s and runs the script again (door.rs), so it works, and a 40 minute read takes about 2 min.
+
+## 6. The founder's change: words only on request
+
+### Where words start today
+`hear.rs pick_words()` is called in a loop by `whisper_thread`. It takes every file with sound that is not `finished`, whose `audio16k.s16` and `loud.bin` exist, and returns the next gap from `target`, which is 0 when nothing is asked. That default is the whole "start by itself" behaviour. `wanted_words` (one slot) only moves the target. Nothing in import calls it; it simply wakes up.
+
+### What already exists and does not change
+- Range storage: `Speech { words, heard: Vec<Span>, quiet, finished }`; `Speech::put` replaces the words inside a part and merges spans; `finished` becomes true only when `next_part` finds no gap in the whole file. `hear_part` already listens from `from - 2 s` to `to + 2 s` (PAD) and keeps the words that start inside `[from, to)`, so no word is cut at an edge, and the `words/m2.json` file already holds partial results across a restart (`heard` list). `words::correct` uses `delay.txt`, measured on whichever part is first.
+- A way to ask for a range: `Media::wait_for_words(media, from, to, longest)` (media/lib.rs line 289) sets `wanted_words` and waits; `claude/host.rs need_words` and the door loop use it.
+- A person's button: the media right-click "Write down the words" sends `Request::WriteDownWords { media }`.
+
+### Changes, part by part
+
+1. **Stop the automatic start** (hear.rs `pick_words`). Keep a list of asks: `words_asked: Vec<(MediaId, from, to)>` in `Shared`, replacing the single `wanted_words` slot (two asks, say Claude's and the person's, would overwrite each other today). `pick_words` returns only a gap inside an ask, nearest the playhead if the ask is large, using `next_part` clipped to the ask. No ask: the thread sleeps. Small to medium. Asks are written to the project folder so a restart does not forget them, or are dropped on restart: the founder decides (I suggest dropped; the person sees "not made" and asks again).
+2. **Part sizes**: first part of an ask 60 s, then 300 s (about 16 s on this PC) so the bar moves every 15 to 20 s; keep 600 s for "the whole file". Small (a constant and `part_size`).
+3. **Progress per ask**: `heard_percent` should count only the asked range; add `seconds_left` from `words_speed` (the last part's audio seconds per wall second, already measured) = unheard seconds in the ask / speed. Fill `Job.seconds_left` for the sheet pass too (from sheets written / elapsed). `jobs()` gets a title "Getting words, 0:30:00 to 1:00:00 of xqcTest.mp4". Small to medium (work.rs `jobs`, `words_status`, `WordsStatus::Working { percent, from, to, seconds_left }` in messages, which every crate sees).
+4. **Words status for "not asked"**: add `WordsStatus::NotMade` shown as "Words: not made. Get them" (not "No words"). Page text in ui/panels left/say.rs and media.rs. Small.
+5. **The person's controls**: `Request::WriteDownWords { media, range: Option<Span> }`. Right-click on a file: "Get the words (whole file, about 28 min)" with the time from `words_speed` (or the 19x measured number before the first part); on the timeline (clip, stretch or raw footage selection): "Get the words for this". The Words tab, when the stretch has none, shows one button "Get the words for this stretch, about 1.5 min". It must not erase words already made (today `write_down_words` calls `forget_speech`: keep that only as "Listen again"). A "Stop" next to the progress: clears the asks, kills the running part (parts are short). Medium (messages, engine/answer.rs, media/lib.rs, three page places).
+6. **What breaks without words (c):**
+   - `check.rs` (lines 239 to 264, 515 to 554) reads `library.speech` to warn about a cut through a word or through a sentence. With no words it finds nothing and says nothing: a silent false "all good". Fix: say "not checked, no words for this stretch" or ask for them. Medium; this is the risky one.
+   - `captions.rs` and `review.rs` use `shown_words`: no words means no captions on the screen or in the export, silently. The export (and its preview copies, whose cache key already includes the heard spans, previews.rs line 315) must warn "captions are on but words are missing for minute X to Y" and offer to get them first. Medium.
+   - `pauses.rs` (cut pauses) needs words and quiet spans. `quiet` comes from the loudness file (`ears.quiet_spans`), not Whisper, but `plan` is built on words. Needs the stretch's words. Small once asks exist.
+   - Claude's host: `words(m, from, to)` (host.rs line 560), `find` by words (line 606, whole file), `fix_words` (line 765, whole file), `t.add` by spoken words without `near` (edits.rs line 836, whole file) would each silently ask for the whole 8.5 h. They must instead search what is heard, say "searched 0:00 to 0:30 only", and `t.add` by words must name `near` or a time. `fix_words` stores a fix on the media (`word_fixes`), so I expect later words get it too (not verified). Medium, in crates/claude.
+   - Claude's `outline(m)` and the loudness view (`ears`, from the sound pass) do not need Whisper, so Claude can pick a stretch without words. This is why the sound pass must stay automatic.
+   - `project()` text says "words: not yet". Change to "words: not made (words(m, from, to) makes them, about 95 s for 30 minutes)" and list which stretches are made. Small.
+7. **When the stretch has no words, what Claude's call does.** Keep today's flow, which is right: the script asks, `need_words` registers the ask, the door waits (`wait_for_words`, at most `ANSWER_WITHIN` 200 s per call), and runs the script again when ready. At 19x a 40 minute read (the longest allowed) takes about 126 s, a 30 minute stretch about 95 s, both inside 200 s on this PC. If it takes longer (slower card, a long ask) the call returns `words_not_ready` with: "Getting the words of 0:30:00 to 1:00:00 of X: 62% (part 3 of 5), about 40 s left. It carries on by itself; run the same script again." That needs the percent to be the ask's, not the file's (item 3). The ask stays registered when the call times out (it already stays: only success clears it), and Claude's `words()` must also refuse when the ask is for more than 40 minutes in one go, as today. Small to medium.
+8. **Whether the rest of the file carries on quietly after the first stretch** (the founder decides). Options:
+   - **Only on request.** Simple, honest, nothing runs that the person did not ask for. Cost: each new stretch waits about 95 s (30 min) the first time Claude reaches it.
+   - **One stretch ahead while Claude is working** (the next 30 minutes after the one it just asked for, labelled "Getting words ahead, 0:30:00 to 1:00:00"), never the whole file, stops when Claude is done. This hides the 95 s wait. Cost: the GPU runs at 100% while the person may be streaming, gaming or exporting with NVENC on the same card.
+   - **Whole file quietly.** What happens today. Not recommended: 28 minutes of GPU for a 8.5 h file, most of which may never be read.
+   I recommend "only on request" as the default, with a visible "Get all the words" button and the one-stretch-ahead as a setting (off by default), because the founder's reason is that a person must never wonder why the GPU is busy. If the founder wants Claude to be quicker, turn the one-stretch-ahead on only while Claude is actively working a video.
+
+### Files to change and size
+
+| File | Change | Size |
+|---|---|---|
+| crates/media/src/hear.rs | asks list, no default target, part size, ask-based progress | medium |
+| crates/media/src/work.rs | `Shared` asks field, `words_status`, `jobs` (title, percent for the ask, seconds_left) | medium |
+| crates/media/src/lib.rs | `write_down_words(range)`, `wait_for_words` uses the list, no `forget_speech` unless "listen again", stop | medium |
+| crates/messages (state.rs, request.rs) | `WordsStatus::NotMade`, `Working { from, to, seconds_left }`, `WriteDownWords { range }` | small, but every crate rebuilds |
+| crates/engine/src/answer.rs | pass the range | small |
+| crates/claude/src/host.rs, edits.rs | no whole-file asks; `project()` text; message with per-stretch percent and time left | medium |
+| crates/core/src/check.rs, captions.rs, review.rs | "not checked" and "words missing" instead of silence | medium |
+| crates/media/src/export.rs | warn or get words before an export that has captions on | small to medium |
+| ui/panels left (say.rs, media.rs), timeline menu | "Get the words" buttons, new status text, Stop | medium |
+| crates/media tests (real.rs, faults.rs), claude tests, core tests | change tests that expect automatic words | medium |
+
+## 7. Ranked fixes for the import time itself
+
+Gains are for this 8.5 h file. "Sure" is how sure I am of the number.
+
+| Rank | Fix | Saves | Sure | Size |
+|---|---|---|---|---|
+| 1 | **Words only on request, for the stretch asked** (section 6). The import then ends when the sheets end. | Import: 29 min to about 3.5 min of background work; the 28.5 min of GPU never starts unless asked. Claude's first stretch: 0 to 30 min words in about 95 s after the ask (m rate) | high (rate measured) | medium |
+| 2 | **Sheet pass in parallel pieces**, like the sound pass already does (say 8 ffmpegs, each with `-ss`/`-t` on its own range, each writing its own numbered sheets). The one ffmpeg uses 1 core of 20 at 61 MB/s: it is CPU-decode bound, not disk bound. | 3 min 25 s to about 30 to 45 s | medium to high (20 cores idle, disk gives about 290 MB/s in the sound pass) | small to medium |
+| 3 | **Honest progress**: sheets counted from the folder (140 of 309), each part shown with its own words ("Pictures 140 of 309, about 1 min left"), `seconds_left` for every media job, a bar that is a real fraction. | 0 min, but the bar never sits still; this is the founder's complaint | high | small |
+| 4 | **Lazy sheets**: make only the sheets for the part on screen, nearest the playhead first (the page already says where it is looking, `LookingAt`), the rest in the background or only when zoomed out. First pictures within 1 s. | pictures visible at once, instead of 3.4 min | medium | medium (the a4c26c5 bug lives here: sheets asked for that do not exist yet; needs care) |
+| 5 | **Hardware decode for the sheet pass** (`-hwaccel cuda` with key frames only). NVDEC makes decode nearly free, so the pass is limited by reading the file: about 45 s (290 MB/s, m) or 15 to 25 s on a fast NVMe. Whether `-skip_frame nokey` works well with the card's decoder must be tested. | 3.4 min to under 1 min | low to medium | small to try, unknown if it works |
+| 6 | **One read of the file for sound and pictures**: each range ffmpeg writes its 16 kHz audio and its sheets together. | one of the two 12.6 GB reads: 20 to 40 s | medium | medium |
+| 7 | **Whisper settings on the RTX card**: `-bs 1 -bo 1` is only used without a GPU. On a GPU the default beam of 5 is used, which is slower; try beam 1 and fewer candidates and compare words on a known part. Also keep the model loaded between parts (a server, or 1 process for several parts) to save the 1.6 GB load per part, and run two parts at once if the card has room (GPU % is not "full", 4.8 GB of 12 used). | 28.5 min to maybe 15 to 20 min if the whole file is ever wanted; for a 30 min stretch 95 s to about 60 s | low to medium (not measured; beam 1 may cost accuracy) | small (flags) to big (server) |
+| 8 | **Whisper reads only its part** of `audio16k.s16` (seek instead of reading all 989 MB for each of 52 parts), and writes the words json with an append or per-range files instead of rewriting a growing 30 MB file each part. | seconds, 50 GB less memory copying | high but small | small |
+| 9 | **No preview copy when the original plays**: already so (no `pieces` folder here). Keep it. If the original is "Slowly", pieces near the playhead are made first with NVENC; not measured here. | already 0 | | none |
+| 10 | **Skip the facts pass** until captions matter (13 s, 12 seeks). | 13 s of one ffmpeg thread | high | small |
+
+Small changes (hours): 3, 8, 10, the flags in 7, the text parts of 1. Medium: 1 (the logic), 2, 4, 6. Big: a loaded Whisper server, and anything that changes how pictures are asked for (4 done fully).
+
+## 8. Open questions for the founder
+- Words only on request, or one stretch ahead while Claude works? (section 6, item 8)
+- Do asks survive a restart? Suggested: no.
+- Should an export with captions on get the missing words by itself, or stop and ask? Suggested: stop, say which minutes, one button.
+- I could not see the window: whether the video plays at once and which "plays" answer the page gave was not observed. Worth one look by the tester by hand.
