@@ -116,3 +116,32 @@ pub fn WholeDetails(whole: Whole) -> impl IntoView {
         </div>
     }
 }
+
+/// A stretch of raw footage was chosen by dragging over it.
+#[component]
+pub fn RawRangeDetails() -> impl IntoView {
+    let e = editor();
+    let when = move || {
+        e.selection
+            .read()
+            .raw
+            .map(|(_, span)| {
+                format!(
+                    "{} to {} of the recording",
+                    say::clock_seconds(span.from.seconds()),
+                    say::clock_seconds(span.to.seconds())
+                )
+            })
+            .unwrap_or_default()
+    };
+    view! {
+        <div class="thing"><i class="kind" style="background: var(--text-2)"></i><div>
+            <div class="name">"Raw footage"</div>
+            <div class="meta">{when}</div></div></div>
+        <div class="sect">
+            <button class="b box" on:click=move |_| editor_ui_timeline::actions::add_to_reel()><Picture icon=Icon::Plus/>"Add to reel"</button>
+            <button class="b box" on:click=move |_| editor_ui_timeline::actions::delete(false)><Picture icon=Icon::Delete/>"Take off the timeline"</button>
+            <p class="meta">"Your recording is not touched. Undo brings it back."</p>
+        </div>
+    }
+}

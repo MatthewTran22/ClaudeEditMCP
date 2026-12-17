@@ -23,8 +23,13 @@
 - Deleting clips leaves cut pieces (Bring back); that is core's design.
 - The lane `.n` name span has the click; the Mute/Hide buttons next to it are separate.
 
+## Checked in a real page (release build, headless muted Chrome, own project copy)
+Real mouse and key events through the DevTools protocol, one script per kind: click, chosen (Details and redraw), Delete, state gone in the engine, Ctrl+Z, state back. Works for clip, stretch, caption, captions band, text, overlay picture, effect, music, sound effect, raw range, whole raw part, every lane name (click and right-click "Remove all"), Ctrl+A then Delete. Main's name deletes nothing. Caption words edited in Details show in lane and preview; export of 10 s without captions differs from the one with them (150 of 300 frames, our caption gone).
+- Traps found there: (1) press Ctrl+Z only if Delete changed something, or it undoes older history; (2) stacked Effects rows were 4 px each, so a lane now grows 12 px per row (`lib.rs` lane style); (3) at 1440x900 the last lane (Sound effects) is under the fold; the lane area scrolls.
+- The scripts live outside the repo (scratchpad `editor/timeline-check`).
+
 ## Open
-- Not run in a real page (no wasm build, no headless Chrome pass): only unit tests. The mouse glue (`down`, menus, lane name) is untested.
 - A chosen cut mark has no Delete.
-- Ctrl+A does not choose captions.
+- "Deleted N clips and M things" notes stay on screen after Undo (kit report list, not changed).
 - Claude's tools do not know `RemoveRaw` yet (crates/claude).
+- Four media tests and the two-guides test fail only in a worktree (git-ignored sounds and Whisper tools missing, CRLF in the plan text).

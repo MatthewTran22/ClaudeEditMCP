@@ -336,7 +336,7 @@ fn lane_view(
         );
     };
     view! {
-        <div class="lane" class:dim=move || settings().hidden || settings().muted data-lane=class style=format!("--h: var(--lane-{var})")>
+        <div class="lane" class:dim=move || settings().hidden || settings().muted data-lane=class style=move || format!("--h: max(var(--lane-{var}), {}px)", u32::from(parts.scene.read().rows_of(lane)) * 12)>
             <div class="head">
                 <span class="n" title="Choose everything on this lane" on:click=move |_| remove::choose_lane(lane)
                     on:contextmenu=move |ev| remove::lane_menu(lane, &ev, parts.menus)>{name}</span>
