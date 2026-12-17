@@ -710,6 +710,9 @@ fn after_saved(
             Post::Show { timeline, slice } => {
                 text.push_str(&crate::slices::show(claude, open, *timeline, *slice, began))
             }
+            Post::Reel { timeline, slice } => {
+                text.push_str(&crate::reel::show(claude, open, *timeline, *slice))
+            }
             Post::Look { .. } => {}
         }
     }

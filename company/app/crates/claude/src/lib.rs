@@ -12,6 +12,7 @@ mod help;
 mod host;
 mod mcp;
 mod receipt;
+mod reel;
 mod sandbox;
 mod slices;
 mod store;
@@ -346,5 +347,7 @@ impl Claude {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod reel_tests;
 #[cfg(test)]
 mod slice_tests;

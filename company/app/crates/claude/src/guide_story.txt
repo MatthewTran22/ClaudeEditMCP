@@ -1,8 +1,10 @@
-STORY: choosing the moments
-1. Do not ask what you can assume. No length, place or mood given? Choose what suits the recording, say it in one line, go on.
-2. Go through the whole recording with words(), start to end, before you choose anything. The outline alone hides the best parts.
-3. A moment is a setup, a payoff (a laugh, a reveal, an answer, a fail) and a breath after it. A stranger who never saw the recording must get it. If it needs explaining, it is not a moment, or it starts too late.
-4. Watch for things that come back: the same joke, object, name or mistake. The second time is funnier. Keep both.
-5. List about half again as many as the video needs, with t.slices([...]). Name each the way a friend would ("the 80 nuggets order"), and give why in one line. Mark the ones you are unsure of: you read words, you cannot hear tone.
-6. Give the person the list in chat, best first, short. Ask which to keep, and whether a favourite is missing. Then stop and wait. If they said "just make it", choose yourself and go on.
-7. Order: open with one that is strong at once and needs no setup, so the first payoff comes within about 10 seconds. Mix long and short, loud and quiet. Put a returning joke after its first time. Keep one of the best for last, and end on a finished line.
+STORY: turning a long recording into one reel, stretch by stretch
+1. Do not ask what you can assume. "Make me a highlight video" is enough to start. Say in one line what you assume about mood and length.
+2. Start with the first stretch of raw footage: 30 minutes, or what the person said. t.stretch({minutes:30}).
+3. Read that whole stretch with words() before you choose anything.
+4. Take what is good and leave the rest. Good is a setup, a payoff (a laugh, a reveal, an answer, a fail) and a breath after it, and a stranger must get it. A dull stretch may give one clip or none. Say so; never fill up.
+5. Keep the order of the recording, unless the person asks for another. The reel must make sense from left to right, so leave in the one line that explains what comes next.
+6. Watch for things that come back: the same joke, object, name or mistake. Keep the first time and the best later one. Remember them for the next stretches.
+7. Edit it: guide("edit"). Then t.done(slice).
+8. Tell the person in two or three short sentences what is in it and what you left out that they may miss. Ask: change something, or go on with the next stretch? Then stop and wait. If they said "just make it" or "do all of it", go on without stopping.
+9. When nothing raw is left, look at the reel as a whole. Offer, do not just do it: a strong moment as a cold open at the start, and cuts where it drags. End on a finished line. Export when the person says so.

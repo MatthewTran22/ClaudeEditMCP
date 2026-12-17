@@ -15,6 +15,7 @@ pub mod pauses;
 pub mod project;
 pub mod refused;
 pub mod review;
+pub mod strip;
 pub mod time;
 pub mod words;
 
@@ -25,4 +26,5 @@ pub use layout::{Layout, Stretch, lay_out, lay_out_main};
 pub use library::*;
 pub use project::*;
 pub use refused::{Refused, refused};
+pub use strip::{PlacedRaw, Spot, Strip, strip};
 pub use time::{Frames, Rate, Ticks};

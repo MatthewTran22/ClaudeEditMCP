@@ -54,6 +54,9 @@ impl Spot {
     }
 }
 
+/// A slice's own place longer than this is a stretch to choose from, not a moment to put in whole.
+const WHOLE_STRETCH: Ticks = Ticks(5 * 60 * editor_core::time::TICKS_PER_SECOND);
+
 fn seconds(o: &Value, key: &str) -> Option<f64> {
     o.get(key).and_then(Value::as_f64)
 }
@@ -257,6 +260,7 @@ impl Session {
             "slices" | "keep" | "drop" | "good" | "open_again" | "order" | "show" | "look" => {
                 self.slice_call(method, tid, args)
             }
+            "stretch" | "done" => self.reel_call(method, tid, args),
             "clips" => self.clips_text(tid),
             "items" => self.items_text(tid),
             "rename" => {
@@ -593,6 +597,17 @@ impl Session {
             (Some(s), None, None) => s.source.map(|(_, span)| span),
             _ => None,
         };
+        // A whole stretch of raw footage is read and chosen from, never put in as it is.
+        if let (Some(s), Some(span)) = (&slice, own_span)
+            && span.length() > WHOLE_STRETCH
+        {
+            return Err(bad(format!(
+                "{} is {} long: read it with words(), then t.add(m, {{from, to, slice:\"s{}\"}}) for each moment you keep. Nothing was added.",
+                crate::slices::named(s),
+                clock(span.length()),
+                s.id.0
+            )));
+        }
         // The slice's own moment again would play its lines twice.
         if let (Some(s), Some(_)) = (&slice, own_span)
             && t.main.iter().any(|c| c.slice == Some(s.id) && c.is_live())

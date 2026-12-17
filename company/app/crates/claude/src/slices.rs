@@ -62,7 +62,7 @@ fn progress(t: &Timeline) -> String {
 }
 
 /// "0:40:00": always hours, so that a stretch of a long recording reads the same everywhere.
-fn hours(seconds: f64) -> String {
+pub(crate) fn hours(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
@@ -570,6 +570,19 @@ impl Session {
                 .map(|t| &**t)
                 .find(|t| !t.slices.is_empty())
         });
+        if let Some(line) = watched
+            .filter(|t| !t.raw.is_empty())
+            .or_else(|| {
+                project
+                    .timelines
+                    .iter()
+                    .map(|t| &**t)
+                    .find(|t| !t.raw.is_empty())
+            })
+            .and_then(|t| self.next_for_raw(t))
+        {
+            return Some(line);
+        }
         let Some(t) = t else {
             let has_recording = project.media.iter().any(|m| {
                 m.kind.has_sound() && matches!(m.kind, editor_core::MediaKind::Video { .. })

@@ -39,6 +39,11 @@ pub enum Post {
         timeline: TimelineId,
         slice: Option<editor_core::SliceId>,
     },
+    /// Open the reel in the app at the start of this stretch. No preview: the page plays the timeline.
+    Reel {
+        timeline: TimelineId,
+        slice: editor_core::SliceId,
+    },
     /// Wait until a job named by an earlier script is over.
     Wait { job: u32 },
 }
@@ -393,7 +398,12 @@ impl Session {
             .filter(|m| !self.is_library_sound(m))
             .map(|m| self.media_line(m))
             .collect();
-        let edits: Vec<String> = project.timelines.iter().map(|t| timeline_line(t)).collect();
+        let edits: Vec<String> = project
+            .timelines
+            .iter()
+            .flat_map(|t| [Some(timeline_line(t)), crate::reel::reel_line(t)])
+            .flatten()
+            .collect();
         let mut out = vec![format!("window: {window}")];
         if files.is_empty() {
             out.push("files: none yet. Ask the person to add videos, pictures or sounds in the editor: drag them in, or use Add files, or paste. You cannot add files yourself.".into());

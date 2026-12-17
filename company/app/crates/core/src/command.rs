@@ -179,6 +179,27 @@ pub enum Command {
         after: Option<SliceId>,
     },
 
+    // ---- Raw footage: the recording after the reel that nobody edited yet. See REEL.md. ----
+    /// Puts footage after the raw footage already there. Only video and sound.
+    AddRaw {
+        timeline: TimelineId,
+        part: RawPart,
+    },
+    /// The raw part being worked on now starts at `to`, on its file's clock: what came before is used
+    /// up. `to` may also go back, to do a stretch again. The part being worked on is the first one
+    /// not used up, or the last one when all are; with `media`, only parts of that file count.
+    UseRaw {
+        timeline: TimelineId,
+        to: Ticks,
+        #[serde(default)]
+        media: Option<MediaId>,
+    },
+    /// These clips leave the reel, and their footage goes after the raw footage. Refused while
+    /// something is tied to one of them. The other way round is `add_to_reel`.
+    MakeRaw {
+        clips: Vec<ClipId>,
+    },
+
     // ---- The other lanes ----
     /// The id in `item` is ignored; a new one is given.
     AddItem {
@@ -287,4 +308,31 @@ pub struct CopiedItem {
     pub after: Frames,
     pub length: Frames,
     pub item: Item,
+}
+
+/// "Add to reel": a stretch of raw footage goes on Main at `at`, and the raw footage then starts where
+/// that stretch ends. Send both as one edit. With the whole part, this turns raw footage into a clip.
+pub fn add_to_reel(
+    timeline: TimelineId,
+    media: MediaId,
+    span: Span,
+    at: InsertAt,
+    slice: Option<SliceId>,
+) -> Vec<Command> {
+    vec![
+        Command::Insert {
+            timeline,
+            pieces: vec![NewPiece {
+                source: Source::Media(media),
+                span,
+            }],
+            at,
+            slice,
+        },
+        Command::UseRaw {
+            timeline,
+            to: span.to,
+            media: Some(media),
+        },
+    ]
 }

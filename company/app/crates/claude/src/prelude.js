@@ -23,7 +23,7 @@
   const methods = ["add", "cut", "bring_back", "remove", "move", "trim", "split", "freeze", "speed", "volume", "sound_early", "fade", "reframe", "shorten_pauses",
     "zoom", "flash", "shake", "black", "grey", "cover", "text", "sound", "music", "place", "captions", "settings", "hide_words",
     "check", "export", "clips", "items", "rename",
-    "slices", "keep", "drop", "good", "open_again", "order", "show", "look"];
+    "stretch", "done", "slices", "keep", "drop", "good", "open_again", "order", "show", "look"];
   const timeline = (name, opts) => {
     const made = run("timeline", name, opts ?? {});
     const t = { id: made.id, name: made.name, toString: () => made.id };

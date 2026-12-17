@@ -2,6 +2,7 @@
 
 mod items;
 mod main_lane;
+mod raw;
 mod slices;
 
 use std::collections::HashMap;
@@ -316,6 +317,15 @@ fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Res
         } => edit(draft, library, by, *timeline, |e| {
             e.shorten_pauses(clips, *strength)
         }),
+        Command::AddRaw { timeline, part } => {
+            edit(draft, library, by, *timeline, |e| e.add_raw(part))
+        }
+        Command::UseRaw {
+            timeline,
+            to,
+            media,
+        } => edit(draft, library, by, *timeline, |e| e.use_raw(*to, *media)),
+        Command::MakeRaw { clips } => edit_clips(draft, library, by, clips, |e| e.make_raw(clips)),
         Command::AddItem { timeline, item } => {
             edit(draft, library, by, *timeline, |e| e.add_item(item))
         }
@@ -565,7 +575,12 @@ fn remove_media(draft: &mut Project, id: MediaId, with_clips: bool) -> Result<Ma
             .filter(|i| i.what.media() == Some(id))
             .count()
     };
-    let used: usize = draft.timelines.iter().map(|t| clips(t) + items(t)).sum();
+    let raw = |t: &Timeline| t.raw.iter().filter(|p| p.media == id).count();
+    let used: usize = draft
+        .timelines
+        .iter()
+        .map(|t| clips(t) + items(t) + raw(t))
+        .sum();
     if used > 0 && !with_clips {
         return Err(refused(
             "in_use",
@@ -573,9 +588,10 @@ fn remove_media(draft: &mut Project, id: MediaId, with_clips: bool) -> Result<Ma
         ));
     }
     for t in &mut draft.timelines {
-        if t.main.iter().any(|c| c.media() == Some(id)) || items(t) > 0 {
+        if t.main.iter().any(|c| c.media() == Some(id)) || items(t) + raw(t) > 0 {
             let t = Arc::make_mut(t);
             t.main.retain(|c| c.media() != Some(id));
+            t.raw.retain(|p| p.media != id);
             t.items.retain(|i| i.what.media() != Some(id));
             drop_lost_items(t);
         }

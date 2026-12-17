@@ -253,6 +253,8 @@ fn rows_for(cx: &mut Context, id: RowId, change: &Change) -> Vec<ReviewRow> {
                     || t.shape != after.shape
                     || t.fit != after.fit
                     || t.volume != after.volume
+                    // Only while it looks as before: a later stretch moves it on without taking this back.
+                    || (before.raw != after.raw && t.raw == before.raw)
             });
             if let Some(slices) = slices_change(cx, before, after) {
                 row.title = match row.title.is_empty() {
@@ -522,7 +524,34 @@ fn timeline_change(before: &Timeline, after: &Timeline) -> Option<String> {
             said.push(what);
         }
     }
-    (!said.is_empty()).then(|| format!("Changed the edit's {}", said.join(", ")))
+    let settings = (!said.is_empty()).then(|| format!("Changed the edit's {}", said.join(", ")));
+    match (settings, raw_change(before, after)) {
+        (Some(settings), Some(raw)) => Some(format!("{settings}, {}", raw.to_lowercase())),
+        (settings, raw) => settings.or(raw),
+    }
+}
+
+/// Where the raw footage starts now. Without a row for it, moving it up (Claude finishing a stretch)
+/// would be a change nobody sees in "What Claude changed".
+fn raw_change(before: &Timeline, after: &Timeline) -> Option<String> {
+    if before.raw == after.raw {
+        return None;
+    }
+    if before.raw.len() != after.raw.len() {
+        return Some(match after.raw.len() > before.raw.len() {
+            true => "Added raw footage".into(),
+            false => "Took raw footage away".into(),
+        });
+    }
+    let (was, now) = before
+        .raw
+        .iter()
+        .zip(&after.raw)
+        .find(|(was, now)| was != now)?;
+    Some(match now.span.from >= was.span.from {
+        true => format!("Raw footage now starts at {}", clock(now.span.from)),
+        false => format!("Raw footage starts again at {}", clock(now.span.from)),
+    })
 }
 
 /// Whether two versions of an item differ only in which piece of a split clip they are tied to.

@@ -15,14 +15,32 @@ const PLANTS: &[(f64, &str)] = &[
     (500.0, "It was a trap."),
 ];
 
-/// The two texts of SLICES.md, in the order they are written there.
-fn texts_of_the_plan() -> Vec<String> {
-    let plan = include_str!("../../../../SLICES.md");
+/// The code blocks of a plan, in the order they are written there.
+fn blocks_of(plan: &str) -> Vec<String> {
     plan.split("```")
         .skip(1)
         .step_by(2)
         .map(|b| b.trim_start_matches('\n').trim_end().to_string())
         .collect()
+}
+
+/// The two texts: the story of REEL.md, and the edit of SLICES.md with the three changes REEL.md names.
+fn texts_of_the_plan() -> Vec<String> {
+    let story = blocks_of(include_str!("../../../../REEL.md")).remove(0);
+    let edit = blocks_of(include_str!("../../../../SLICES.md")).remove(1);
+    let edit: Vec<String> = edit
+        .lines()
+        .filter(|l| !l.starts_with("9. "))
+        .map(|l| match l {
+            l if l.starts_with("6. ") => l.replace("t.show(slice)", "t.done(slice)"),
+            l if l.starts_with("8. ") => l.replace(
+                "They said good: t.good(slice), then the next one.",
+                "They said good or go on: t.good(slice), then the next stretch.",
+            ),
+            l => l.to_string(),
+        })
+        .collect();
+    vec![story, edit.join("\n")]
 }
 
 fn slices(lab: &Lab) -> Vec<(SliceId, String, SliceState)> {
@@ -71,6 +89,8 @@ fn the_descriptions_keep_their_limits() {
     assert!(execute.len() / 4 <= 1_100, "{} tokens", execute.len() / 4);
     assert!(execute.contains("guide(\"story\")") && execute.contains("guide(\"edit\")"));
     for name in [
+        "t.stretch",
+        "t.done",
         "t.slices",
         "t.keep",
         "t.drop",
@@ -82,7 +102,7 @@ fn the_descriptions_keep_their_limits() {
         assert!(execute.contains(name), "{name}");
     }
     // `search` stays short, and can tell where the slice functions are.
-    for query in ["slice", "good", "show watch", "order"] {
+    for query in ["slice", "good", "show watch", "order", "raw stretch done"] {
         assert!(crate::help::search(query).len() <= 1600, "{query}");
     }
 }

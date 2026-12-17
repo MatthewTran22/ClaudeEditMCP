@@ -130,6 +130,19 @@ pub struct Timeline {
     /// The named parts of this edit, in playing order. Projects from before slices have none.
     #[serde(default)]
     pub slices: Vec<Slice>,
+    /// The recording nobody edited yet, in order. It lies on screen right after the reel, but is not
+    /// part of `main`: the length, playing, checks and export are the reel alone. See REEL.md.
+    #[serde(default)]
+    pub raw: Vec<RawPart>,
+}
+
+/// A stretch of a recording that is waiting to be edited. Claude and the person work through it from
+/// its start; `Command::UseRaw` moves the start on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RawPart {
+    pub media: MediaId,
+    /// Empty once it is used up. It stays, so that its last stretch can be done again.
+    pub span: Span,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -572,7 +585,23 @@ impl Timeline {
             items: Vec::new(),
             lanes: BTreeMap::new(),
             slices: Vec::new(),
+            raw: Vec::new(),
         }
+    }
+
+    /// How much raw footage is left, for "Raw 2:01:09 left".
+    pub fn raw_left(&self) -> Ticks {
+        Ticks(self.raw.iter().map(|p| p.span.length().0).sum())
+    }
+
+    /// Whether this file should go in as raw footage instead of a clip: a long recording put on an
+    /// edit that has nothing on it yet. Shorter things, and anything on a started edit, become clips.
+    pub fn takes_as_raw(&self, kind: &MediaKind) -> bool {
+        let recording = matches!(kind, MediaKind::Video { .. } | MediaKind::Sound { .. });
+        recording
+            && self.main.is_empty()
+            && self.raw.is_empty()
+            && kind.length().is_some_and(|l| l >= RawPart::LONG)
     }
 
     pub fn clip(&self, id: ClipId) -> Option<&Clip> {
@@ -589,6 +618,15 @@ impl Timeline {
 
     pub fn slice(&self, id: SliceId) -> Option<&Slice> {
         self.slices.iter().find(|s| s.id == id)
+    }
+}
+
+impl RawPart {
+    /// A recording at least this long, put on an empty edit, goes in as raw footage.
+    pub const LONG: Ticks = Ticks(600 * crate::time::TICKS_PER_SECOND);
+
+    pub fn is_used_up(&self) -> bool {
+        self.span.length() <= Ticks::ZERO
     }
 }
 

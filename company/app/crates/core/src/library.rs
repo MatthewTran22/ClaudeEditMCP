@@ -38,6 +38,13 @@ pub struct Span {
     pub to: Ticks,
 }
 
+impl Span {
+    /// Zero, never below, for a stretch that ends before it starts.
+    pub fn length(&self) -> Ticks {
+        Ticks((self.to - self.from).0.max(0))
+    }
+}
+
 /// What is said in one file, and how loud it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Speech {

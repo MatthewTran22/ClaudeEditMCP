@@ -42,7 +42,7 @@ pub enum Change {
         after: Option<Arc<Media>>,
     },
     /// Everything about a timeline except `main` and `items`, which are left empty here. Its slices
-    /// are in it.
+    /// and raw footage are in it.
     Timeline {
         before: Option<Box<Timeline>>,
         after: Option<Box<Timeline>>,
@@ -240,6 +240,7 @@ fn without_contents(t: &Timeline) -> Timeline {
         items: Vec::new(),
         lanes: t.lanes.clone(),
         slices: t.slices.clone(),
+        raw: t.raw.clone(),
     }
 }
 

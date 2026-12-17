@@ -11,7 +11,7 @@ pub fn guide(topic: &serde_json::Value) -> Result<serde_json::Value, editor_core
         Some("edit") => Ok(EDIT.into()),
         _ => Err(editor_core::refused(
             "no_such_guide",
-            "guide(\"story\") is for choosing the moments, guide(\"edit\") for editing one.",
+            "guide(\"story\") is for turning a recording into a reel, guide(\"edit\") for editing one.",
         )),
     }
 }
@@ -20,6 +20,10 @@ pub const SEARCH: &str = "Look up how to do something with execute, with an exam
 
 /// (words to match, text)
 const TOPICS: &[(&str, &str)] = &[
+    (
+        "raw footage stretch stretches reel done long recording next minutes progress",
+        "A long recording lies after the reel as raw footage, not edited yet; project() says where. t.stretch({minutes:30}) starts the next stretch at its beginning and gives a slice id. Read it all with words(), t.add(m, {from, to, slice:\"s1\"}) for what you keep (none is fine), guide(\"edit\"), then t.done(\"s1\"): the raw footage moves up and the reel opens in the app. Then ask the person; t.good(\"s1\") only when they say so, and t.stretch again.",
+    ),
     (
         "slice slices moment moments idea ideas keep drop good again order show watch preview person review approve",
         "Work one slice at a time. t.slices([{name, why, m, from, to}]) lists moments; the person keeps or drops them (t.keep, t.drop). t.add(m, {slice:\"s3\"}) edits one, t.check({slice:\"s3\"}) gives everything heard, t.show(\"s3\") puts it in the app and waits until it can be played. Then stop and ask: good, or change something? Only when they say good, t.good(\"s3\"); to change a good one, t.open_again(\"s3\"). When all are good: t.order([...]), t.check(), t.show(), export. project() says which one they are watching and what is next.",
