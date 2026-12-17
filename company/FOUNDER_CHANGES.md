@@ -149,3 +149,16 @@ The founder rejected personal MCP links: anything secret in an address gets leak
 - The bridge's server part is its own program. Its `helper` folder is the app's side of the connection, already written and tested. The app takes that code over as it is. Nobody writes a second version.
 - The Claude engineer owns both ends from now on: Claude's tools in the app, and the connection taken from `helper`. Once the app has it, `helper` is kept only for testing the server.
 - After the bridge has been attacked and fixed, there is no separate bridge crew. What is left, sign-in and credits, goes to the developer team.
+
+## Sell access, not credits (17 Dec 2026)
+
+The founder decided: people pay for access to the Claude connection. There are no credits and nothing is counted or charged per video. This replaces every earlier mention of credits, here and in SPEC.md.
+
+- Why it fits: the person's own Claude does the thinking and their own computer does the work, so one more video costs us almost nothing.
+- The bridge only has to answer one question: does this account have access right now?
+- Not decided yet: the price, and how people try it before paying.
+- The bridge code still counts credits. It has not been changed yet.
+
+## Never play sound (17 Dec 2026)
+
+No agent or test may play sound out loud on the founder's computer, at any hour. Mute first, and check audio by measuring the file.
