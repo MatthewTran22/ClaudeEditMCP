@@ -10,8 +10,21 @@ use leptos::prelude::*;
 #[component]
 pub fn TimelinePart() -> impl IntoView {
     let e = editor();
-    let lanes = [("Text", "text"), ("Overlay", "overlay"), ("Main", "main"), ("Music", "music"), ("Sound effects", "sfx")];
-    let edits = move || e.project.get().timelines.iter().map(|t| (t.id, t.name.clone())).collect::<Vec<_>>();
+    let lanes = [
+        ("Text", "text"),
+        ("Overlay", "overlay"),
+        ("Main", "main"),
+        ("Music", "music"),
+        ("Sound effects", "sfx"),
+    ];
+    let edits = move || {
+        e.project
+            .get()
+            .timelines
+            .iter()
+            .map(|t| (t.id, t.name.clone()))
+            .collect::<Vec<_>>()
+    };
     let empty = move || e.timeline.read().main.is_empty();
     view! {
         <section id="time">

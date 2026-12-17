@@ -9,6 +9,12 @@ use leptos::prelude::*;
 pub fn split() {
     let e = editor();
     let t = e.timeline.get_untracked();
-    let Some((clip, at)) = e.layout.read_untracked().footage_at(&t, e.playhead.get_untracked()) else { return };
+    let Some((clip, at)) = e
+        .layout
+        .read_untracked()
+        .footage_at(&t, e.playhead.get_untracked())
+    else {
+        return;
+    };
     e.edit("Split", vec![Command::Split { clip, at }]);
 }

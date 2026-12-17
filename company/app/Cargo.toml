@@ -23,6 +23,7 @@ editor-ui-state = { path = "ui/state" }
 editor-ui-timeline = { path = "ui/timeline" }
 editor-ui-player = { path = "ui/player" }
 editor-ui-panels = { path = "ui/panels" }
+editor-ui-simple = { path = "ui/simple" }
 
 
 serde = { version = "1", features = ["derive", "rc"] }

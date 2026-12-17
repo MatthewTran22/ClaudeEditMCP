@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use editor_core::{Refused, refused};
 
 pub trait Window: Send + Sync {
+    /// This is a real window (not a browser, not a test). The page then leaves files and the clipboard to it.
+    fn is_real(&self) -> bool {
+        false
+    }
     /// The app also works with its window closed, from the tray.
     fn is_open(&self) -> bool;
     /// Open the window, or bring it to the front.
@@ -34,7 +38,10 @@ pub enum Clipboard {
 pub struct NoWindow;
 
 fn no_window<T>() -> Result<T, Refused> {
-    Err(refused("no_window", "This only works in the app, not in a browser."))
+    Err(refused(
+        "no_window",
+        "This only works in the app, not in a browser.",
+    ))
 }
 
 impl Window for NoWindow {

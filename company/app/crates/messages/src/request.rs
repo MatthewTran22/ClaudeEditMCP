@@ -10,27 +10,48 @@ pub enum Request {
     /// Everything the page needs to draw itself. Asked at the start, and again after a missed event.
     Everything,
     /// The words of one file, without the loudness. Later parts arrive as events.
-    Speech { media: MediaId },
+    Speech {
+        media: MediaId,
+    },
 
     // ---- Editing ----
     /// One step. All of it happens or none of it.
-    Edit { title: String, commands: Vec<Command> },
+    Edit {
+        title: String,
+        commands: Vec<Command>,
+    },
     Undo,
     Redo,
     /// Go to any step in History. 0 is the beginning.
-    GoToStep { step: u64 },
+    GoToStep {
+        step: u64,
+    },
     /// The person started or stopped dragging. Claude's changes wait while they do.
-    Dragging { now: bool },
+    Dragging {
+        now: bool,
+    },
 
     // ---- Claude's changes ----
     Review,
     KeepAll,
     /// Back to before Claude's first change since "Keep all". Refused with `has_your_changes` when that
     /// also takes back something the person did, unless `even_mine` is set.
-    UndoAllByClaude { even_mine: bool },
+    UndoAllByClaude {
+        even_mine: bool,
+    },
+    /// Everything back to how it was before this Claude connected, in one step that can be redone. Refused
+    /// with `has_your_changes` when that also takes back something the person did, unless `even_mine`.
+    BeforeConnection {
+        connection: String,
+        even_mine: bool,
+    },
     /// Take back one row, or do it again.
-    UndoChange { row: RowId },
-    RedoChange { row: RowId },
+    UndoChange {
+        row: RowId,
+    },
+    RedoChange {
+        row: RowId,
+    },
     /// The project as it was before Claude's first change since "Keep all". For looking only.
     BeforeClaude,
     Assistant(AssistantOrder),
@@ -38,38 +59,87 @@ pub enum Request {
     // ---- Files ----
     /// Opens the Windows file window, then does the same as `Import`. Refused with `no_window` in a
     /// browser; the page then uses its own file field and `address::UPLOAD`.
-    PickFiles { to: ImportTo },
-    Import { paths: Vec<String>, to: ImportTo },
+    PickFiles {
+        to: ImportTo,
+    },
+    Import {
+        paths: Vec<String>,
+        to: ImportTo,
+    },
     /// Ctrl+V: whatever was copied last, here or in another program.
-    Paste { timeline: TimelineId, at: Frames, list_only: bool },
+    Paste {
+        timeline: TimelineId,
+        at: Frames,
+        list_only: bool,
+    },
     /// Ctrl+C: remember these, and mark the Windows clipboard so that Paste knows which is newest.
-    Copy { what: editor_core::Clipping },
+    Copy {
+        what: editor_core::Clipping,
+    },
     /// Choose the new place of a missing file. Others in the same folder are found too.
-    FindFile { media: MediaId, path: Option<String> },
-    ShowInFolder { path: String },
+    FindFile {
+        media: MediaId,
+        path: Option<String>,
+    },
+    ShowInFolder {
+        path: String,
+    },
     /// Open a finished video in the person's own player.
-    OpenFile { path: String },
+    OpenFile {
+        path: String,
+    },
     PickFolder,
 
     // ---- Projects ----
-    NewProject { name: String },
-    OpenProject { folder: Option<String> },
+    NewProject {
+        name: String,
+    },
+    OpenProject {
+        folder: Option<String>,
+    },
     RecentProjects,
 
     // ---- Background work ----
     /// What the person is looking at, so that it is made ready first. Send it at most 5 times a second.
     LookingAt(LookingAt),
     /// How well the window plays the file itself, after trying it.
-    OriginalPlays { media: MediaId, how: Plays },
+    OriginalPlays {
+        media: MediaId,
+        how: Plays,
+    },
     /// The sounds that come with the app.
     Sounds,
-    WriteDownWords { media: MediaId },
-    Export { order: ExportOrder },
-    CancelJob { job: JobId },
-    PauseJobs { paused: bool },
+    WriteDownWords {
+        media: MediaId,
+    },
+    Export {
+        order: ExportOrder,
+    },
+    CancelJob {
+        job: JobId,
+    },
+    PauseJobs {
+        paused: bool,
+    },
 
-    /// A line for the log file.
-    Log { level: String, text: String },
+    /// A line for the log file. Never put what people say in it.
+    Log {
+        level: String,
+        text: String,
+    },
+    /// Keep a small setting beside the projects, such as the size of a panel. The page can not do this
+    /// itself: in the app its address changes at every start, so the browser would forget.
+    Remember {
+        name: String,
+        value: String,
+    },
+    Recall {
+        name: String,
+    },
+    /// The finished videos of this project, newest first.
+    Finished,
+    /// Open the window, or bring it to the front.
+    ShowWindow,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -85,6 +155,8 @@ pub enum Reply {
     Folder(Option<String>),
     Recent(Vec<RecentProject>),
     Sounds(Vec<editor_core::LibrarySound>),
+    Remembered(Option<String>),
+    Finished(Vec<FinishedVideo>),
 }
 
 /// Where new files go.
@@ -93,12 +165,26 @@ pub enum ImportTo {
     /// Only to the media list.
     List,
     /// To the media list. If the project was empty, videos also go on Main, in name order.
-    Smart { timeline: TimelineId },
-    Main { timeline: TimelineId, at: InsertAt },
+    Smart {
+        timeline: TimelineId,
+    },
+    Main {
+        timeline: TimelineId,
+        at: InsertAt,
+    },
     /// A file that does not fit the lane goes to the lane for its kind, at the same time.
-    Lane { timeline: TimelineId, lane: LaneKind, at: Frames },
+    Lane {
+        timeline: TimelineId,
+        lane: LaneKind,
+        at: Frames,
+    },
     /// Dropped on the preview: an overlay with its middle here, in parts of the frame.
-    Preview { timeline: TimelineId, at: Frames, x: f32, y: f32 },
+    Preview {
+        timeline: TimelineId,
+        at: Frames,
+        x: f32,
+        y: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,9 +194,13 @@ pub enum AssistantOrder {
     /// End the running script with nothing changed, and pause.
     Stop,
     /// The answer to "A new Claude wants to use your editor. Allow?"
-    Allow { connection: String },
+    Allow {
+        connection: String,
+    },
     /// Refuse a new connection, or remove one that was allowed.
-    Remove { connection: String },
+    Remove {
+        connection: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

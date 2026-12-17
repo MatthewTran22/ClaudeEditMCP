@@ -1,8 +1,13 @@
 //! The whole editor without a window. Whoever wants something from it asks `Engine::answer`.
 
 mod answer;
+pub mod bigproject;
 pub mod dev;
+pub mod drive;
 mod import;
+mod keep;
+mod log;
+mod projects;
 mod server;
 mod window;
 
@@ -14,7 +19,9 @@ use editor_core::{Clipping, Refused, refused};
 use editor_desk::{Desk, Events};
 use editor_media::{MediaRoom, Tools};
 use editor_messages::{AssistantOrder, AssistantStatus, Event, RecentProject};
+use projects::{find_project, recent_that_exist};
 
+pub use log::Log;
 pub use server::{Server, serve};
 pub use window::{Clipboard, NoWindow, Window};
 
@@ -36,6 +43,8 @@ pub struct Engine {
     open: RwLock<Open>,
     copied: Mutex<Option<Clipping>>,
     assistant: OnceLock<Arc<dyn Assistant>>,
+    log: Log,
+    settings_lock: Mutex<()>,
 }
 
 /// The open project: the edit, and the files behind it.
@@ -53,21 +62,80 @@ pub trait Assistant: Send + Sync {
 
 impl Engine {
     pub fn start(options: Options) -> Result<Arc<Engine>, Refused> {
-        let Options { home, project, window, tools } = options;
-        std::fs::create_dir_all(&home).map_err(|e| refused("cannot_open", format!("Can't use {}: {e}", home.display())))?;
+        let Options {
+            home,
+            project,
+            window,
+            tools,
+        } = options;
+        std::fs::create_dir_all(&home)
+            .map_err(|e| refused("cannot_open", format!("Can't use {}: {e}", home.display())))?;
+        let log = Log::open(&home);
         // Enough for a burst of changes. A page that falls further behind asks for everything again.
         let events: Events = tokio::sync::broadcast::channel(512).0;
-        let last = || read_recent(&home).first().map(|r| PathBuf::from(&r.folder)).filter(|f| f.join("project.json").exists());
-        let folder = project.or_else(last).unwrap_or_else(|| free_folder(&home, "My project"));
+        let last = || {
+            recent_that_exist(&home)
+                .first()
+                .map(|r| PathBuf::from(&r.folder))
+        };
+        let folder = project
+            .or_else(last)
+            .unwrap_or_else(|| free_folder(&home, "My project"));
+        let started = std::time::Instant::now();
         let open = open_folder(&folder, &tools, &events)?;
-        let engine = Engine { home, tools, window, events, open: RwLock::new(open), copied: Mutex::default(), assistant: OnceLock::new() };
+        log.write(
+            "engine",
+            "info",
+            &format!("opened a project in {} ms", started.elapsed().as_millis()),
+        );
+        let engine = Engine {
+            home,
+            tools,
+            window,
+            events,
+            open: RwLock::new(open),
+            copied: Mutex::default(),
+            assistant: OnceLock::new(),
+            log,
+            settings_lock: Mutex::new(()),
+        };
         engine.remember_project(&folder);
-        Ok(Arc::new(engine))
+        let engine = Arc::new(engine);
+        watch_for_finished_exports(&engine);
+        Ok(engine)
+    }
+
+    /// One line in the log file. Never pass what people say.
+    pub fn log(&self, who: &str, level: &str, text: &str) {
+        self.log.write(who, level, text);
+    }
+
+    pub fn log_path(&self) -> &Path {
+        self.log.path()
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// An export is waiting or running. Closing the window then asks first.
+    pub fn export_running(&self) -> bool {
+        use editor_messages::{JobKind, JobState};
+        let busy =
+            |s: &JobState| matches!(s, JobState::Waiting | JobState::Running | JobState::Paused);
+        self.open()
+            .media
+            .jobs()
+            .iter()
+            .any(|j| matches!(j.kind, JobKind::Export { .. }) && busy(&j.state))
     }
 
     /// The open project. Keep it for one job only: the person may open another one.
     pub fn open(&self) -> Open {
-        self.open.read().unwrap_or_else(PoisonError::into_inner).clone()
+        self.open
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn events(&self) -> Events {
@@ -107,9 +175,18 @@ impl Engine {
         let mut recent = read_recent(&self.home);
         let name = self.open().desk.now().project.name.clone();
         let folder = folder.to_string_lossy().to_string();
-        let opened = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let opened = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
         recent.retain(|r| r.folder != folder);
-        recent.insert(0, RecentProject { name, folder, opened });
+        recent.insert(
+            0,
+            RecentProject {
+                name,
+                folder,
+                opened,
+            },
+        );
         recent.truncate(20);
         if let Ok(text) = serde_json::to_string_pretty(&recent) {
             // Only a convenience: the project itself is safe without it.
@@ -119,7 +196,9 @@ impl Engine {
 }
 
 fn open_folder(folder: &Path, tools: &Tools, events: &Events) -> Result<Open, Refused> {
-    let name = folder.file_name().map_or("My project".into(), |n| n.to_string_lossy().to_string());
+    let name = folder
+        .file_name()
+        .map_or("My project".into(), |n| n.to_string_lossy().to_string());
     let desk = Arc::new(Desk::open(folder, &name, events.clone())?);
     desk.set_sounds(editor_media::library_sounds(tools));
     let media = MediaRoom::start(desk.clone(), tools.clone());
@@ -133,7 +212,16 @@ fn read_recent(home: &Path) -> Vec<RecentProject> {
 
 /// "My project", or "My project 2" when there is one already.
 fn free_folder(home: &Path, name: &str) -> PathBuf {
-    let safe: String = name.chars().map(|c| if r#"<>:"/\|?*"#.contains(c) || c.is_control() { ' ' } else { c }).collect();
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if r#"<>:"/\|?*"#.contains(c) || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
     let safe = safe.trim().trim_end_matches('.');
     let first = home.join(if safe.is_empty() { "My project" } else { safe });
     let mut number = 2;
@@ -143,4 +231,51 @@ fn free_folder(home: &Path, name: &str) -> PathBuf {
         number += 1;
     }
     folder
+}
+
+/// Writes down every export that finishes, so that "finished videos" survives a restart. A plain thread
+/// that looks twice a second: it stops by itself when the engine is gone.
+fn watch_for_finished_exports(engine: &Arc<Engine>) {
+    let (weak, mut events) = (Arc::downgrade(engine), engine.events().subscribe());
+    let looking = std::thread::Builder::new()
+        .name("finished".into())
+        .spawn(move || {
+            loop {
+                match events.try_recv() {
+                    Ok(Event::Jobs(jobs)) => match weak.upgrade() {
+                        Some(engine) => engine.note_finished(&jobs),
+                        None => return,
+                    },
+                    Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                        if weak.strong_count() == 0 {
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                    Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return,
+                }
+            }
+        });
+    if let Err(error) = looking {
+        engine.log(
+            "engine",
+            "warn",
+            &format!("can't watch for finished exports: {error}"),
+        );
+    }
+}
+
+impl Engine {
+    /// What Claude is doing, for the tray. None in a build without Claude.
+    pub fn assistant_status(&self) -> Option<AssistantStatus> {
+        self.assistant.get().map(|a| a.status())
+    }
+
+    /// An order to Claude's side, for the tray. Does nothing in a build without Claude.
+    pub fn order_assistant(&self, order: AssistantOrder) {
+        if let Some(assistant) = self.assistant.get() {
+            assistant.order(order);
+        }
+    }
 }

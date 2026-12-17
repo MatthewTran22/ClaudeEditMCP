@@ -17,8 +17,17 @@ impl Tools {
     /// From the settings EDITOR_FFMPEG, EDITOR_FFPROBE and EDITOR_TOOLS; then beside the program; then
     /// from the PATH, and for Whisper from the demo's folder while we are building.
     pub fn find() -> Tools {
-        let beside = |name: &str| std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(name))).filter(|p| p.exists());
-        let find = |setting: &str, name: &str| std::env::var_os(setting).map(PathBuf::from).or_else(|| beside(name));
+        let beside = |name: &str| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| Some(exe.parent()?.join(name)))
+                .filter(|p| p.exists())
+        };
+        let find = |setting: &str, name: &str| {
+            std::env::var_os(setting)
+                .map(PathBuf::from)
+                .or_else(|| beside(name))
+        };
         let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../editor/tools");
         Tools {
             ffmpeg: find("EDITOR_FFMPEG", "ffmpeg.exe").unwrap_or_else(|| "ffmpeg".into()),
@@ -33,13 +42,29 @@ impl Tools {
         command
     }
 
+    /// ffmpeg that reads its pictures from our pipe, so no `-nostdin`.
+    pub fn ffmpeg_pipe(&self) -> Command {
+        let mut command = quiet(&self.ffmpeg);
+        command.args(["-y", "-v", "error"]);
+        command
+    }
+
+    /// Where Whisper and its model are.
+    pub fn whisper_cli(&self) -> PathBuf {
+        self.whisper.join("whisper").join("whisper-cli.exe")
+    }
+
+    pub fn whisper_model(&self) -> PathBuf {
+        self.whisper.join("models").join("turbo.bin")
+    }
+
     pub fn ffprobe(&self) -> Command {
         quiet(&self.ffprobe)
     }
 }
 
 /// A program without a black window popping up.
-fn quiet(program: &PathBuf) -> Command {
+pub fn quiet(program: &PathBuf) -> Command {
     let mut command = Command::new(program);
     command.stdin(Stdio::null());
     #[cfg(windows)]
@@ -53,11 +78,27 @@ fn quiet(program: &PathBuf) -> Command {
 
 /// Run to the end and give back what it wrote.
 pub fn run(mut command: Command) -> Result<Vec<u8>, Refused> {
-    let out = command.output().map_err(|e| refused("tool_missing", format!("Can't start {:?}: {e}", command.get_program())))?;
+    let out = command.output().map_err(|e| {
+        refused(
+            "tool_missing",
+            format!("Can't start {:?}: {e}", command.get_program()),
+        )
+    })?;
     if out.status.success() {
         return Ok(out.stdout);
     }
     let text = String::from_utf8_lossy(&out.stderr);
     let end: Vec<&str> = text.lines().rev().take(3).collect();
     Err(refused("tool_failed", end.join(" | ")))
+}
+
+/// A program of our own choosing (Whisper), without the black window.
+pub fn quiet_command(mut command: Command) -> Result<Command, String> {
+    command.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    Ok(command)
 }

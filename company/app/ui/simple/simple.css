@@ -1,0 +1,48 @@
+/* The simple window. Only uses the tokens of kit/base.css. */
+body { overflow: auto; }
+.simple { max-width: 880px; margin: 0 auto; padding: 18px 24px 40px; display: grid; gap: 14px; }
+.simple header { display: flex; align-items: center; gap: 8px; height: 32px; }
+.simple header h1 { font: 600 15px/20px var(--ui); flex: 1; }
+.simple section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--corner); }
+.simple section > h2 { font: 600 var(--size-l)/20px var(--ui); padding: 10px 14px 0; display: flex; align-items: center; gap: 8px; }
+.simple section > h2 .num { color: var(--text-3); font-weight: 400; }
+.simple section > h2 .grow { flex: 1; }
+.simple .body { padding: 8px 14px 12px; display: grid; gap: 8px; }
+.simple .quiet { color: var(--text-2); }
+.simple .dim { color: var(--text-3); }
+.simple .bad { color: var(--error); }
+.simple code { font: 12px var(--num); color: var(--text); background: var(--window); padding: 2px 6px; border-radius: var(--corner); user-select: all; }
+
+/* Claude */
+.simple .claude { display: flex; align-items: center; gap: 10px; }
+.simple .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--control); flex: none; }
+.simple .dot.on { background: var(--claude); animation: breathe 1.2s ease-in-out infinite; }
+.simple .dot.ready { background: var(--playhead); }
+.simple .dot.bad { background: var(--error); }
+@keyframes breathe { 50% { opacity: .35; } }
+
+/* The place to drop files */
+.simple .drop { border: 1px dashed var(--control); border-radius: var(--corner); padding: 18px; display: flex; align-items: center; gap: 12px; justify-content: center; color: var(--text-2); }
+.simple .drop.over { border-color: var(--select); background: var(--lane); color: var(--text); }
+
+/* Lists */
+.simple .rows { display: grid; }
+.simple .row { display: grid; grid-template-columns: 56px 1fr auto auto; align-items: center; gap: 10px; min-height: 30px; padding: 3px 6px; border-top: 1px solid var(--rule); }
+.simple .row:first-child { border-top: 0; }
+.simple .row:hover { background: var(--lane); }
+.simple .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.simple .row .kind { font-size: var(--size-s); color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
+.simple .row.changes { grid-template-columns: 14px 1fr auto auto; }
+.simple .row.chosen { background: var(--control); }
+.simple .row.undone .name { color: var(--text-3); text-decoration: line-through; }
+.simple .mark { width: 8px; height: 14px; background: var(--claude); display: block; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
+.simple .bar { height: 3px; background: var(--control); border-radius: 2px; overflow: hidden; width: 80px; }
+.simple .bar > i { display: block; height: 100%; background: var(--text-2); }
+.simple video { width: 100%; max-height: 420px; background: #000; border-radius: var(--corner); }
+.simple .notice { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--lane); box-shadow: var(--float); padding: 6px 12px; border-radius: var(--corner); display: flex; gap: 10px; align-items: center; }
+
+/* A Claude that waits for Allow: at the top, and loud */
+.simple .waiting { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--lane); border: 2px solid var(--claude); border-radius: var(--corner); }
+.simple .waiting .grow { flex: 1; }
+.simple .row.allowed { grid-template-columns: 1fr auto auto auto; }
+.simple .notice.asking { z-index: 10; max-width: 90vw; }

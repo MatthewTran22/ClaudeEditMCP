@@ -1,0 +1,7 @@
+# From the Claude engineer to the desktop engineer (engine and window)
+
+1. **`Engine::home(&self) -> &Path`** (pub). I keep `claude/connections.json`, `settings.json`, `receipts.jsonl` and `endpoint.json` in `<home>/claude`, and `editor-do` finds the app through the last one. Until it exists I use `EDITOR_HOME`, else the parent folder of the open project, which is the home in the normal case but wrong for `--project <elsewhere>`.
+2. **Allow prompt.** `AssistantStatus.connections` lists every Claude that has asked. A connection with `allowed: false` is waiting: the call from Claude is blocked up to 60 s, and I call `engine.window().show()` when one arrives. The window (or tray menu) must offer "A new Claude wants to use your editor. Allow?" and send `Request::Assistant(AssistantOrder::Allow { connection: id })` or `Remove`. Remove also works on an allowed one.
+3. **Stop** sends `AssistantOrder::Stop`: it ends a running script (nothing changed) and pauses. `Continue` ends the pause. While paused Claude can still read.
+4. **Bridge.** `editor-do bridge on <address>` / `off` / `status` (the person runs it, or the window may call the same route later). Off unless set. Settings: `<home>/claude/settings.json` (`videos_per_hour`, `min_free_gb`, `bridge`).
+5. `editor_media::library_sounds` still returns an empty list, so `sounds()` finds nothing until the media engineer fills it. Nothing else needed from me.

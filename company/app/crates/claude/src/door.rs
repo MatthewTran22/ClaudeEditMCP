@@ -1,9 +1,28 @@
-//! The one door. Every script, from MCP or the command line, goes through `run_script`. A credit check
-//! can be added here later, and nowhere else.
+//! The one door. Every script, from MCP, the command line or the bridge, goes through `run_script_as`.
+//! A credit check can be added here later, and nowhere else.
 
-use editor_core::refused;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
-use crate::{Claude, Outcome, Receipt};
+use editor_core::change::Author;
+use editor_core::{Refused, lay_out, refused};
+use editor_desk::seconds_now;
+use editor_messages::{AssistantState, ExportOrder, ExportSize, JobId, JobState};
+
+use crate::host::{Post, Session, Shot as WantedShot};
+use crate::{Claude, Outcome, Receipt, lock, sandbox, store};
+
+/// A call from the web must be over in 240 seconds, so the answer comes within this.
+pub const ANSWER_WITHIN: Duration = Duration::from_secs(200);
+/// Most letters in one answer, about 10,000 tokens. Longer is cut short.
+pub const LONGEST_ANSWER: usize = 40_000;
+/// How long a new Claude waits for the person to press Allow before it is told to try again.
+pub const ADMIT_WAIT: Duration = Duration::from_secs(60);
+const TRIES: u32 = 3;
 
 /// What goes back to Claude.
 #[derive(Clone, Debug)]
@@ -15,31 +34,595 @@ pub struct Answer {
     pub receipt: Receipt,
 }
 
+impl Answer {
+    pub fn failed(&self) -> bool {
+        matches!(self.receipt.outcome, Outcome::Failed(_))
+    }
+}
+
+/// Asked before a video is made, by a way in that has credits to look after. The bridge is one.
+pub trait Permit: Send + Sync {
+    /// One id for each name, in the same order. `Err` holds the sentence for Claude.
+    fn ask(&self, videos: &[String]) -> Result<Vec<String>, String>;
+    /// How it ended, for these ids: true when the video was made. Called exactly once for every id that `ask` gave.
+    fn done(&self, jobs: &[String], made: bool);
+}
+
+/// Who sends a script.
+#[derive(Clone)]
+pub struct Who {
+    /// Stays the same for the same connection. The person's "Allow" is remembered under it.
+    pub id: String,
+    /// What it calls itself. Shown as a name, never trusted.
+    pub name: String,
+    /// Needs no "Allow": the person's own command line, which holds a secret from a file only they can read.
+    pub trusted: bool,
+    pub permit: Option<Arc<dyn Permit>>,
+    /// The MCP session of this call. A session not seen before is a new visit.
+    pub visit: Option<String>,
+}
+
+impl Who {
+    pub fn mcp(name: &str) -> Who {
+        let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+        Who {
+            id: format!("mcp:{name}"),
+            name,
+            trusted: false,
+            permit: None,
+            visit: None,
+        }
+    }
+
+    pub fn in_visit(mut self, session: Option<String>) -> Who {
+        self.visit = session;
+        self
+    }
+
+    pub fn cli() -> Who {
+        Who {
+            id: "editor-do".into(),
+            name: "editor-do (command line)".into(),
+            trusted: true,
+            permit: None,
+            visit: None,
+        }
+    }
+
+    pub fn bridge(permit: Arc<dyn Permit>) -> Who {
+        Who {
+            id: "bridge".into(),
+            name: "Claude on the web, through the bridge".into(),
+            trusted: false,
+            permit: Some(permit),
+            visit: None,
+        }
+    }
+}
+
+/// The local door: for tests and the command line.
+pub fn run_script(claude: &Claude, script: &str) -> Answer {
+    run_script_as(claude, &Who::cli(), script)
+}
+
 /// Runs a script on a draft, and commits it as one step. If the person changed something meanwhile, it
 /// runs again on the new project, at most three times. Blocks, so never call it from async code directly.
-///
-/// For the Claude engineer:
-/// 1. `desk.wait_for_hand(5 s)`, then `desk.draft()`.
-/// 2. Run the script in `rquickjs` with 64 MB and 5 s. Its edits are `editor_core::apply` on the draft,
-///    with `By::CLAUDE`.
-/// 3. `desk.commit`. On `moved_on`, go to 1. Then `desk.wait_until_saved()`.
-/// 4. Pictures and exports start after that, from the saved project. Wait for them here, but answer
-///    within 200 seconds: a call from the web must be over in 240. Slow work goes on in the background,
-///    and the answer names the job, so that a later script can wait for it.
-/// 5. Write the receipt, also when it failed.
-pub fn run_script(_claude: &Claude, script: &str) -> Answer {
-    let problem = refused("not_built", "Scripts are not built yet.");
-    let text = problem.to_string();
-    let receipt = Receipt {
-        time: 0,
-        script: script.to_string(),
-        outcome: Outcome::Failed(problem),
-        step: None,
-        commands: Vec::new(),
-        seconds_read: 0.0,
-        seconds_changed: 0.0,
-        seconds_exported: 0.0,
-        answer_length: text.len(),
+pub fn run_script_as(claude: &Claude, who: &Who, script: &str) -> Answer {
+    let began = Instant::now();
+    let mut report = Report::default();
+    let result = admit_and_run(claude, who, script, began, &mut report);
+    // The credit was held, and the script ended without starting a video: let it go.
+    if result.is_err() {
+        release(who, &mut report);
+    }
+    let (mut text, pictures, outcome) = match result {
+        Ok((text, pictures)) => (
+            text,
+            pictures,
+            if report.step.is_some() {
+                Outcome::Changed
+            } else {
+                Outcome::OnlyRead
+            },
+        ),
+        Err(problem) => (
+            format!("{}\nNothing was changed.", problem),
+            Vec::new(),
+            Outcome::Failed(problem),
+        ),
     };
-    Answer { text, pictures: Vec::new(), receipt }
+    if text.chars().count() > LONGEST_ANSWER {
+        text = text.chars().take(LONGEST_ANSWER).collect::<String>()
+            + "\n(cut short: the answer was too long. Return less, or read a shorter stretch.)";
+    }
+    let receipt = Receipt {
+        time: seconds_now(),
+        who: who.id.clone(),
+        script: script.chars().take(20_000).collect(),
+        outcome: outcome.clone(),
+        step: report.step,
+        commands: std::mem::take(&mut report.commands),
+        seconds_read: report.seconds_read,
+        seconds_changed: report.seconds_changed,
+        seconds_exported: report.seconds_exported,
+        videos: report.videos,
+        answer_length: text.chars().count(),
+    };
+    store::write_receipt(&claude.folder, &receipt);
+    match &outcome {
+        Outcome::Failed(_) => claude.set_state(if claude.is_paused() {
+            AssistantState::Paused
+        } else {
+            AssistantState::Failed
+        }),
+        Outcome::Changed => {
+            claude.set_result(Some(format!("{:.0} s changed", report.seconds_changed)));
+            keep_state(claude);
+        }
+        Outcome::OnlyRead => keep_state(claude),
+    }
+    Answer {
+        text,
+        pictures,
+        receipt,
+    }
+}
+
+fn keep_state(claude: &Claude) {
+    claude.set_state(if claude.is_paused() {
+        AssistantState::Paused
+    } else {
+        AssistantState::Connected
+    });
+}
+
+/// What the receipt needs, filled in as the script goes.
+#[derive(Default)]
+struct Report {
+    step: Option<u64>,
+    commands: Vec<String>,
+    seconds_read: f64,
+    seconds_changed: f64,
+    seconds_exported: f64,
+    videos: u32,
+    /// The names the permit allowed, and the ids it gave for them, until a video starts or the script ends.
+    permitted: Vec<String>,
+    held: Vec<String>,
+}
+
+/// Settles what the permit allowed but no video was started for.
+fn release(who: &Who, report: &mut Report) {
+    report.permitted.clear();
+    let held = std::mem::take(&mut report.held);
+    if let Some(permit) = &who.permit
+        && !held.is_empty()
+    {
+        permit.done(&held, false);
+    }
+}
+
+fn admit_and_run(
+    claude: &Claude,
+    who: &Who,
+    script: &str,
+    began: Instant,
+    report: &mut Report,
+) -> Result<(String, Vec<Vec<u8>>), Refused> {
+    claude.admit(who, ADMIT_WAIT)?;
+    // One script at a time. A second one waits its turn, but not for ever.
+    let _turn = loop {
+        match claude.script_line.try_lock() {
+            Ok(turn) => break turn,
+            Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock)
+                if began.elapsed() < Duration::from_secs(60) =>
+            {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(_) => {
+                return Err(refused(
+                    "busy",
+                    "Another script is still running. Try again in a moment.",
+                ));
+            }
+        }
+    };
+    claude.abort.store(false, Ordering::Relaxed);
+    claude.set_state(AssistantState::Working {
+        doing: "running a script".into(),
+    });
+    let open = claude.engine.open();
+    let mut tries = 0;
+    let mut waits = 0;
+    loop {
+        if !open.desk.wait_for_hand(Duration::from_secs(5)) {
+            return Err(refused(
+                "person_is_editing",
+                "The person is dragging something in the editor. Try again in a few seconds.",
+            ));
+        }
+        let note = person_note(claude);
+        let draft = open.desk.draft();
+        let session = Rc::new(RefCell::new(Session::new(&claude.engine, draft)));
+        let ran = sandbox::run(&session, script, claude.abort.clone());
+        let session = Rc::try_unwrap(session)
+            .map_err(|_| refused("internal", "The script did not end cleanly."))?
+            .into_inner();
+        report.commands = session.commands.clone();
+        report.seconds_read = session.seconds_read;
+        let text = match ran {
+            Ok(text) => text,
+            Err(problem) if problem.code == "words_not_ready" && waits < 6 => {
+                waits += 1;
+                // "If words are still being heard, execute waits and runs the script again."
+                let left = ANSWER_WITHIN
+                    .saturating_sub(began.elapsed())
+                    .min(Duration::from_secs(150));
+                match session.waiting {
+                    Some((media, from, to)) if open.media.wait_for_words(media, from, to, left) => {
+                        continue;
+                    }
+                    _ => return Err(problem),
+                }
+            }
+            Err(problem) => return Err(problem),
+        };
+        let mut text = (if note.is_empty() {
+            String::new()
+        } else {
+            format!("{note}\n")
+        }) + &session
+            .log
+            .iter()
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+            + &text;
+        let changed = session.changed();
+        let wants_export: Vec<String> = session
+            .post
+            .iter()
+            .filter_map(|p| {
+                if let Post::Export { name, .. } = p {
+                    Some(name.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if (changed || !wants_export.is_empty()) && claude.is_paused() {
+            return Err(refused(
+                "paused",
+                "The person paused Claude. Nothing was changed. Reading still works.",
+            ));
+        }
+        if report.permitted != wants_export {
+            // A second run that wants other videos: what the first one was allowed is given back first.
+            release(who, report);
+            if !wants_export.is_empty() {
+                check_limits(claude, wants_export.len())?;
+                if let Some(permit) = &who.permit {
+                    report.held = permit
+                        .ask(&wants_export)
+                        .map_err(|sentence| refused("no_credits", sentence))?;
+                }
+                report.permitted = wants_export.clone();
+            }
+        }
+        claude.set_state(AssistantState::Working {
+            doing: if changed {
+                "editing".into()
+            } else {
+                "looking".into()
+            },
+        });
+        if let Some(hook) = lock(&claude.before_commit).clone() {
+            hook(tries + 1);
+        }
+        let posts = session.post.clone();
+        let (made, step_title, draft, seconds_changed) = (
+            session.made.clone(),
+            title_of(&session),
+            session.draft,
+            session.seconds_changed,
+        );
+        let mut seen = lock(&claude.seen_step);
+        if changed {
+            match open.desk.commit(draft, &step_title, made.clone()) {
+                Ok(done) => {
+                    report.step = Some(done.step);
+                    report.seconds_changed = seconds_changed;
+                    text.push_str(&format!(
+                        "\nstep s{} ({} things)",
+                        done.step,
+                        report.commands.len()
+                    ));
+                    *seen = done.step;
+                }
+                Err(problem) if problem.code == "moved_on" => {
+                    drop(seen);
+                    tries += 1;
+                    if tries >= TRIES {
+                        return Err(refused(
+                            "person_is_editing",
+                            "The person kept changing the project while the script ran. Nothing was changed. Try again in a moment.",
+                        ));
+                    }
+                    continue;
+                }
+                Err(problem) => return Err(problem),
+            }
+        }
+        drop(seen);
+        *lock(&claude.seen_step) = open.desk.now().step;
+        if !made.left_alone.is_empty() {
+            text.push_str(&format!(
+                "\nleft alone, because the person set it by hand: {}",
+                made.left_alone.join("; ")
+            ));
+        }
+        if !made.notes.is_empty() {
+            text.push_str(&format!("\n{}", once_each(&made.notes).join("; ")));
+        }
+        if let editor_messages::SaveState::Failed { message } = open.desk.wait_until_saved() {
+            text.push_str(&format!(
+                "\nWARNING: the project could not be saved to disk: {message}"
+            ));
+        }
+        if open.desk.now().project.media.is_empty() {
+            text.push_str("\nThere are no files in the project yet. Ask the person to add videos, pictures or sounds in the editor.");
+        }
+        // From here every video is settled one by one, by its own id.
+        report.permitted.clear();
+        let mut ids = std::mem::take(&mut report.held).into_iter();
+        let (extra, pictures) = after_saved(claude, who, &open, &posts, began, report, &mut ids);
+        text.push_str(&extra);
+        return Ok((text, pictures));
+    }
+}
+
+fn title_of(session: &Session) -> String {
+    if session.title.is_empty() {
+        format!(
+            "Claude: {} change{}",
+            session.commands.len(),
+            if session.commands.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        format!("Claude: {}", session.title)
+    }
+}
+
+/// Tells Claude what the person did since Claude last looked, so that it does not undo it by mistake.
+fn person_note(claude: &Claude) -> String {
+    let history = claude.engine.open().desk.history();
+    let seen = *lock(&claude.seen_step);
+    let mine: Vec<&str> = history
+        .steps
+        .iter()
+        .filter(|s| s.number > seen && s.number <= history.now && s.by == Author::Person)
+        .map(|s| s.title.as_str())
+        .collect();
+    if mine.is_empty() {
+        return String::new();
+    }
+    let shown: Vec<&str> = mine.iter().rev().take(5).copied().collect();
+    format!(
+        "The person changed {} thing{} since you last looked: {}",
+        mine.len(),
+        if mine.len() == 1 { "" } else { "s" },
+        shown.join(", ")
+    )
+}
+
+/// Videos per hour and the disk, before anything is made.
+fn check_limits(claude: &Claude, videos: usize) -> Result<(), Refused> {
+    let settings = lock(&claude.settings).clone();
+    let now = seconds_now();
+    let mut recent = lock(&claude.exports);
+    recent.retain(|t| *t + 3600 > now);
+    if recent.len() + videos > settings.videos_per_hour as usize {
+        let wait = recent
+            .first()
+            .map_or(0, |t| (*t + 3600).saturating_sub(now) / 60 + 1);
+        return Err(refused(
+            "video_limit",
+            format!(
+                "{} videos were made in the last hour, and the limit is {}. Nothing was changed. Wait about {wait} minutes, or ask the person to raise videos_per_hour in the Claude settings of the editor.",
+                recent.len(),
+                settings.videos_per_hour
+            ),
+        ));
+    }
+    let folder: PathBuf = claude.engine.open().desk.folder().to_path_buf();
+    if let Ok(free) = fs4::available_space(&folder)
+        && free < settings.min_free_gb * 1_000_000_000
+    {
+        return Err(refused(
+            "disk_low",
+            format!(
+                "The disk has only {:.1} GB free, so no video is made. The person must free some space first.",
+                free as f64 / 1e9
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Pictures and videos start only now, from the project as it is saved.
+fn after_saved(
+    claude: &Claude,
+    who: &Who,
+    open: &editor_engine::Open,
+    posts: &[Post],
+    began: Instant,
+    report: &mut Report,
+    ids: &mut std::vec::IntoIter<String>,
+) -> (String, Vec<Vec<u8>>) {
+    let mut text = String::new();
+    let mut pictures = Vec::new();
+    let shots: Vec<editor_media::Shot> = posts
+        .iter()
+        .flat_map(|p| match p {
+            Post::Look { shots } => shots.clone(),
+            _ => Vec::new(),
+        })
+        .map(|s| match s {
+            WantedShot::File(media, at) => editor_media::Shot::File { media, at },
+            WantedShot::Edit(timeline, at) => editor_media::Shot::Edit { timeline, at },
+        })
+        .collect();
+    if !shots.is_empty() {
+        match open.media.sheet(&shots, 960) {
+            Ok(jpeg) => pictures.push(jpeg),
+            Err(problem) => text.push_str(&format!("\npictures: {}", problem.message)),
+        }
+    }
+    for post in posts {
+        match post {
+            Post::Export { timeline, name } => {
+                let length = open
+                    .desk
+                    .now()
+                    .project
+                    .timeline(*timeline)
+                    .map_or(0.0, |t| lay_out(t).length.seconds(t.rate));
+                let order = ExportOrder {
+                    timelines: vec![*timeline],
+                    name: name.clone(),
+                    folder: open
+                        .desk
+                        .folder()
+                        .join("exports")
+                        .to_string_lossy()
+                        .to_string(),
+                    size: ExportSize::SameAsVideo,
+                    without_missing: false,
+                };
+                // The id that the permit gave to this video, matched by place, never by its name.
+                let jobs: Vec<String> = ids.next().into_iter().collect();
+                match open.media.export(&order) {
+                    Ok(job) => {
+                        lock(&claude.exports).push(seconds_now());
+                        report.videos += 1;
+                        report.seconds_exported += length;
+                        text.push_str(&follow_job(open, job, began, &jobs, who));
+                    }
+                    Err(problem) => {
+                        if let Some(permit) = &who.permit
+                            && !jobs.is_empty()
+                        {
+                            permit.done(&jobs, false);
+                        }
+                        text.push_str(&format!(
+                            "\nThe video \"{name}\" was not started: {}\nThe edit itself is saved.",
+                            problem.message
+                        ));
+                    }
+                }
+            }
+            Post::Wait { job } => text.push_str(&follow_job(open, JobId(*job), began, &[], who)),
+            Post::Look { .. } => {}
+        }
+    }
+    (text, pictures)
+}
+
+fn follow_job(
+    open: &editor_engine::Open,
+    job: JobId,
+    began: Instant,
+    ids: &[String],
+    who: &Who,
+) -> String {
+    let left = ANSWER_WITHIN.saturating_sub(began.elapsed());
+    let finished = open.media.wait_for_job(job, left);
+    let tell = |made: bool| {
+        if let Some(permit) = &who.permit
+            && !ids.is_empty()
+        {
+            permit.done(ids, made);
+        }
+    };
+    match finished.map(|j| j.state) {
+        Some(JobState::Done { file, length }) => {
+            tell(true);
+            format!(
+                "\nj{} finished: {} {}",
+                job.0,
+                file_name(file),
+                length
+                    .map(|l| format!("({:.0}s)", l.seconds()))
+                    .unwrap_or_default()
+            )
+        }
+        Some(JobState::Failed { message }) => {
+            tell(false);
+            format!("\nj{} failed: {message}", job.0)
+        }
+        Some(JobState::Cancelled) => {
+            tell(false);
+            format!("\nj{} was cancelled.", job.0)
+        }
+        // Still going: it goes on, and a later script can wait for it.
+        _ => {
+            // Whoever pays for it must still hear how it ends.
+            if let Some(permit) = who.permit.clone().filter(|_| !ids.is_empty()) {
+                let (media, ids) = (open.media.clone(), ids.to_vec());
+                std::thread::spawn(move || {
+                    let made = matches!(
+                        media
+                            .wait_for_job(job, Duration::from_secs(35 * 60))
+                            .map(|j| j.state),
+                        Some(JobState::Done { .. })
+                    );
+                    permit.done(&ids, made);
+                });
+            }
+            let percent = open
+                .media
+                .jobs()
+                .iter()
+                .find(|j| j.id == job)
+                .map_or(0, |j| j.percent);
+            format!(
+                "\nj{} is still being made ({percent}%). It goes on. Run wait_for(\"j{}\") in a later script to wait for it.",
+                job.0, job.0
+            )
+        }
+    }
+}
+
+/// `search` goes through the same gate as scripts, because what it says (names of files) is the person's.
+pub fn search_as(claude: &Claude, who: &Who, query: &str) -> Result<String, Refused> {
+    claude.admit(who, ADMIT_WAIT)?;
+    Ok(crate::help::search(query))
+}
+
+/// Claude is told the name of a finished video, never where it is kept.
+fn file_name(file: Option<String>) -> String {
+    let file = file.unwrap_or_default();
+    std::path::Path::new(&file)
+        .file_name()
+        .map_or(file.clone(), |n| n.to_string_lossy().to_string())
+}
+
+/// The same note many times ("No pauses were shortened." for each moment) is one note with a count.
+fn once_each(notes: &[String]) -> Vec<String> {
+    let mut counted: Vec<(&String, usize)> = Vec::new();
+    for note in notes {
+        match counted.iter_mut().find(|c| c.0 == note) {
+            Some(c) => c.1 += 1,
+            None => counted.push((note, 1)),
+        }
+    }
+    counted
+        .into_iter()
+        .map(|(note, n)| {
+            if n > 1 {
+                format!("{note} (x{n})")
+            } else {
+                note.clone()
+            }
+        })
+        .collect()
 }

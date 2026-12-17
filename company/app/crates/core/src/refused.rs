@@ -9,7 +9,10 @@ pub struct Refused {
 }
 
 pub fn refused(code: &str, message: impl Into<String>) -> Refused {
-    Refused { code: code.to_string(), message: message.into() }
+    Refused {
+        code: code.to_string(),
+        message: message.into(),
+    }
 }
 
 impl std::fmt::Display for Refused {

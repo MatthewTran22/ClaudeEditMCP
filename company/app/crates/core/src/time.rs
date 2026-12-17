@@ -4,11 +4,15 @@ use serde::{Deserialize, Serialize};
 
 /// A moment or a length inside a media file. There are 705,600,000 ticks in a second, because every
 /// common frame rate (29.97 too) and sound rate then comes out as a whole number of ticks.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct Ticks(pub i64);
 
 /// A place or a length on a timeline, in whole frames.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct Frames(pub i64);
 
 /// Frames per second as a fraction: 30/1, or 30000/1001 for 29.97.
@@ -46,7 +50,10 @@ impl Frames {
 }
 
 impl Rate {
-    pub const THIRTY: Rate = Rate { frames: 30, seconds: 1 };
+    pub const THIRTY: Rate = Rate {
+        frames: 30,
+        seconds: 1,
+    };
 
     /// How much footage one frame covers at normal speed.
     pub fn one_frame(self) -> Ticks {
@@ -56,14 +63,19 @@ impl Rate {
     /// How much footage passes in this many frames. Always worked out from the start, never added
     /// up frame by frame, so nothing drifts.
     pub fn footage(self, frames: Frames, speed_percent: u32) -> Ticks {
-        let ticks = i128::from(frames.0) * i128::from(TICKS_PER_SECOND) * i128::from(self.seconds) * i128::from(speed_percent);
+        let ticks = i128::from(frames.0)
+            * i128::from(TICKS_PER_SECOND)
+            * i128::from(self.seconds)
+            * i128::from(speed_percent);
         Ticks((ticks / (i128::from(self.frames) * 100)) as i64)
     }
 
     /// The nearest whole number of frames this much footage takes to play.
     pub fn frames(self, footage: Ticks, speed_percent: u32) -> Frames {
         let top = i128::from(footage.0) * i128::from(self.frames) * 100;
-        let bottom = i128::from(TICKS_PER_SECOND) * i128::from(self.seconds) * i128::from(speed_percent.max(1));
+        let bottom = i128::from(TICKS_PER_SECOND)
+            * i128::from(self.seconds)
+            * i128::from(speed_percent.max(1));
         Frames((top + bottom / 2).div_euclid(bottom) as i64)
     }
 }
@@ -102,10 +114,23 @@ mod tests {
 
     #[test]
     fn frames_survive_the_trip_through_footage() {
-        for rate in [Rate::THIRTY, Rate { frames: 30000, seconds: 1001 }, Rate { frames: 60, seconds: 1 }] {
+        for rate in [
+            Rate::THIRTY,
+            Rate {
+                frames: 30000,
+                seconds: 1001,
+            },
+            Rate {
+                frames: 60,
+                seconds: 1,
+            },
+        ] {
             for speed in [25, 100, 133, 400] {
                 for n in [0, 1, 29, 271_953] {
-                    assert_eq!(rate.frames(rate.footage(Frames(n), speed), speed), Frames(n));
+                    assert_eq!(
+                        rate.frames(rate.footage(Frames(n), speed), speed),
+                        Frames(n)
+                    );
                 }
             }
         }

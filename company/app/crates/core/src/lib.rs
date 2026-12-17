@@ -11,6 +11,7 @@ pub mod command;
 pub mod layers;
 pub mod layout;
 pub mod library;
+pub mod pauses;
 pub mod project;
 pub mod refused;
 pub mod review;

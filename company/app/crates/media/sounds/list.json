@@ -1,0 +1,182 @@
+[
+  {
+    "file": "whoosh.wav",
+    "name": "whoosh",
+    "good_for": "a fast move, a cut to something new, a push in, text flying in",
+    "credit": "Made for this app",
+    "hit": 0.26,
+    "length": 0.5,
+    "fingerprint": "96078-c107225bd8a7c2f2"
+  },
+  {
+    "file": "snap_zoom_hit.wav",
+    "name": "snap_zoom_hit",
+    "good_for": "a sudden snap zoom, a punch, a surprise",
+    "credit": "Made for this app, with explosion2 by EZduzziteh (CC0)",
+    "hit": 0.16,
+    "length": 0.6,
+    "fingerprint": "115278-e96c20cb1d7ef028"
+  },
+  {
+    "file": "deep_boom.wav",
+    "name": "deep_boom",
+    "good_for": "a big dramatic hit, a reveal, something huge landing",
+    "credit": "Made for this app, with explosion1 by EZduzziteh and a sound by NenadSimic (CC0)",
+    "hit": 0.02,
+    "length": 2.4,
+    "fingerprint": "460878-b74073cb84e9a14f"
+  },
+  {
+    "file": "record_scratch.wav",
+    "name": "record_scratch",
+    "good_for": "a sudden stop, an awkward moment, wait what",
+    "credit": "Scratched from James Scott, Ragtime Betty (1909), recording by Gnissah (public domain)",
+    "hit": 0.02,
+    "length": 0.81,
+    "fingerprint": "155598-6dae6a5c204ad3dc"
+  },
+  {
+    "file": "vinyl_stop.wav",
+    "name": "vinyl_stop",
+    "good_for": "everything winding down, a plan falling apart, a slow stop",
+    "credit": "Slowed from James Scott, Ragtime Betty (1909) (public domain)",
+    "hit": 0.5,
+    "length": 1.45,
+    "fingerprint": "278478-1167fc82abef9ca4"
+  },
+  {
+    "file": "ding.wav",
+    "name": "ding",
+    "good_for": "a point scored, a correct answer, a small good thing",
+    "credit": "bell_ding4 by PWL (CC0), sped up",
+    "hit": 0.02,
+    "length": 1.1,
+    "fingerprint": "211278-6c0997954db61ddc"
+  },
+  {
+    "file": "cash_register.wav",
+    "name": "cash_register",
+    "good_for": "money, a deal, a donation, a sale",
+    "credit": "Made for this app, with sounds by PWL and Spring Spring (CC0)",
+    "hit": 0.06,
+    "length": 1.2,
+    "fingerprint": "230478-cc47c8f791affe97"
+  },
+  {
+    "file": "crickets.wav",
+    "name": "crickets",
+    "good_for": "nobody laughed, an awkward silence, a joke that did not land",
+    "credit": "Wolfgang_ (CC0)",
+    "hit": 2.16,
+    "length": 4.0,
+    "fingerprint": "768078-44e366c894d6a885"
+  },
+  {
+    "file": "heartbeat.wav",
+    "name": "heartbeat",
+    "good_for": "tension, fear, waiting for something to happen",
+    "credit": "heartbeat_slow by bart (CC0), processed",
+    "hit": 1.62,
+    "length": 2.769,
+    "fingerprint": "531770-32be17c41466ccb7"
+  },
+  {
+    "file": "sting_organ.wav",
+    "name": "sting_organ",
+    "good_for": "a dramatic warning, doom, a villain, a very serious moment",
+    "credit": "Bach, Toccata and Fugue BWV 565, played by Ashtar Moira (public domain)",
+    "hit": 3.04,
+    "length": 4.7,
+    "fingerprint": "902478-106b5c5b0b8e6eb7"
+  },
+  {
+    "file": "sting_dun_dun_dun.wav",
+    "name": "sting_dun_dun_dun",
+    "good_for": "a shocking discovery, a bad turn, dramatic doom",
+    "credit": "Made for this app",
+    "hit": 0.64,
+    "length": 3.3,
+    "fingerprint": "633678-60dd1477f4d8b168"
+  },
+  {
+    "file": "bed_light_ragtime.wav",
+    "name": "bed_light_ragtime",
+    "good_for": "light funny music under talking, a comic scene, a calm joke",
+    "credit": "James Scott, Ragtime Betty (1909), recording by Gnissah (public domain)",
+    "hit": 0.0,
+    "length": 47.5,
+    "fingerprint": "9120078-f5baa49e6fb01e82"
+  },
+  {
+    "file": "bed_solemn_funeral.wav",
+    "name": "bed_solemn_funeral",
+    "good_for": "solemn music, a sad or mock serious moment, a funeral",
+    "credit": "Chopin, Funeral March, from Musopen (CC0)",
+    "hit": 0.0,
+    "length": 50.0,
+    "fingerprint": "9600078-e8cc8e60811658e6"
+  },
+  {
+    "file": "scream_fall.wav",
+    "name": "scream_fall",
+    "good_for": "someone falling, a crash coming, a plane going down",
+    "credit": "Wilhelm scream (1951), slowed (CC0)",
+    "hit": 0.1,
+    "length": 1.885,
+    "fingerprint": "362000-e48a821491cfabd8"
+  },
+  {
+    "file": "sad_trombone.wav",
+    "name": "sad_trombone",
+    "good_for": "failure, a letdown, a joke at the speaker's cost",
+    "credit": "Made for this app",
+    "hit": 2.06,
+    "length": 3.4,
+    "fingerprint": "652878-d4e41009487a9c4e"
+  },
+  {
+    "file": "seatbelt_chime.wav",
+    "name": "seatbelt_chime",
+    "good_for": "a plane or a flight, a notice, an announcement",
+    "credit": "Made for this app",
+    "hit": 0.56,
+    "length": 2.15,
+    "fingerprint": "412878-9eab2da27115fa62"
+  },
+  {
+    "file": "cockpit_alarm.wav",
+    "name": "cockpit_alarm",
+    "good_for": "alarm, danger, something wrong, emergency",
+    "credit": "Made for this app",
+    "hit": 1.58,
+    "length": 1.76,
+    "fingerprint": "337998-4c466f85fa6ebdb3"
+  },
+  {
+    "file": "drum_roll_hit.wav",
+    "name": "drum_roll_hit",
+    "good_for": "building up to a punchline, a reveal, suspense and then a hit",
+    "credit": "Made for this app",
+    "hit": 2.0,
+    "length": 3.9,
+    "fingerprint": "748878-d6caf981e66dd4c0"
+  },
+  {
+    "file": "ba_dum_tss.wav",
+    "name": "ba_dum_tss",
+    "good_for": "a joke just landed, a pun, a punchline",
+    "credit": "Made for this app",
+    "hit": 0.14,
+    "length": 2.11,
+    "fingerprint": "405198-c6411016c147ff47"
+  },
+  {
+    "file": "riser.wav",
+    "name": "riser",
+    "good_for": "rising tension before something happens, a build up",
+    "credit": "Made for this app",
+    "hit": 2.76,
+    "length": 3.0,
+    "fingerprint": "576078-f97953426047e34f"
+  }
+]

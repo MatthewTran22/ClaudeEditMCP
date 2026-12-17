@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 pub struct Receipt {
     /// Seconds since 1970.
     pub time: u64,
+    /// Which connection sent it.
+    #[serde(default)]
+    pub who: String,
     pub script: String,
     pub outcome: Outcome,
     /// The step it made, if any.
@@ -17,6 +20,9 @@ pub struct Receipt {
     /// Seconds of the timelines it changed.
     pub seconds_changed: f64,
     pub seconds_exported: f64,
+    /// Finished videos it started.
+    #[serde(default)]
+    pub videos: u32,
     /// Length of the answer in characters, to watch the cost in tokens.
     pub answer_length: usize,
 }

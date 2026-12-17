@@ -13,4 +13,5 @@ gloo-net = { version = "0.6", features = ["http", "websocket", "json"] }
 gloo-timers = { version = "0.3", features = ["futures"] }
 futures-util = { version = "0.3", default-features = false }
 serde_json.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "Location", "Blob", "File", "FileList", "DataTransfer", "DataTransferItemList", "DataTransferItem", "DragEvent", "ClipboardEvent", "HtmlInputElement"] }
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "Location", "Blob", "File", "FileList", "DataTransfer", "DataTransferItemList", "DataTransferItem", "DragEvent", "ClipboardEvent", "HtmlInputElement", "Event", "EventTarget", "DataTransferItem", "DataTransferItemList", "ClipboardEvent"] }

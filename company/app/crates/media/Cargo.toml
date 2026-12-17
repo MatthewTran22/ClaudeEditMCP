@@ -11,3 +11,10 @@ editor-messages.workspace = true
 editor-desk.workspace = true
 editor-playback.workspace = true
 serde_json.workspace = true
+serde.workspace = true
+png = "0.18"
+tiny-skia = "0.12"
+fs4 = "1"
+
+[dev-dependencies]
+tokio.workspace = true

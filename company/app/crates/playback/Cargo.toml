@@ -8,4 +8,7 @@ description = "Finished sound and drawn words, the same for the preview and the 
 [dependencies]
 editor-core.workspace = true
 editor-messages.workspace = true
+fontdb = "0.24"
 png = "0.18"
+tiny-skia = "0.12"
+ttf-parser = "0.25.1"

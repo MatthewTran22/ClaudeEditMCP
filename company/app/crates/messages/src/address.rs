@@ -47,7 +47,15 @@ pub const WAVE_LEVELS: u32 = 7;
 /// The finished sound of a timeline: 48 kHz stereo, 32 bit floats, little endian. `version` is the
 /// version of the project, so that the page never plays sound from before an edit.
 pub fn sound(timeline: TimelineId, version: u64, from: Frames, samples: u32) -> String {
-    format!("/sound/{}?version={version}&from={}&samples={samples}", timeline.0, from.0)
+    format!(
+        "/sound/{}?version={version}&from={}&samples={samples}",
+        timeline.0, from.0
+    )
 }
 
 pub const SAMPLE_RATE: u32 = 48_000;
+
+/// A finished video, in parts like `original`. Only files that an export of this project made are served.
+pub fn finished(id: u32) -> String {
+    format!("/finished/{id}")
+}

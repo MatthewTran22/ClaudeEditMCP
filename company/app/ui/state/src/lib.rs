@@ -6,5 +6,5 @@ mod editor;
 mod files;
 
 pub use connection::ask;
-pub use editor::{Editor, Marks, Selection, SourceView, Tab, View, editor, start};
-pub use files::{DropSpot, upload};
+pub use editor::{Editor, Marks, Selection, SourceView, Tab, View, editor, recall, start};
+pub use files::{DropSpot, add_files, upload};

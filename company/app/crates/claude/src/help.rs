@@ -1,0 +1,140 @@
+//! `search`: short help, read only. At most three entries, under 400 tokens.
+
+pub const EXECUTE: &str = include_str!("execute.txt");
+pub const SEARCH: &str = "Look up how to do something with execute, with an example. Read only. Not needed for simple jobs.";
+
+/// (words to match, text)
+const TOPICS: &[(&str, &str)] = &[
+    (
+        "moment add many order highlight cut together story",
+        "t.add(m, {from:\"first words\", to:\"last words\", near:\"1:12:40\"}) puts a moment at the end. Call it for each moment, in the order of the story: const parts = [...]; parts.map(p => t.add(m, p)). {after:\"c3\"} puts it after a clip, {first:true} at the start. Cuts land between words by themselves, with air before and after. Read the answer's warn: it says when a moment starts or ends inside a sentence.",
+    ),
+    (
+        "pause pauses silence shorten breath choppy natural",
+        "t.add(m, {..., pauses:\"gentle\"}) shortens the pauses of the pieces it adds, and t.shorten_pauses(clips, \"medium\") does it later on clips you name (leave clips out for all). The same rule as the window: strength gentle, medium or strong, never inside a sentence, a breath is left, and cuts land on the quietest 10 ms. The answer says how many were cut and how many were kept.",
+    ),
+    (
+        "leave out remove words cut trim split delete bin restore",
+        "leave_out:[\"words\", {from:\"a\", to:\"b\"}] in t.add takes words out of a moment. t.cut(\"words\", {why}) cuts words from the edit. t.trim(c, {start, end}) moves the edges, in seconds of the footage. t.remove(c) switches a clip off, t.remove(\"t2\") puts an edit in the bin; restore(\"t2\") brings an edit back. Nothing is deleted for good.",
+    ),
+    (
+        "zoom push snap face punch",
+        "t.zoom({at:\"wait\", until:\"we are fine\", amount:1.4, aim:[0.5,0.35], arrive:0}). arrive 0 snaps, 0.5 to 3 pushes in slowly. box:[l,t,r,b] zooms to a box, parts of the frame. ease: soft, straight, overshoot. Over 1.7x looks soft on small video. You cannot find a face: look at a still with look() and give the point.",
+    ),
+    (
+        "text label title words on screen caption",
+        "t.text(\"He soared too high\", {at:\"soared\", for:2.5, y:0.2, enter:\"pop\", leave:\"fade\"}). Ways in and out: fade, pop, up, down, left, right, shake. colour:\"#ffcc00\", background:\"#000000\", size:0.09. Under 1.5 s is too short to read. Use cards only when the joke needs them.",
+    ),
+    (
+        "sound effect music hit volume talk library",
+        "sounds(\"stop awkward\") lists the app's sounds with when the hit comes. t.sound(\"record_scratch\", {at:\"wait\", volume:80, talk:40}) starts it early so the hit lands on the word; talk is how loud the talking stays. t.music(m, {volume:30, under_talk:40}) is a bed for the whole edit. Your own files: use their ids.",
+    ),
+    (
+        "picture image video overlay place on top card",
+        "t.place(m, {at:\"words\", for:3, x:0.8, y:0.25, width:0.3, enter:\"slide_left\"}) puts a picture, gif or second video on top. Sound of a video on top is off unless volume is set.",
+    ),
+    (
+        "captions subtitles burnt words on picture cover hide",
+        "t.captions({on:true, look:\"clean|bold|highlight\", words:4}). If the video already shows words, t.cover({at, for, box:[0,0.8,1,1]}) hides them (a blurred box) and then use captions of your own. fix_words(m, \"Vidal\", \"Vedal\") corrects a name everywhere. t.hide_words(\"words\") removes words from the captions.",
+    ),
+    (
+        "freeze speed slow fast fade black grey flash shake",
+        "t.freeze(c, at, {for:1.5}) holds a frame. t.speed(c, 0.5) is half speed, 2 is double. t.fade(c, {in:0.2, out:0.3}). t.black({at, for}), t.grey({at, for}) go black or black and white. t.flash({at}) and t.shake({at, for:0.4}) are short. Use them rarely, and only where they earn it.",
+    ),
+    (
+        "jump cut reframe same framing hide join",
+        "Two pieces of one shot that meet look like a mistake. t.reframe(clips, {scale:1.25, alternate:true}) alternates wide and a little closer. t.sound_early(c, 0.2) lets the sound lead the picture. Or put a zoom, a flash or a picture over the join.",
+    ),
+    (
+        "check warnings review verify heard",
+        "t.check() gives the length, what will be heard (\"/\" is a cut), and warnings: a cut inside a sentence, a jump cut in the same framing, choppy runs, labels too short, sounds that cover speech. {pictures:true} adds pictures at the joins. It cannot tell how a line was delivered.",
+    ),
+    (
+        "export finish video job wait render",
+        "t.export({name:\"Best of\"}) makes the video after the script is saved and waits up to 200 s. A slower video goes on, and the answer names it: j7. Next script: wait_for(\"j7\"). Videos per hour and low disk are limited; the answer says when.",
+    ),
+    (
+        "words search read find outline stream long",
+        "outline(m) first: a line per 2 minutes. Then words(m, from, to) on the stretches that matter, and find(m, \"phrase\", {near}). Words carry no speaker or tone: viewer chat and the streamer run together. Names may be misheard: fix_words(m, heard, text).",
+    ),
+    (
+        "undo person hand changed left alone history",
+        "One script is one undo step. What the person set by hand is left alone, and the answer says so; only person_asked(true) at the top of a script changes it, when the person asked in chat. history() lists the last steps. You cannot undo the person's steps.",
+    ),
+    (
+        "time at until near which words twice",
+        "at and until: words said on the edit (\"pull up\"), seconds on the edit (12.5 or \"0:12\"), or {clip:\"c3\", at:3723.4} in the footage. If words are said twice the error lists the times: add near:seconds or which:2. In t.add, near is a time in the file.",
+    ),
+    (
+        "shape tall vertical square settings fit",
+        "timeline(\"Clip\", {shape:\"tall_fit\"}): wide, tall (fills, sides lost), tall_fit (whole picture over a blurred copy), square, portrait. t.settings({volume:90, fit:\"whole\"}).",
+    ),
+];
+
+pub fn search(query: &str) -> String {
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|w| {
+            w.to_lowercase()
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_string()
+        })
+        .filter(|w| w.len() > 2)
+        .collect();
+    let mut scored: Vec<(usize, &str)> = TOPICS
+        .iter()
+        .map(|(keys, text)| {
+            (
+                words
+                    .iter()
+                    .filter(|w| {
+                        keys.split(' ')
+                            .any(|k| k.starts_with(w.as_str()) || w.starts_with(k))
+                    })
+                    .count(),
+                *text,
+            )
+        })
+        .filter(|(n, _)| *n > 0)
+        .collect();
+    scored.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    if scored.is_empty() {
+        return "Nothing matches. Try one word: moment, pause, zoom, text, sound, picture, captions, speed, jump cut, check, export, words, undo, time, shape.".into();
+    }
+    // About 400 tokens, whatever the entries are.
+    let mut out = String::new();
+    for (_, text) in scored.into_iter().take(3) {
+        if out.len() + text.len() > 1600 {
+            break;
+        }
+        out.push_str(text);
+        out.push_str("\n\n");
+    }
+    out.trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answers_are_short() {
+        for query in [
+            "zoom",
+            "sound music volume",
+            "captions words",
+            "pause cut moment",
+            "x",
+        ] {
+            assert!(search(query).len() <= 1600, "{query}");
+        }
+        assert!(search("zoom to a face").contains("t.zoom"));
+    }
+
+    #[test]
+    fn the_description_is_about_550_tokens() {
+        // Four letters to a token is the usual guess.
+        let tokens = EXECUTE.len() / 4;
+        assert!((400..=800).contains(&tokens), "{tokens}");
+    }
+}

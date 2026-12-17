@@ -6,7 +6,10 @@ fn desk(folder: &std::path::Path) -> Result<Desk, Refused> {
 }
 
 fn new_edit(name: &str) -> [Command; 1] {
-    [Command::NewTimeline { name: name.into(), shape: Some(Shape::Tall) }]
+    [Command::NewTimeline {
+        name: name.into(),
+        shape: Some(Shape::Tall),
+    }]
 }
 
 #[test]
@@ -50,7 +53,10 @@ fn a_draft_is_refused_when_the_person_was_faster() {
     let desk = desk(&folder).unwrap();
     let draft = desk.draft();
     desk.edit("New edit", &new_edit("by hand")).unwrap();
-    assert!(desk.commit(draft, "Claude", Default::default()).is_err_and(|e| e.code == "moved_on"));
+    assert!(
+        desk.commit(draft, "Claude", Default::default())
+            .is_err_and(|e| e.code == "moved_on")
+    );
     drop(desk);
     std::fs::remove_dir_all(&folder).unwrap();
 }

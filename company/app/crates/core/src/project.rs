@@ -11,18 +11,28 @@ use crate::time::{Frames, Rate, Ticks};
 
 // ---- Names. One counter per project hands them out, and a number is never used twice. ----
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct MediaId(pub u32); // shown to Claude as m3
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct TimelineId(pub u32); // t4
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct ClipId(pub u32); // c17
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct ItemId(pub u32); // i52
 
 /// Names one spoken word by when it starts in the file, in hundredths of a second. Its place in the
 /// list would not do: that changes whenever an earlier part of the file is heard later.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct WordKey(pub u32);
 
 // ---- The project ----
@@ -63,11 +73,26 @@ pub struct Media {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum MediaKind {
     /// Width and height are as shown, after any turn the phone stored in the file.
-    Video { length: Ticks, rate: Rate, width: u32, height: u32, has_sound: bool },
-    Image { width: u32, height: u32 },
+    Video {
+        length: Ticks,
+        rate: Rate,
+        width: u32,
+        height: u32,
+        has_sound: bool,
+    },
+    Image {
+        width: u32,
+        height: u32,
+    },
     /// An animated gif. It repeats for as long as it is shown.
-    Loop { length: Ticks, width: u32, height: u32 },
-    Sound { length: Ticks },
+    Loop {
+        length: Ticks,
+        width: u32,
+        height: u32,
+    },
+    Sound {
+        length: Ticks,
+    },
 }
 
 /// The words from `first` to `last` are shown as `text`, sharing the same stretch of time.
@@ -171,7 +196,10 @@ pub struct Clip {
 pub enum Source {
     Media(MediaId),
     /// A freeze frame: one moment of a video, held like a picture.
-    Freeze { media: MediaId, at: Ticks },
+    Freeze {
+        media: MediaId,
+        at: Ticks,
+    },
     /// Black and silent.
     Gap,
 }
@@ -268,8 +296,22 @@ pub enum End {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum What {
     /// An image, a gif or a second video.
-    Picture { media: MediaId, from: Ticks, place: Place, crop: Crop, volume: u16, enter: Motion, leave: Motion },
-    Text { text: String, look: TextLook, place: Place, enter: Motion, leave: Motion },
+    Picture {
+        media: MediaId,
+        from: Ticks,
+        place: Place,
+        crop: Crop,
+        volume: u16,
+        enter: Motion,
+        leave: Motion,
+    },
+    Text {
+        text: String,
+        look: TextLook,
+        place: Place,
+        enter: Motion,
+        leave: Motion,
+    },
     Sound {
         media: MediaId,
         from: Ticks,
@@ -283,15 +325,32 @@ pub enum What {
     },
     /// Grows to `amount` around a point in the frame, holds, and goes back. Long `arrive`: a push in.
     /// Zero: a snap.
-    Zoom { amount: f32, x: f32, y: f32, arrive: Frames, leave: Frames, ease: Ease },
-    Flash { strength: f32 },
-    Shake { strength: f32 },
+    Zoom {
+        amount: f32,
+        x: f32,
+        y: f32,
+        arrive: Frames,
+        leave: Frames,
+        ease: Ease,
+    },
+    Flash {
+        strength: f32,
+    },
+    Shake {
+        strength: f32,
+    },
     /// Goes to black and back, while sound and words go on.
-    Black { arrive: Frames, leave: Frames },
+    Black {
+        arrive: Frames,
+        leave: Frames,
+    },
     /// Black and white.
     Grey,
     /// Blurs a box of the main picture, for words already on the video. `height` is a part of the frame.
-    Cover { place: Place, height: f32 },
+    Cover {
+        place: Place,
+        height: f32,
+    },
 }
 
 /// Parts of the frame, not pixels, so it survives a change of shape. `x` and `y` are the centre.
@@ -355,37 +414,68 @@ pub struct TextLook {
 
 impl Default for LaneSettings {
     fn default() -> Self {
-        LaneSettings { volume: 100, muted: false, hidden: false, locked: false }
+        LaneSettings {
+            volume: 100,
+            muted: false,
+            hidden: false,
+            locked: false,
+        }
     }
 }
 
 impl Default for Framing {
     fn default() -> Self {
-        Framing { scale: 1.0, x: 0.5, y: 0.5 }
+        Framing {
+            scale: 1.0,
+            x: 0.5,
+            y: 0.5,
+        }
     }
 }
 
 impl Default for Place {
     fn default() -> Self {
-        Place { x: 0.5, y: 0.5, width: 0.5, turn: 0.0, opacity: 1.0 }
+        Place {
+            x: 0.5,
+            y: 0.5,
+            width: 0.5,
+            turn: 0.0,
+            opacity: 1.0,
+        }
     }
 }
 
 impl Default for Motion {
     fn default() -> Self {
-        Motion { kind: MotionKind::None, length: Frames(8) }
+        Motion {
+            kind: MotionKind::None,
+            length: Frames(8),
+        }
     }
 }
 
 impl Default for CaptionStyle {
     fn default() -> Self {
-        CaptionStyle { on: true, look: CaptionLook::Clean, place: CaptionPlace::Low, size_percent: 100, words: 5 }
+        CaptionStyle {
+            on: true,
+            look: CaptionLook::Clean,
+            place: CaptionPlace::Low,
+            size_percent: 100,
+            words: 5,
+        }
     }
 }
 
 impl Default for TextLook {
     fn default() -> Self {
-        TextLook { font: "Segoe UI".into(), bold: true, size: 0.09, colour: "#ffffff".into(), outline: Some("#000000".into()), background: None }
+        TextLook {
+            font: "Segoe UI".into(),
+            bold: true,
+            size: 0.09,
+            colour: "#ffffff".into(),
+            outline: Some("#000000".into()),
+            background: None,
+        }
     }
 }
 
@@ -394,7 +484,14 @@ impl Default for TextLook {
 impl Project {
     pub fn new(name: &str) -> Project {
         let first = Timeline::new(TimelineId(1), "Edit 1");
-        Project { format: 1, name: name.into(), media: Vec::new(), timelines: vec![Arc::new(first)], bin: Vec::new(), next_id: 2 }
+        Project {
+            format: 1,
+            name: name.into(),
+            media: Vec::new(),
+            timelines: vec![Arc::new(first)],
+            bin: Vec::new(),
+            next_id: 2,
+        }
     }
 
     pub fn media(&self, id: MediaId) -> Option<&Media> {
@@ -510,7 +607,9 @@ impl Shape {
         let ratio = width as f32 / height.max(1) as f32;
         let far = |s: &Shape| (s.ratio() / ratio).ln().abs();
         let all = [Shape::Wide, Shape::Tall, Shape::Square, Shape::Portrait];
-        all.into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(Shape::Wide)
+        all.into_iter()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
+            .unwrap_or(Shape::Wide)
     }
 }
 
@@ -518,7 +617,9 @@ impl MediaKind {
     /// None for a still image, which has no length of its own.
     pub fn length(&self) -> Option<Ticks> {
         match self {
-            MediaKind::Video { length, .. } | MediaKind::Loop { length, .. } | MediaKind::Sound { length } => Some(*length),
+            MediaKind::Video { length, .. }
+            | MediaKind::Loop { length, .. }
+            | MediaKind::Sound { length } => Some(*length),
             MediaKind::Image { .. } => None,
         }
     }
@@ -526,13 +627,22 @@ impl MediaKind {
     /// Width and height. None for sound.
     pub fn size(&self) -> Option<(u32, u32)> {
         match self {
-            MediaKind::Video { width, height, .. } | MediaKind::Image { width, height } | MediaKind::Loop { width, height, .. } => Some((*width, *height)),
+            MediaKind::Video { width, height, .. }
+            | MediaKind::Image { width, height }
+            | MediaKind::Loop { width, height, .. } => Some((*width, *height)),
             MediaKind::Sound { .. } => None,
         }
     }
 
     pub fn has_sound(&self) -> bool {
-        matches!(self, MediaKind::Sound { .. } | MediaKind::Video { has_sound: true, .. })
+        matches!(
+            self,
+            MediaKind::Sound { .. }
+                | MediaKind::Video {
+                    has_sound: true,
+                    ..
+                }
+        )
     }
 }
 
@@ -543,7 +653,12 @@ impl What {
             What::Picture { .. } => lane == LaneKind::Overlay,
             What::Text { .. } => lane == LaneKind::Text,
             What::Sound { .. } => matches!(lane, LaneKind::Music | LaneKind::SoundEffects),
-            What::Zoom { .. } | What::Flash { .. } | What::Shake { .. } | What::Black { .. } | What::Grey | What::Cover { .. } => lane == LaneKind::Effects,
+            What::Zoom { .. }
+            | What::Flash { .. }
+            | What::Shake { .. }
+            | What::Black { .. }
+            | What::Grey
+            | What::Cover { .. } => lane == LaneKind::Effects,
         }
     }
 

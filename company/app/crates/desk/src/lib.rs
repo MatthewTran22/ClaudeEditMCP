@@ -12,12 +12,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use editor_core::apply::By;
 use editor_core::change::{Author, Change, Step, compare, play, reversed};
-use editor_core::review::{ReviewRow, RowId, rows};
-use editor_core::{Command, Facts, HeardPart, Library, LibrarySound, Made, MediaId, Project, Refused, Span, Speech, apply, refused};
+use editor_core::review::{REDO_ONE, ReviewRow, RowId, UNDO_ONE, rows};
+use editor_core::{
+    Command, Facts, HeardPart, Library, LibrarySound, Made, MediaId, Project, Refused, Span,
+    Speech, apply, refused,
+};
 use editor_messages::{Event, History, HistoryStep, SaveState};
 use tokio::sync::broadcast;
 
-use files::{LogLine, Saved};
+use files::{LogLine, RUNNING, Saved};
 use save::Saver;
 
 pub type Events = broadcast::Sender<Event>;
@@ -29,9 +32,14 @@ pub struct Desk {
     hand: Condvar,
     events: Events,
     saver: Saver,
+    /// What the last ending of the app lost, if it ended badly. For the page to say once.
+    reopened: Option<String>,
     /// Held for as long as the project is open, so a second copy of the app cannot open it too.
     _folder_lock: std::fs::File,
 }
+
+/// Bin entries older than this may go for good. The person decides before that, and only they can.
+const BIN_DAYS: u64 = 30;
 
 struct Open {
     project: Arc<Project>,
@@ -74,28 +82,66 @@ pub struct Now {
 impl Desk {
     /// Open a project folder, or start a new project if it has none.
     pub fn open(folder: &Path, name: &str, events: Events) -> Result<Desk, Refused> {
-        std::fs::create_dir_all(folder).map_err(|e| refused("cannot_open", format!("Can't use {}: {e}", folder.display())))?;
+        std::fs::create_dir_all(folder).map_err(|e| {
+            refused(
+                "cannot_open",
+                format!("Can't use {}: {e}", folder.display()),
+            )
+        })?;
         let folder_lock = files::lock(folder)?;
         let opened = files::read(folder, name)?;
         let saver = Saver::start(folder, opened.last_line, events.clone())?;
+        let compact = opened.compact;
+        let reopened = opened.bad_ending.as_ref().map(|bad| {
+            let at = opened.steps.iter().rev().find(|s| s.number == opened.now).map_or("the start".to_string(), |s| format!("\"{}\"", s.title));
+            if bad.half_step {
+                format!("The editor did not close properly last time. The last change was still being saved and is lost. The project is as it was after {at}.")
+            } else {
+                "The editor did not close properly last time. Nothing is known to be lost.".to_string()
+            }
+        });
+        // Not being able to write this only means a later bad ending goes unnoticed.
+        let _ = std::fs::write(folder.join(RUNNING), std::process::id().to_string());
         let open = Open {
             project: Arc::new(opened.project),
             library: opened.library,
-            last_number: opened.steps.iter().map(|s| s.number).max().unwrap_or(0).max(opened.now),
+            last_number: opened
+                .steps
+                .iter()
+                .map(|s| s.number)
+                .max()
+                .unwrap_or(0)
+                .max(opened.now),
             steps: opened.steps,
             now: opened.now,
             kept: opened.kept,
             version: 1,
             dragging: false,
         };
-        let desk = Desk { folder: folder.to_path_buf(), open: Mutex::new(open), hand: Condvar::new(), events, saver, _folder_lock: folder_lock };
-        desk.save_whole();
+        let desk = Desk {
+            folder: folder.to_path_buf(),
+            open: Mutex::new(open),
+            hand: Condvar::new(),
+            events,
+            saver,
+            reopened,
+            _folder_lock: folder_lock,
+        };
+        desk.clear_old_bin();
+        if compact {
+            desk.save_whole();
+        }
         Ok(desk)
     }
 
     fn lock(&self) -> MutexGuard<'_, Open> {
         // Edits are made on a copy and swapped in, so the project is whole even if a thread died here.
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Says what was lost when the editor was not closed properly last time. None after a good ending.
+    pub fn reopened(&self) -> Option<String> {
+        self.reopened.clone()
     }
 
     pub fn folder(&self) -> &Path {
@@ -105,7 +151,12 @@ impl Desk {
     /// Cheap: nothing is copied but a few pointers.
     pub fn now(&self) -> Now {
         let open = self.lock();
-        Now { project: open.project.clone(), library: open.library.clone(), version: open.version, step: open.now }
+        Now {
+            project: open.project.clone(),
+            library: open.library.clone(),
+            version: open.version,
+            step: open.now,
+        }
     }
 
     pub fn tell(&self, event: Event) {
@@ -119,9 +170,15 @@ impl Desk {
     pub fn edit(&self, title: &str, commands: &[Command]) -> Result<Done, Refused> {
         self.edit_with(title, |draft| {
             let mut made = Made::default();
-            let by = By { time: seconds_now(), ..By::PERSON };
+            let by = By {
+                time: seconds_now(),
+                ..By::PERSON
+            };
             for command in commands {
-                add(&mut made, apply(&mut draft.project, &draft.library, by, command)?);
+                add(
+                    &mut made,
+                    apply(&mut draft.project, &draft.library, by, command)?,
+                );
             }
             Ok(made)
         })
@@ -129,7 +186,11 @@ impl Desk {
 
     /// The same, for edits whose later commands need names made by earlier ones, such as adding a file
     /// and putting it on Main. `change` runs under the lock, so it must be quick.
-    pub fn edit_with(&self, title: &str, change: impl FnOnce(&mut Draft) -> Result<Made, Refused>) -> Result<Done, Refused> {
+    pub fn edit_with(
+        &self,
+        title: &str,
+        change: impl FnOnce(&mut Draft) -> Result<Made, Refused>,
+    ) -> Result<Done, Refused> {
         let mut open = self.lock();
         let mut draft = open.draft();
         let made = change(&mut draft)?;
@@ -144,11 +205,17 @@ impl Desk {
     /// changed since the draft was taken: run the script again on a new draft.
     pub fn commit(&self, draft: Draft, title: &str, made: Made) -> Result<Done, Refused> {
         if let SaveState::Failed { message } = self.saver.state() {
-            return Err(refused("not_saved", format!("The project cannot be saved, so nothing was changed. {message}")));
+            return Err(refused(
+                "not_saved",
+                format!("The project cannot be saved, so nothing was changed. {message}"),
+            ));
         }
         let mut open = self.lock();
         if open.version != draft.version || open.dragging {
-            return Err(refused("moved_on", "The person changed something meanwhile."));
+            return Err(refused(
+                "moved_on",
+                "The person changed something meanwhile.",
+            ));
         }
         Ok(self.finish(&mut open, draft, Author::Claude, title, made))
     }
@@ -156,10 +223,22 @@ impl Desk {
     fn finish(&self, open: &mut Open, draft: Draft, by: Author, title: &str, made: Made) -> Done {
         let changes = compare(&draft.original, &draft.project);
         if changes.is_empty() {
-            return Done { step: open.now, version: open.version, made };
+            return Done {
+                step: open.now,
+                version: open.version,
+                made,
+            };
         }
         open.last_number += 1;
-        let step = Step { number: open.last_number, on_top_of: open.now, by, title: title.into(), time: seconds_now(), changes, next_id: draft.project.next_id };
+        let step = Step {
+            number: open.last_number,
+            on_top_of: open.now,
+            by,
+            title: title.into(),
+            time: seconds_now(),
+            changes,
+            next_id: draft.project.next_id,
+        };
         let now = open.now;
         open.steps.retain(|s| s.number <= now);
         open.steps.push(step.clone());
@@ -167,24 +246,48 @@ impl Desk {
         open.project = Arc::new(draft.project);
         let changes = step.changes.clone();
         self.saver.line(LogLine::Step(Box::new(step)));
-        if open.steps.len() % 200 == 0 {
+        if open.steps.len().is_multiple_of(200) {
             self.saver.whole(open.to_save());
         }
         self.announce(open, by, title, changes, made.notes.clone());
-        Done { step: open.now, version: open.version, made }
+        Done {
+            step: open.now,
+            version: open.version,
+            made,
+        }
     }
 
-    fn announce(&self, open: &mut Open, by: Author, title: &str, changes: Vec<Change>, notes: Vec<String>) {
+    fn announce(
+        &self,
+        open: &mut Open,
+        by: Author,
+        title: &str,
+        changes: Vec<Change>,
+        notes: Vec<String>,
+    ) {
         open.version += 1;
         let next_id = open.project.next_id;
-        self.tell(Event::Changed { version: open.version, by, title: title.into(), changes, next_id, history: open.history(), notes });
+        self.tell(Event::Changed {
+            version: open.version,
+            by,
+            title: title.into(),
+            changes,
+            next_id,
+            history: open.history(),
+            notes,
+        });
     }
 
     // ---- History ----
 
     pub fn undo(&self) -> Result<(), Refused> {
         let mut open = self.lock();
-        let to = open.steps.iter().rev().find(|s| s.number <= open.now).map(|s| s.on_top_of);
+        let to = open
+            .steps
+            .iter()
+            .rev()
+            .find(|s| s.number <= open.now)
+            .map(|s| s.on_top_of);
         let to = to.ok_or_else(|| refused("nothing_to_undo", "Nothing to undo."))?;
         self.go(&mut open, to);
         Ok(())
@@ -192,7 +295,11 @@ impl Desk {
 
     pub fn redo(&self) -> Result<(), Refused> {
         let mut open = self.lock();
-        let to = open.steps.iter().find(|s| s.number > open.now).map(|s| s.number);
+        let to = open
+            .steps
+            .iter()
+            .find(|s| s.number > open.now)
+            .map(|s| s.number);
         let to = to.ok_or_else(|| refused("nothing_to_redo", "Nothing to redo."))?;
         self.go(&mut open, to);
         Ok(())
@@ -223,12 +330,73 @@ impl Desk {
         self.lock().history()
     }
 
+    /// The step that was in force just before this moment (seconds since 1970). To remember where things
+    /// stood when Claude connected, and put everything back there later.
+    pub fn step_before(&self, time: u64) -> u64 {
+        let open = self.lock();
+        let first = open.steps.first().map_or(open.now, |s| s.on_top_of);
+        open.steps
+            .iter()
+            .rev()
+            .find(|s| s.number <= open.now && s.time < time)
+            .map_or(first, |s| s.number)
+    }
+
+    /// How many steps by Claude and by the person came after a step, among those in force.
+    pub fn steps_since(&self, step: u64) -> (usize, usize) {
+        let open = self.lock();
+        let after = open
+            .steps
+            .iter()
+            .filter(|s| s.number > step && s.number <= open.now);
+        let claude = after.clone().filter(|s| s.by == Author::Claude).count();
+        (claude, after.count() - claude)
+    }
+
+    /// Puts everything back as it was after `step`, in one go: "before this Claude connected". It can be
+    /// redone. The person's own changes after that step go too, so they are only taken with `even_mine`.
+    pub fn put_back_to(&self, step: u64, even_mine: bool) -> Result<(), Refused> {
+        let mut open = self.lock();
+        let oldest = open.steps.first().map_or(open.now, |s| s.on_top_of);
+        if step != oldest && !open.steps.iter().any(|s| s.number == step) {
+            return Err(refused("no_such_step", "That step is no longer there."));
+        }
+        if step >= open.now {
+            return Err(refused(
+                "nothing_to_undo",
+                "Nothing has changed since then.",
+            ));
+        }
+        let mine = open
+            .steps
+            .iter()
+            .filter(|s| s.number > step && s.number <= open.now && s.by == Author::Person)
+            .count();
+        if mine > 0 && !even_mine {
+            let changes = if mine == 1 {
+                "1 change".to_string()
+            } else {
+                format!("{mine} changes")
+            };
+            return Err(refused(
+                "has_your_changes",
+                format!("This also takes back {changes} you made."),
+            ));
+        }
+        self.go(&mut open, step);
+        Ok(())
+    }
+
     // ---- Claude's changes ----
 
     /// The steps in force since "Keep all", and the project, for `review::rows`.
     pub fn review(&self) -> Vec<ReviewRow> {
         let open = self.lock();
-        let (project, library, steps) = (open.project.clone(), open.library.clone(), open.unkept_steps());
+        let (project, library, steps) = (
+            open.project.clone(),
+            open.library.clone(),
+            open.unkept_steps(),
+        );
         drop(open);
         rows(&project, &library, &steps)
     }
@@ -237,7 +405,13 @@ impl Desk {
         let mut open = self.lock();
         open.kept = open.now;
         self.saver.line(LogLine::KeptUpTo(open.kept));
-        self.announce(&mut open, Author::Person, "Keep all", Vec::new(), Vec::new());
+        self.announce(
+            &mut open,
+            Author::Person,
+            "Keep all",
+            Vec::new(),
+            Vec::new(),
+        );
     }
 
     /// The project before Claude's first change since "Keep all", and how many steps of the person's own
@@ -245,13 +419,18 @@ impl Desk {
     fn before_claude(open: &Open) -> Option<(u64, usize)> {
         let steps = open.unkept_steps();
         let first = steps.iter().position(|s| s.by == Author::Claude)?;
-        let mine = steps[first..].iter().filter(|s| s.by == Author::Person).count();
+        let mine = steps[first..]
+            .iter()
+            .filter(|s| s.by == Author::Person)
+            .count();
         Some((steps[first].on_top_of, mine))
     }
 
     pub fn project_before_claude(&self) -> Arc<Project> {
         let open = self.lock();
-        let Some((step, _)) = Self::before_claude(&open) else { return open.project.clone() };
+        let Some((step, _)) = Self::before_claude(&open) else {
+            return open.project.clone();
+        };
         let mut project = open.project.as_ref().clone();
         play(&mut project, &changes_between(&open.steps, open.now, step));
         Arc::new(project)
@@ -259,10 +438,18 @@ impl Desk {
 
     pub fn undo_all_by_claude(&self, even_mine: bool) -> Result<(), Refused> {
         let mut open = self.lock();
-        let (step, mine) = Self::before_claude(&open).ok_or_else(|| refused("nothing_to_undo", "Claude changed nothing."))?;
+        let (step, mine) = Self::before_claude(&open)
+            .ok_or_else(|| refused("nothing_to_undo", "Claude changed nothing."))?;
         if mine > 0 && !even_mine {
-            let changes = if mine == 1 { "1 change".to_string() } else { format!("{mine} changes") };
-            return Err(refused("has_your_changes", format!("This also takes back {changes} you made.")));
+            let changes = if mine == 1 {
+                "1 change".to_string()
+            } else {
+                format!("{mine} changes")
+            };
+            return Err(refused(
+                "has_your_changes",
+                format!("This also takes back {changes} you made."),
+            ));
         }
         self.go(&mut open, step);
         Ok(())
@@ -271,34 +458,124 @@ impl Desk {
     /// Take back one row of Review as a step of its own.
     pub fn undo_change(&self, row: RowId) -> Result<Done, Refused> {
         let change = self.change(row)?;
-        if let Change::Clip { after: Some(after), .. } = &change
-            && after.cut.is_some()
-        {
-            return self.edit("Bring back", &[Command::BringBack { clips: vec![after.id] }]);
+        match &change {
+            // A cut, or a clip that was added: it is switched off, so that it can come back in its place.
+            Change::Clip {
+                after: Some(after),
+                before,
+                ..
+            } if after.cut.is_some() && before.as_ref().is_none_or(|b| b.cut.is_none()) => self
+                .edit(
+                    UNDO_ONE,
+                    &[Command::BringBack {
+                        clips: vec![after.id],
+                    }],
+                ),
+            Change::Clip {
+                before: None,
+                after: Some(after),
+                ..
+            } => self.edit(
+                UNDO_ONE,
+                &[Command::Delete {
+                    clips: vec![after.id],
+                    leave_gap: false,
+                    why: "taken back".into(),
+                }],
+            ),
+            Change::Timeline {
+                before: None,
+                after: Some(_),
+                ..
+            } if self.now().project.timelines.len() < 2 => Err(refused(
+                "last_edit",
+                "This is the only edit. Make another first.",
+            )),
+            _ => self.play_one(change.reversed(), UNDO_ONE),
         }
-        self.play_one(change.reversed(), "Undo one change")
     }
 
     pub fn redo_change(&self, row: RowId) -> Result<Done, Refused> {
         let change = self.change(row)?;
-        if let Change::Clip { timeline, after: Some(after), .. } = &change
-            && let Some(note) = &after.cut
-        {
-            // The piece may have been glued to its neighbours, so look for the clip that has its footage now.
-            let project = self.now().project;
-            let t = project.timeline(*timeline).ok_or_else(changed_since)?;
-            let span = Span { from: after.start, to: after.end(t.rate) };
-            let holds = |c: &&editor_core::Clip| c.is_live() && c.source == after.source && c.start <= span.from && c.end(t.rate) >= span.to;
-            let clip = t.clip(after.id).filter(holds).or_else(|| t.main.iter().find(holds)).ok_or_else(changed_since)?;
-            return self.edit("Cut again", &[Command::Cut { clip: clip.id, spans: vec![span], why: note.why.clone() }]);
+        match &change {
+            Change::Clip {
+                timeline,
+                after: Some(after),
+                before,
+            } if after.cut.is_some() && before.as_ref().is_none_or(|b| b.cut.is_none()) => {
+                let note = after
+                    .cut
+                    .as_ref()
+                    .map(|n| n.why.clone())
+                    .unwrap_or_default();
+                // The piece may have been glued to its neighbours, so look for the clip that has its footage now.
+                let project = self.now().project;
+                let t = project.timeline(*timeline).ok_or_else(changed_since)?;
+                let span = Span {
+                    from: after.start,
+                    to: after.end(t.rate),
+                };
+                let holds = |c: &&editor_core::Clip| {
+                    c.is_live()
+                        && c.source == after.source
+                        && c.start <= span.from
+                        && c.end(t.rate) >= span.to
+                };
+                let clip = t
+                    .clip(after.id)
+                    .filter(holds)
+                    .or_else(|| t.main.iter().find(holds))
+                    .ok_or_else(changed_since)?;
+                self.edit(
+                    REDO_ONE,
+                    &[Command::Cut {
+                        clip: clip.id,
+                        spans: vec![span],
+                        why: note,
+                    }],
+                )
+            }
+            Change::Clip {
+                before: None,
+                after: Some(after),
+                ..
+            } => self.edit(
+                REDO_ONE,
+                &[Command::BringBack {
+                    clips: vec![after.id],
+                }],
+            ),
+            Change::Timeline {
+                before: None,
+                after: Some(made),
+            } => {
+                // Taking a new edit back removed all of it, so what was in it comes back too.
+                let mut all = vec![change.clone()];
+                all.extend(
+                    self.step_changes(row.step)?
+                        .into_iter()
+                        .filter(|c| in_timeline(c, made.id)),
+                );
+                self.play_all(all, REDO_ONE)
+            }
+            _ => self.play_one(change, REDO_ONE),
         }
-        self.play_one(change, "Redo one change")
+    }
+
+    fn step_changes(&self, step: u64) -> Result<Vec<Change>, Refused> {
+        let open = self.lock();
+        let found = open.steps.iter().find(|s| s.number == step);
+        found
+            .map(|s| s.changes.clone())
+            .ok_or_else(|| refused("no_such_change", "That change is no longer there."))
     }
 
     fn change(&self, row: RowId) -> Result<Change, Refused> {
         let open = self.lock();
         let step = open.steps.iter().find(|s| s.number == row.step);
-        step.and_then(|s| s.changes.get(row.change)).cloned().ok_or_else(|| refused("no_such_change", "That change is no longer there."))
+        step.and_then(|s| s.changes.get(row.change))
+            .cloned()
+            .ok_or_else(|| refused("no_such_change", "That change is no longer there."))
     }
 
     /// Only when the thing still looks as it did right after the change.
@@ -306,23 +583,61 @@ impl Desk {
         let mut open = self.lock();
         let mut draft = open.draft();
         let fits = match &change {
-            Change::Item { timeline, before, .. } => {
-                let t = draft.project.timeline(*timeline).ok_or_else(changed_since)?;
+            Change::Item {
+                timeline, before, ..
+            } => {
+                let t = draft
+                    .project
+                    .timeline(*timeline)
+                    .ok_or_else(changed_since)?;
                 let id = before.as_ref().map(|i| i.id);
                 id.is_none_or(|id| t.item(id) == before.as_deref())
             }
-            Change::Clip { timeline, before, .. } => {
-                let t = draft.project.timeline(*timeline).ok_or_else(changed_since)?;
+            Change::Clip {
+                timeline, before, ..
+            } => {
+                let t = draft
+                    .project
+                    .timeline(*timeline)
+                    .ok_or_else(changed_since)?;
                 let id = before.as_ref().map(|c| c.id);
                 id.is_none_or(|id| t.clip(id) == before.as_deref())
             }
-            Change::Timeline { .. } => true,
+            Change::ClipOrder {
+                timeline, before, ..
+            } => {
+                let t = draft
+                    .project
+                    .timeline(*timeline)
+                    .ok_or_else(changed_since)?;
+                t.main.iter().map(|c| c.id).eq(before.iter().copied())
+            }
+            Change::Timeline {
+                before: Some(before),
+                ..
+            } => draft.project.timeline(before.id).is_some(),
+            Change::Timeline {
+                before: None,
+                after: Some(after),
+            } => draft.project.timeline(after.id).is_none(),
             _ => false,
         };
         if !fits {
             return Err(changed_since());
         }
         play(&mut draft.project, &[change]);
+        Ok(self.finish(&mut open, draft, Author::Person, title, Made::default()))
+    }
+
+    /// Several changes that belong together, such as a new edit and what was in it.
+    fn play_all(&self, changes: Vec<Change>, title: &str) -> Result<Done, Refused> {
+        let mut open = self.lock();
+        let mut draft = open.draft();
+        let taken = matches!(changes.first(), Some(Change::Timeline { after: Some(t), .. }) if draft.project.timeline(t.id).is_some());
+        if taken {
+            return Err(changed_since());
+        }
+        play(&mut draft.project, &changes);
         Ok(self.finish(&mut open, draft, Author::Person, title, Made::default()))
     }
 
@@ -342,7 +657,11 @@ impl Desk {
             if left.is_zero() {
                 return false;
             }
-            open = self.hand.wait_timeout(open, left).unwrap_or_else(PoisonError::into_inner).0;
+            open = self
+                .hand
+                .wait_timeout(open, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
         true
     }
@@ -352,7 +671,12 @@ impl Desk {
     /// `loudness` is for the whole file, and is kept when None.
     pub fn heard(&self, media: MediaId, part: HeardPart, loudness: Option<Vec<u8>>) {
         let mut open = self.lock();
-        let mut speech = open.library.speech.get(&media).map(|s| s.as_ref().clone()).unwrap_or_default();
+        let mut speech = open
+            .library
+            .speech
+            .get(&media)
+            .map(|s| s.as_ref().clone())
+            .unwrap_or_default();
         speech.put(&part);
         if let Some(loudness) = loudness {
             speech.loudness = loudness;
@@ -395,34 +719,80 @@ impl Desk {
 
     /// Write the whole project and shorten the log. Call it when the app closes.
     pub fn save_whole(&self) {
-        let saved = self.lock().to_save();
-        self.saver.whole(saved);
+        // Handed over while the lock is held, so that no step slips in between what is written and
+        // the line it claims to hold.
+        let open = self.lock();
+        self.saver.whole(open.to_save());
+    }
+
+    /// Bin entries that are over 30 days old go. A step of its own, so even this can be undone.
+    fn clear_old_bin(&self) {
+        let limit = seconds_now().saturating_sub(BIN_DAYS * 24 * 60 * 60);
+        if !self.lock().project.bin.iter().any(|b| b.time < limit) {
+            return;
+        }
+        // Nothing to do on failure: they are looked at again at the next start.
+        let _ = self.edit_with("Cleared old items from the bin", |draft| {
+            draft.project.bin.retain(|b| b.time >= limit);
+            Ok(Made::default())
+        });
     }
 }
 
 impl Open {
     fn draft(&self) -> Draft {
-        Draft { project: self.project.as_ref().clone(), library: self.library.clone(), version: self.version, original: self.project.clone() }
+        Draft {
+            project: self.project.as_ref().clone(),
+            library: self.library.clone(),
+            version: self.version,
+            original: self.project.clone(),
+        }
     }
 
     fn history(&self) -> History {
-        let steps = self.steps.iter().map(|s| HistoryStep { number: s.number, by: s.by, title: s.title.clone(), time: s.time });
-        History { steps: steps.collect(), now: self.now, kept: self.kept }
+        let steps = self.steps.iter().map(|s| HistoryStep {
+            number: s.number,
+            by: s.by,
+            title: s.title.clone(),
+            time: s.time,
+        });
+        History {
+            steps: steps.collect(),
+            now: self.now,
+            kept: self.kept,
+        }
     }
 
     fn unkept_steps(&self) -> Vec<Step> {
-        self.steps.iter().filter(|s| s.number > self.kept && s.number <= self.now).cloned().collect()
+        self.steps
+            .iter()
+            .filter(|s| s.number > self.kept && s.number <= self.now)
+            .cloned()
+            .collect()
     }
 
     fn to_save(&self) -> Saved {
-        Saved { project: self.project.clone(), now: self.now, kept: self.kept, line: 0 }
+        Saved {
+            project: self.project.clone(),
+            now: self.now,
+            kept: self.kept,
+            line: 0,
+        }
     }
+}
+
+/// Whether a change is about what is in this timeline, not the timeline's settings.
+fn in_timeline(change: &Change, id: editor_core::TimelineId) -> bool {
+    matches!(change, Change::Clip { timeline, .. } | Change::ClipOrder { timeline, .. } | Change::Item { timeline, .. } if *timeline == id)
 }
 
 /// The changes that lead from one step to another, back or forth.
 fn changes_between(steps: &[Step], from: u64, to: u64) -> Vec<Change> {
     if to < from {
-        let undone = steps.iter().rev().filter(|s| s.number <= from && s.number > to);
+        let undone = steps
+            .iter()
+            .rev()
+            .filter(|s| s.number <= from && s.number > to);
         undone.flat_map(|s| reversed(&s.changes)).collect()
     } else {
         let redone = steps.iter().filter(|s| s.number > from && s.number <= to);
@@ -431,7 +801,10 @@ fn changes_between(steps: &[Step], from: u64, to: u64) -> Vec<Change> {
 }
 
 fn changed_since() -> Refused {
-    refused("changed_since", "This was changed again later. Use History to go back.")
+    refused(
+        "changed_since",
+        "This was changed again later. Use History to go back.",
+    )
 }
 
 /// Add up what several commands made.
@@ -445,5 +818,15 @@ pub fn add(all: &mut Made, more: Made) {
 }
 
 pub fn seconds_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        // Everything waiting is written first. Only then is it a good ending.
+        self.saver.finish();
+        let _ = std::fs::remove_file(self.folder.join(RUNNING));
+    }
 }

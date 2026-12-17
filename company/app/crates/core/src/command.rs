@@ -9,70 +9,179 @@ use crate::time::{Frames, Ticks};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Command {
-    RenameProject { name: String },
+    RenameProject {
+        name: String,
+    },
 
     // ---- Media. Claude may not add, move or remove files. ----
     /// The id in `media` is ignored; a new one is given.
-    AddMedia { media: Media },
+    AddMedia {
+        media: Media,
+    },
     /// One of the sounds that come with the app, by name. Claude may do this: no path is involved.
-    AddLibrarySound { name: String },
-    RenameMedia { media: MediaId, name: String },
+    AddLibrarySound {
+        name: String,
+    },
+    RenameMedia {
+        media: MediaId,
+        name: String,
+    },
     /// The file was moved, or another one takes its place.
-    RelinkMedia { media: MediaId, path: String, fingerprint: String, kind: MediaKind },
+    RelinkMedia {
+        media: MediaId,
+        path: String,
+        fingerprint: String,
+        kind: MediaKind,
+    },
     /// Refused while it is in use, unless its clips may go too.
-    RemoveMedia { media: MediaId, with_clips: bool },
+    RemoveMedia {
+        media: MediaId,
+        with_clips: bool,
+    },
     /// Change how a run of words is written. None goes back to what was heard.
-    FixWords { media: MediaId, first: WordKey, last: WordKey, text: Option<String> },
+    FixWords {
+        media: MediaId,
+        first: WordKey,
+        last: WordKey,
+        text: Option<String>,
+    },
     /// The same fix everywhere it was heard, for names: "Vidal" is always "Vedal".
-    FixEverywhere { media: MediaId, heard: String, text: String },
+    FixEverywhere {
+        media: MediaId,
+        heard: String,
+        text: String,
+    },
 
     // ---- Timelines ----
     /// Without a shape, the first video decides.
-    NewTimeline { name: String, shape: Option<Shape> },
-    CopyTimeline { timeline: TimelineId, name: String },
-    RenameTimeline { timeline: TimelineId, name: String },
+    NewTimeline {
+        name: String,
+        shape: Option<Shape>,
+    },
+    CopyTimeline {
+        timeline: TimelineId,
+        name: String,
+    },
+    RenameTimeline {
+        timeline: TimelineId,
+        name: String,
+    },
     /// Moves it to the bin.
-    DeleteTimeline { timeline: TimelineId },
-    RestoreTimeline { timeline: TimelineId },
+    DeleteTimeline {
+        timeline: TimelineId,
+    },
+    RestoreTimeline {
+        timeline: TimelineId,
+    },
     /// Only the person may do this.
     EmptyBin,
     /// Puts it in this place in the row of edits.
-    MoveTimeline { timeline: TimelineId, to: usize },
-    ChangeTimeline { timeline: TimelineId, to: TimelineChange },
-    SetLane { timeline: TimelineId, lane: LaneKind, to: LaneSettings },
+    MoveTimeline {
+        timeline: TimelineId,
+        to: usize,
+    },
+    ChangeTimeline {
+        timeline: TimelineId,
+        to: TimelineChange,
+    },
+    SetLane {
+        timeline: TimelineId,
+        lane: LaneKind,
+        to: LaneSettings,
+    },
 
     // ---- The main lane ----
-    Insert { timeline: TimelineId, pieces: Vec<NewPiece>, at: InsertAt },
-    Split { clip: ClipId, at: Ticks },
+    Insert {
+        timeline: TimelineId,
+        pieces: Vec<NewPiece>,
+        at: InsertAt,
+    },
+    Split {
+        clip: ClipId,
+        at: Ticks,
+    },
     /// Take stretches out of one clip. They stay in the project and can come back.
-    Cut { clip: ClipId, spans: Vec<Span>, why: String },
+    Cut {
+        clip: ClipId,
+        spans: Vec<Span>,
+        why: String,
+    },
     /// Take whole clips out. Main closes up unless a gap is asked for. Deleting a gap closes it.
-    Delete { clips: Vec<ClipId>, leave_gap: bool, why: String },
+    Delete {
+        clips: Vec<ClipId>,
+        leave_gap: bool,
+        why: String,
+    },
     /// Take out everything on Main between two places on the timeline.
-    CutStretch { timeline: TimelineId, from: Frames, to: Frames, leave_gap: bool, why: String },
-    BringBack { clips: Vec<ClipId> },
+    CutStretch {
+        timeline: TimelineId,
+        from: Frames,
+        to: Frames,
+        leave_gap: bool,
+        why: String,
+    },
+    BringBack {
+        clips: Vec<ClipId>,
+    },
     /// `to` is on the clip's own clock: file time for video, time since its start for stills and gaps.
-    Trim { clip: ClipId, edge: Edge, to: Ticks },
+    Trim {
+        clip: ClipId,
+        edge: Edge,
+        to: Ticks,
+    },
     /// None puts them first.
-    Move { clips: Vec<ClipId>, after: Option<ClipId> },
-    Freeze { clip: ClipId, at: Ticks, length: Frames },
-    ChangeClips { clips: Vec<ClipId>, to: ClipChange },
-    EditCaption { clip: ClipId, edit: CaptionEdit },
+    Move {
+        clips: Vec<ClipId>,
+        after: Option<ClipId>,
+    },
+    Freeze {
+        clip: ClipId,
+        at: Ticks,
+        length: Frames,
+    },
+    ChangeClips {
+        clips: Vec<ClipId>,
+        to: ClipChange,
+    },
+    EditCaption {
+        clip: ClipId,
+        edit: CaptionEdit,
+    },
     /// Mutes the clip and puts its sound on the Music lane, still tied to it.
-    DetachSound { clip: ClipId },
+    DetachSound {
+        clip: ClipId,
+    },
     /// No clips means every clip. Only between sentences, and never down to nothing.
-    ShortenPauses { timeline: TimelineId, clips: Vec<ClipId>, strength: Strength },
+    ShortenPauses {
+        timeline: TimelineId,
+        clips: Vec<ClipId>,
+        strength: Strength,
+    },
 
     // ---- The other lanes ----
     /// The id in `item` is ignored; a new one is given.
-    AddItem { timeline: TimelineId, item: Item },
-    ChangeItem { item: Item },
-    RemoveItems { items: Vec<ItemId> },
+    AddItem {
+        timeline: TimelineId,
+        item: Item,
+    },
+    ChangeItem {
+        item: Item,
+    },
+    RemoveItems {
+        items: Vec<ItemId>,
+    },
 
     /// Clips go in on Main at `at`; everything else keeps its distance to the first thing copied.
-    Paste { timeline: TimelineId, at: Frames, what: Clipping },
+    Paste {
+        timeline: TimelineId,
+        at: Frames,
+        what: Clipping,
+    },
     /// Forget that the person set these by hand.
-    LetClaudeChange { clips: Vec<ClipId>, items: Vec<ItemId> },
+    LetClaudeChange {
+        clips: Vec<ClipId>,
+        items: Vec<ItemId>,
+    },
 }
 
 /// Fields left as None stay as they are.

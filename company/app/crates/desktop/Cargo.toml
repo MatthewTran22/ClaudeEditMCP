@@ -15,8 +15,20 @@ editor-messages.workspace = true
 editor-engine.workspace = true
 editor-media.workspace = true
 tokio.workspace = true
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+rfd = { version = "0.18.0", default-features = false }
+clipboard-win = "5"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+serde.workspace = true
+serde_json.workspace = true
+open = "5"
+base64 = "0.22"
 
 [[bin]]
 name = "editor"
 path = "src/bin/editor.rs"
+
+[features]
+# The release program must be built with this: it makes the window use the page it was built with.
+custom-protocol = ["tauri/custom-protocol"]

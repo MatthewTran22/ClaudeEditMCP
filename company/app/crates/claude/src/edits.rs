@@ -1,0 +1,1543 @@
+//! The functions of `t = timeline(...)`: what Claude does to an edit. Each one is a few `Command`s.
+//! Rules about natural cuts are here, so that every way in follows them.
+
+use editor_core::layout::runs_on;
+use editor_core::words::{ShownWord, clock, ends_sentence};
+use editor_core::{
+    Anchor, Clip, ClipChange, ClipId, Command, Crop, Ease, Edge, End, Frames, Framing, InsertAt,
+    Item, ItemId, LaneKind, Layout, Motion, MotionKind, NewPiece, Place, Source, Span, TextLook,
+    Ticks, Timeline, TimelineId, What, lay_out, refused,
+};
+use serde_json::{Value, json};
+
+use crate::host::*;
+
+/// Which of several matches the script means.
+#[derive(Default)]
+pub struct Pick {
+    pub which: Option<usize>,
+    /// A time on the edit, in seconds.
+    pub near: Option<f64>,
+    pub in_clip: Option<ClipId>,
+}
+
+fn pick(o: &Value) -> Res<Pick> {
+    Ok(Pick {
+        which: o.get("which").and_then(Value::as_u64).map(|n| n as usize),
+        near: o
+            .get("near")
+            .map(|n| ticks(n).map(|t| t.seconds()))
+            .transpose()?,
+        in_clip: o.get("in").map(clip_id).transpose()?,
+    })
+}
+
+/// A moment on the edit: which clip shows it, and which moment of the footage.
+#[derive(Clone, Copy, Debug)]
+pub struct Spot {
+    pub clip: ClipId,
+    /// On the clip's own clock.
+    pub at: Ticks,
+    /// Where the words end, when the spot is found by words.
+    pub end: Ticks,
+    pub frame: Frames,
+    pub first_key: editor_core::WordKey,
+    pub last_key: editor_core::WordKey,
+}
+
+impl Spot {
+    fn anchor(&self) -> Anchor {
+        Anchor::Moment {
+            clip: self.clip,
+            at: self.at,
+        }
+    }
+}
+
+fn seconds(o: &Value, key: &str) -> Option<f64> {
+    o.get(key).and_then(Value::as_f64)
+}
+
+fn frames(secs: f64, t: &Timeline) -> Frames {
+    Frames::from_seconds(secs, t.rate)
+}
+
+fn on_clock(t: &Timeline, frame: Frames) -> String {
+    clock(Ticks::from_seconds(frame.seconds(t.rate)))
+}
+
+fn clip_list(v: &Value) -> Res<Vec<ClipId>> {
+    match v {
+        Value::Array(list) => list.iter().map(clip_id).collect(),
+        one => Ok(vec![clip_id(one)?]),
+    }
+}
+
+fn motion(o: &Value, key: &str, t: &Timeline) -> Res<Motion> {
+    let kind = match o.get(key).and_then(Value::as_str).unwrap_or("none") {
+        "none" => MotionKind::None,
+        "fade" => MotionKind::Fade,
+        "pop" => MotionKind::Pop,
+        "left" | "slide_left" => MotionKind::SlideLeft,
+        "right" | "slide_right" => MotionKind::SlideRight,
+        "up" | "slide_up" => MotionKind::SlideUp,
+        "down" | "slide_down" => MotionKind::SlideDown,
+        "shake" => MotionKind::Shake,
+        other => {
+            return Err(bad(format!(
+                "Unknown way in or out \"{other}\". Use none, fade, pop, left, right, up, down or shake."
+            )));
+        }
+    };
+    let length =
+        seconds(o, &format!("{key}_for")).map_or(Frames(8), |s| frames(s, t).max(Frames(1)));
+    Ok(Motion { kind, length })
+}
+
+fn ease(o: &Value) -> Res<Ease> {
+    match o.get("ease").and_then(Value::as_str).unwrap_or("soft") {
+        "soft" => Ok(Ease::Soft),
+        "straight" => Ok(Ease::Straight),
+        "overshoot" => Ok(Ease::Overshoot),
+        other => Err(bad(format!(
+            "Unknown ease \"{other}\". Use soft, straight or overshoot."
+        ))),
+    }
+}
+
+/// A piece shorter than this feels like a stutter, so a pause is kept rather than leave one.
+const SHORTEST_PIECE: f64 = 2.0;
+
+impl Session {
+    pub fn timeline_call(&mut self, method: &str, tid: TimelineId, args: &[Value]) -> Res<Value> {
+        let arg = |n: usize| args.get(n).unwrap_or(&Value::Null);
+        match method {
+            "add" => self.add(tid, media_id(arg(0))?, arg(1)),
+            "cut" => self.cut(tid, arg(0), arg(1)),
+            "shorten_pauses" => {
+                let clips = if arg(0).is_null() {
+                    Vec::new()
+                } else {
+                    clip_list(arg(0))?
+                };
+                let strength = strength_of(arg(1))?;
+                let made = self.apply(Command::ShortenPauses {
+                    timeline: tid,
+                    clips,
+                    strength,
+                })?;
+                // What the rule says it did (how many, how long, what it kept) goes to Claude with the answer.
+                Ok(
+                    json!({ "notes": made.notes, "new_clips": made.clips.iter().map(|c| format!("c{}", c.0)).collect::<Vec<_>>() }),
+                )
+            }
+            "bring_back" => {
+                let clips = clip_list(arg(0))?;
+                self.apply(Command::BringBack { clips })?;
+                Ok(json!("brought back"))
+            }
+            "remove" => self.remove(tid, arg(0)),
+            "move" => self.move_clips(arg(0), arg(1)),
+            "trim" => self.trim(arg(0), arg(1)),
+            "split" => {
+                let (clip, at) = (clip_id(arg(0))?, ticks(arg(1))?);
+                let made = self.apply(Command::Split { clip, at })?;
+                Ok(
+                    json!({ "clips": made.clips.iter().map(|c| format!("c{}", c.0)).collect::<Vec<_>>() }),
+                )
+            }
+            "freeze" => {
+                let t = self.timeline(tid)?;
+                let (clip, at) = (clip_id(arg(0))?, ticks(arg(1))?);
+                let length = frames(seconds(arg(2), "for").unwrap_or(1.0), &t).max(Frames(1));
+                let made = self.apply(Command::Freeze { clip, at, length })?;
+                Ok(json!({ "freeze": made.clips.first().map(|c| format!("c{}", c.0)) }))
+            }
+            "speed" => self.change_clips(
+                arg(0),
+                |c, v| c.speed_percent = Some(percent(v, true)),
+                arg(1),
+            ),
+            "volume" => self.change_clips(
+                arg(0),
+                |c, v| c.volume = Some(percent(v, false).min(200) as u16),
+                arg(1),
+            ),
+            "sound_early" => {
+                let t = self.timeline(tid)?;
+                let early = frames(arg(1).as_f64().unwrap_or(0.2), &t);
+                self.change_clips(
+                    arg(0),
+                    move |c, _| c.sound_early = Some(early),
+                    &Value::Null,
+                )
+            }
+            "fade" => self.fade(tid, arg(0), arg(1)),
+            "reframe" => self.reframe(tid, arg(0), arg(1)),
+            "zoom" => self.zoom(tid, arg(0)),
+            "flash" => self.simple_effect(tid, arg(0), "flash"),
+            "shake" => self.simple_effect(tid, arg(0), "shake"),
+            "black" => self.simple_effect(tid, arg(0), "black"),
+            "grey" => self.simple_effect(tid, arg(0), "grey"),
+            "cover" => self.cover(tid, arg(0)),
+            "text" => self.text(tid, arg(0), arg(1)),
+            "sound" => self.sound(tid, arg(0), arg(1), false),
+            "music" => self.sound(tid, arg(0), arg(1), true),
+            "place" => self.place(tid, media_id(arg(0))?, arg(1)),
+            "captions" | "settings" => {
+                self.change_timeline(tid, arg(0))?;
+                Ok(json!("ok"))
+            }
+            "hide_words" => self.hide_words(tid, arg(0), arg(1)),
+            "check" => self.check(tid, arg(0)),
+            "export" => {
+                let t = self.timeline(tid)?;
+                let name = arg(0)
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&t.name)
+                    .to_string();
+                self.post.push(Post::Export {
+                    timeline: tid,
+                    name,
+                });
+                Ok(json!(
+                    "The video is made after this script is saved. The answer names the job."
+                ))
+            }
+            "clips" => self.clips_text(tid),
+            "items" => self.items_text(tid),
+            "rename" => {
+                self.apply(Command::RenameTimeline {
+                    timeline: tid,
+                    name: arg(0).as_str().unwrap_or("").into(),
+                })?;
+                Ok(json!("ok"))
+            }
+            other => Err(refused(
+                "no_such_command",
+                format!("t.{other} does not exist. Use search to find the right one."),
+            )),
+        }
+    }
+
+    // ---- Finding places on the edit ----
+
+    /// Every place a phrase is said in the clips that show on the edit, in playing order.
+    fn found_on_edit(
+        &mut self,
+        t: &Timeline,
+        layout: &Layout,
+        phrase: &str,
+        only: Option<ClipId>,
+    ) -> Res<Vec<Spot>> {
+        let wanted: Vec<String> = phrase
+            .split_whitespace()
+            .map(editor_core::words::plain)
+            .filter(|w| !w.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Err(bad("Give some words to look for."));
+        }
+        let mut found = Vec::new();
+        for placed in &layout.clips {
+            let clip = &t.main[placed.index];
+            let Source::Media(m) = clip.source else {
+                continue;
+            };
+            if only.is_some_and(|c| c != placed.id) {
+                continue;
+            }
+            let words = self.all_words(m)?;
+            let (a, b) = (
+                words.partition_point(|w| w.start < clip.start),
+                words.partition_point(|w| w.start < clip.end(t.rate)),
+            );
+            for group in words[a..b].windows(wanted.len()) {
+                if group
+                    .iter()
+                    .zip(&wanted)
+                    .all(|(w, want)| editor_core::words::plain(&w.text) == *want)
+                {
+                    let frame =
+                        placed.from + clip.offset_of(group[0].start, t.rate).max(Frames::ZERO);
+                    let (first, last) = (&group[0], &group[group.len() - 1]);
+                    found.push(Spot {
+                        clip: clip.id,
+                        at: first.start,
+                        end: last.end,
+                        frame,
+                        first_key: first.key,
+                        last_key: last.key,
+                    });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// `v` is a time on the edit, words said on it, or `{clip, at}` in the footage of a clip.
+    /// `after`: words are looked for from there on, for `until`.
+    pub fn when(
+        &mut self,
+        tid: TimelineId,
+        v: &Value,
+        pick: &Pick,
+        after: Option<Frames>,
+    ) -> Res<Spot> {
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        let by_time = |frame: Frames| -> Res<Spot> {
+            let (clip, at) = layout.footage_at(&t, frame).ok_or_else(|| {
+                refused(
+                    "nothing_there",
+                    format!(
+                        "There is no footage at {} on this edit, which is {} long.",
+                        on_clock(&t, frame),
+                        on_clock(&t, layout.main_length)
+                    ),
+                )
+            })?;
+            Ok(Spot {
+                clip,
+                at,
+                end: at,
+                frame,
+                first_key: Default::default(),
+                last_key: Default::default(),
+            })
+        };
+        match v {
+            Value::Number(_) => by_time(frames(ticks(v)?.seconds(), &t)),
+            Value::String(text) if looks_like_time(text) => {
+                by_time(frames(ticks(v)?.seconds(), &t))
+            }
+            Value::String(phrase) => {
+                let mut hits = self.found_on_edit(&t, &layout, phrase, pick.in_clip)?;
+                if let Some(from) = after {
+                    hits.retain(|h| h.frame >= from);
+                    hits.truncate(1);
+                }
+                if let Some(near) = pick.near {
+                    hits.sort_by_key(|h| (h.frame.seconds(t.rate) - near).abs() as i64);
+                    hits.truncate(1);
+                }
+                if hits.is_empty() {
+                    return Err(refused(
+                        "words_not_found",
+                        format!(
+                            "\"{phrase}\" is not said in this edit{}. Check with find().",
+                            if after.is_some() {
+                                " after that point"
+                            } else {
+                                ""
+                            }
+                        ),
+                    ));
+                }
+                if let Some(n) = pick.which {
+                    return hits.get(n.saturating_sub(1)).copied().ok_or_else(|| {
+                        refused(
+                            "words_not_found",
+                            format!("\"{phrase}\" is said only {} times.", hits.len()),
+                        )
+                    });
+                }
+                if hits.len() > 1 {
+                    let places: Vec<String> = hits
+                        .iter()
+                        .take(5)
+                        .map(|h| format!("{:.1}s", h.frame.seconds(t.rate)))
+                        .collect();
+                    return Err(refused(
+                        "words_found_twice",
+                        format!(
+                            "\"{phrase}\" is said at {}. Add near: seconds on this edit, or which: 1.",
+                            places.join(", ")
+                        ),
+                    ));
+                }
+                Ok(hits[0])
+            }
+            Value::Object(o) if o.contains_key("clip") => {
+                let clip = clip_id(&o["clip"])?;
+                let c = t.clip(clip).ok_or_else(|| {
+                    refused("no_such_clip", format!("There is no clip c{}.", clip.0))
+                })?;
+                let at = match (o.get("at"), o.get("offset")) {
+                    (Some(at), _) => ticks(at)?,
+                    (None, Some(offset)) => {
+                        c.footage_at(frames(offset.as_f64().unwrap_or(0.0), &t), t.rate)
+                    }
+                    _ => {
+                        return Err(bad(
+                            "{clip, at: seconds in the footage} or {clip, offset: seconds into the clip}.",
+                        ));
+                    }
+                };
+                let frame = layout.frame_of(&t, clip, at).unwrap_or_default();
+                Ok(Spot {
+                    clip,
+                    at,
+                    end: at,
+                    frame,
+                    first_key: Default::default(),
+                    last_key: Default::default(),
+                })
+            }
+            Value::Object(o) if o.contains_key("words") => {
+                let words = o["words"].clone();
+                self.when(
+                    tid,
+                    &words,
+                    &Pick {
+                        which: o.get("which").and_then(Value::as_u64).map(|n| n as usize),
+                        ..Pick {
+                            which: None,
+                            near: pick.near,
+                            in_clip: pick.in_clip,
+                        }
+                    },
+                    after,
+                )
+            }
+            _ => Err(bad(
+                "Say when: words said, seconds on the edit, or {clip: \"c3\", at: seconds}.",
+            )),
+        }
+    }
+
+    /// Where something starts, and how long it lasts: `at`, then `for` seconds or `until`.
+    fn timing(&mut self, tid: TimelineId, o: &Value, default_for: f64) -> Res<(Spot, End)> {
+        let t = self.timeline(tid)?;
+        let p = pick(o)?;
+        let at = o
+            .get("at")
+            .ok_or_else(|| bad("Say when with at: words said, or seconds on the edit."))?;
+        let spot = self.when(tid, at, &p, None)?;
+        let end = match o.get("until") {
+            Some(until) => {
+                let to = self.when(
+                    tid,
+                    until,
+                    &Pick {
+                        which: None,
+                        ..Pick {
+                            which: None,
+                            near: None,
+                            in_clip: p.in_clip,
+                        }
+                    },
+                    Some(spot.frame + Frames(1)),
+                )?;
+                // Words: until the end of the last word. Seconds: exactly there.
+                let anchor = if matches!(until, Value::String(s) if !looks_like_time(s)) {
+                    Anchor::Moment {
+                        clip: to.clip,
+                        at: to.end,
+                    }
+                } else {
+                    to.anchor()
+                };
+                End::At(anchor)
+            }
+            None => End::After(frames(seconds(o, "for").unwrap_or(default_for), &t).max(Frames(1))),
+        };
+        Ok((spot, end))
+    }
+
+    fn put_item(
+        &mut self,
+        tid: TimelineId,
+        lane: LaneKind,
+        what: What,
+        start: Anchor,
+        end: End,
+    ) -> Res<ItemId> {
+        let item = Item {
+            id: ItemId(0),
+            lane,
+            row: 0,
+            start,
+            end,
+            what,
+            by_hand: Vec::new(),
+        };
+        let made = self.apply(Command::AddItem {
+            timeline: tid,
+            item,
+        })?;
+        let id = *made
+            .items
+            .first()
+            .ok_or_else(|| refused("not_made", "It was not added."))?;
+        let t = self.timeline(tid)?;
+        self.seconds_changed += t.item(id).map_or(0.0, |i| item_seconds(&t, i));
+        Ok(id)
+    }
+
+    // ---- Moments on Main ----
+
+    fn add(&mut self, tid: TimelineId, m: editor_core::MediaId, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let media = self.media(m)?.clone();
+        let at = if let Some(c) = o.get("after") {
+            InsertAt::After(clip_id(c)?)
+        } else if o.get("first").and_then(Value::as_bool) == Some(true) {
+            InsertAt::Start
+        } else {
+            InsertAt::End
+        };
+        let before = t.main.len();
+        let span = match media.kind {
+            editor_core::MediaKind::Video { length, .. } => self.moment(m, length, o)?,
+            editor_core::MediaKind::Image { .. } | editor_core::MediaKind::Loop { .. } => Span {
+                from: Ticks::ZERO,
+                to: Ticks::from_seconds(seconds(o, "for").unwrap_or(3.0)),
+            },
+            editor_core::MediaKind::Sound { .. } => {
+                return Err(refused(
+                    "wrong_lane",
+                    format!("{} is a sound. Use t.sound or t.music.", media.name),
+                ));
+            }
+        };
+        let made = self.apply(Command::Insert {
+            timeline: tid,
+            pieces: vec![NewPiece {
+                source: Source::Media(m),
+                span,
+            }],
+            at,
+        })?;
+        let first = *made
+            .clips
+            .first()
+            .ok_or_else(|| refused("not_made", "Nothing was added."))?;
+        let mut warn = self.start_end_warnings(m, span)?;
+        // Leave out words.
+        for what in o
+            .get("leave_out")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let found = self.span_of_words(m, what, span)?;
+            self.cut_in_file(tid, m, found, "left out")?;
+        }
+        // Shorten the pauses with the rule the window uses, on the pieces made here.
+        if let Some(how) = o.get("pauses") {
+            let strength = strength_of(how)?;
+            let t = self.timeline(tid)?;
+            let clips = self.live_pieces(&t, first, before);
+            self.apply(Command::ShortenPauses {
+                timeline: tid,
+                clips,
+                strength,
+            })?;
+        }
+        let t = self.timeline(tid)?;
+        let pieces: Vec<&Clip> = t
+            .main
+            .iter()
+            .filter(|c| self.piece_ids(&t, first, before).contains(&c.id) && c.is_live())
+            .collect();
+        let layout = lay_out(&t);
+        let length: f64 = pieces.iter().map(|c| c.length.seconds(t.rate)).sum();
+        self.seconds_changed += length;
+        for p in &pieces {
+            if p.length.seconds(t.rate) < SHORTEST_PIECE && pieces.len() > 1 {
+                warn.push(format!("c{} is only {:.1}s: a short piece feels choppy. Leave the pause in, or use a longer moment.", p.id.0, p.length.seconds(t.rate)));
+            }
+        }
+        let start_frame = pieces
+            .first()
+            .and_then(|p| layout.clip(p.id))
+            .map_or(Frames::ZERO, |p| p.from);
+        let heard = self.heard_in(m, span).unwrap_or_default();
+        let mut out = json!({
+            "clips": pieces.iter().map(|c| format!("c{}", c.id.0)).collect::<Vec<_>>(),
+            "at": on_clock(&t, start_frame),
+            "length": format!("{length:.1}s"),
+            "heard": heard,
+        });
+        if !warn.is_empty() {
+            out["warn"] = json!(warn);
+        }
+        Ok(out)
+    }
+
+    /// Every clip that `add` made, switched off or not: from the first one, as many as the edit has grown by.
+    fn piece_ids(&self, t: &Timeline, first: ClipId, before: usize) -> Vec<ClipId> {
+        let from = t.main.iter().position(|c| c.id == first).unwrap_or(0);
+        let count = t.main.len().saturating_sub(before);
+        t.main[from..(from + count).min(t.main.len())]
+            .iter()
+            .map(|c| c.id)
+            .collect()
+    }
+
+    fn live_pieces(&self, t: &Timeline, first: ClipId, before: usize) -> Vec<ClipId> {
+        let all = self.piece_ids(t, first, before);
+        t.main
+            .iter()
+            .filter(|c| c.is_live() && all.contains(&c.id))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// The stretch of the file for `add`: words or times for `from` and `to`, moved to word edges.
+    fn moment(&mut self, m: editor_core::MediaId, length: Ticks, o: &Value) -> Res<Span> {
+        let (from, to) = (o.get("from"), o.get("to"));
+        let (Some(from), Some(to)) = (from, to) else {
+            return Err(bad(
+                "t.add(m, {from, to}): say where the moment starts and ends, by the words said or by time.",
+            ));
+        };
+        let near = o.get("near").map(ticks).transpose()?;
+        let by_words = |v: &Value| matches!(v, Value::String(s) if !looks_like_time(s));
+        // With near, only the part around it must be written down. Without it, everything.
+        match near {
+            Some(n) => self.need_words(
+                m,
+                (n - Ticks::from_seconds(300.0)).max(Ticks::ZERO),
+                (n + Ticks::from_seconds(300.0)).min(length),
+            )?,
+            None if by_words(from) || by_words(to) => self.need_words(m, Ticks::ZERO, length)?,
+            None => {}
+        }
+        let words = self.all_words(m)?;
+        // The start: where the first word is heard, and the quiet place before it where the cut goes.
+        let (heard_from, start) = if by_words(from) {
+            let phrase = from.as_str().unwrap_or("");
+            let mut hits = self.find_hits(m, phrase)?;
+            if hits.is_empty() {
+                return Err(refused(
+                    "words_not_found",
+                    format!("\"{phrase}\" is not said in this file. Check with find(m, ...)."),
+                ));
+            }
+            if let Some(n) = near {
+                hits.sort_by_key(|h| (h.from.0 - n.0).abs());
+            } else if hits.len() > 1 && o.get("which").is_none() {
+                let places: Vec<String> = hits.iter().take(5).map(|h| clock(h.from)).collect();
+                return Err(refused(
+                    "words_found_twice",
+                    format!(
+                        "\"{phrase}\" is said at {}. Add near: \"{}\".",
+                        places.join(", "),
+                        places[0]
+                    ),
+                ));
+            }
+            let pick = o
+                .get("which")
+                .and_then(Value::as_u64)
+                .map_or(0, |n| n.saturating_sub(1) as usize);
+            let hit = hits
+                .get(pick)
+                .ok_or_else(|| bad("which is more than the times it is said."))?;
+            (hit.from, self.cut_start(m, Some(hit.first), hit.from))
+        } else {
+            let t = ticks(from)?;
+            // Never start inside a word: start where the word begins, in the quiet before it.
+            let inside = words.iter().find(|w| w.start <= t && t < w.end);
+            (
+                inside.map_or(t, |w| w.start),
+                self.cut_start(m, inside.map(|w| w.key), t),
+            )
+        };
+        let end = if by_words(to) {
+            let phrase = to.as_str().unwrap_or("");
+            let hits = self.find_hits(m, phrase)?;
+            let hit = hits.iter().find(|h| h.from >= heard_from).ok_or_else(|| {
+                refused(
+                    "words_not_found",
+                    format!("\"{phrase}\" is not said after the start. Check with find(m, ...)."),
+                )
+            })?;
+            self.cut_end(m, Some(hit.last), hit.to)
+        } else {
+            let t = ticks(to)?;
+            let inside = words.iter().find(|w| w.start < t && t <= w.end);
+            self.cut_end(m, inside.map(|w| w.key), t)
+        };
+        let (start, end) = (start.max(Ticks::ZERO), end.min(length));
+        if end <= start {
+            return Err(bad("The moment ends before it starts."));
+        }
+        Ok(Span {
+            from: start,
+            to: end,
+        })
+    }
+
+    /// Where a piece that starts at a word begins: the quiet place before it, found in the sound by core.
+    /// Without a word (a time between words), the time itself.
+    fn cut_start(
+        &self,
+        m: editor_core::MediaId,
+        key: Option<editor_core::WordKey>,
+        otherwise: Ticks,
+    ) -> Ticks {
+        let Some(speech) = self.speech(m) else {
+            return otherwise;
+        };
+        match key.and_then(|k| editor_core::words::word_index(&speech, k)) {
+            Some(i) => editor_core::words::cut_before(&speech, i),
+            None => otherwise,
+        }
+    }
+
+    fn cut_end(
+        &self,
+        m: editor_core::MediaId,
+        key: Option<editor_core::WordKey>,
+        otherwise: Ticks,
+    ) -> Ticks {
+        let Some(speech) = self.speech(m) else {
+            return otherwise;
+        };
+        match key.and_then(|k| editor_core::words::word_index(&speech, k)) {
+            Some(i) => editor_core::words::cut_after(&speech, i),
+            None => otherwise,
+        }
+    }
+
+    /// "Starts in the middle of a sentence", when a person would hear it as a cut.
+    fn start_end_warnings(&mut self, m: editor_core::MediaId, span: Span) -> Res<Vec<String>> {
+        let words = self.all_words(m)?;
+        let mut warn = Vec::new();
+        let inside: Vec<&ShownWord> = words
+            .iter()
+            .filter(|w| w.start >= span.from && w.end <= span.to)
+            .collect();
+        let before = words.iter().rev().find(|w| w.end <= span.from);
+        if let (Some(first), Some(before)) = (inside.first(), before) {
+            let capital = first
+                .text
+                .chars()
+                .find(|c| c.is_alphabetic())
+                .is_some_and(char::is_uppercase);
+            if !ends_sentence(&before.text) && !capital {
+                warn.push(format!("starts in the middle of a sentence, at \"{}\". Start at the sentence before, or accept it.", first.text));
+            }
+        }
+        if let Some(last) = inside.last().filter(|w| !ends_sentence(&w.text)) {
+            warn.push(format!("ends in the middle of a sentence, after \"{}\". Let the sentence finish, or end on a joke.", last.text));
+        }
+        Ok(warn)
+    }
+
+    fn heard_in(&mut self, m: editor_core::MediaId, span: Span) -> Res<String> {
+        let words = self.all_words(m)?;
+        let part: Vec<&str> = words
+            .iter()
+            .filter(|w| w.start >= span.from && w.end <= span.to)
+            .map(|w| w.text.as_str())
+            .collect();
+        Ok(if part.len() <= 16 {
+            part.join(" ")
+        } else {
+            format!(
+                "{} ... {}",
+                part[..8].join(" "),
+                part[part.len() - 8..].join(" ")
+            )
+        })
+    }
+
+    /// Words, or `{from, to}` words, found inside a stretch of a file, as the stretch to cut out. The
+    /// edges are core's: quiet places in the sound, never inside a word.
+    fn span_of_words(&mut self, m: editor_core::MediaId, what: &Value, inside: Span) -> Res<Span> {
+        let find = |s: &mut Self, phrase: &str| -> Res<Hit> {
+            let hits = s.find_hits(m, phrase)?;
+            hits.into_iter()
+                .find(|h| h.from >= inside.from && h.to <= inside.to)
+                .ok_or_else(|| {
+                    refused(
+                        "words_not_found",
+                        format!("\"{phrase}\" is not said inside this moment."),
+                    )
+                })
+        };
+        let (first, last) = match what {
+            Value::String(phrase) => {
+                let hit = find(self, phrase)?;
+                (hit.first, hit.last)
+            }
+            Value::Object(o) => {
+                let first = find(self, o.get("from").and_then(Value::as_str).unwrap_or(""))?;
+                let last = self.find_hits(m, o.get("to").and_then(Value::as_str).unwrap_or(""))?;
+                let last = last
+                    .into_iter()
+                    .find(|h| h.from >= first.from)
+                    .ok_or_else(|| bad("The end of leave_out is not said after its start."))?;
+                (first.first, last.last)
+            }
+            _ => return Err(bad("leave_out takes words, or {from: words, to: words}.")),
+        };
+        let speech = self
+            .speech(m)
+            .ok_or_else(|| refused("words_not_ready", "The words are not written down yet."))?;
+        editor_core::words::span_of_words(&speech, first, last)
+    }
+
+    /// Cuts out a stretch of the file from whichever live clip of this edit shows it.
+    fn cut_in_file(
+        &mut self,
+        tid: TimelineId,
+        m: editor_core::MediaId,
+        span: Span,
+        why: &str,
+    ) -> Res<()> {
+        let t = self.timeline(tid)?;
+        let rate = t.rate;
+        let holder = t.main.iter().find(|c| {
+            c.is_live() && c.media() == Some(m) && c.start <= span.from && c.end(rate) >= span.to
+        });
+        let Some(holder) = holder else {
+            return Err(refused(
+                "not_on_edit",
+                "That part is not on this edit, so it cannot be cut.",
+            ));
+        };
+        // Core's quiet place may sit a hair outside the piece: the cut stays inside it.
+        let span = Span {
+            from: span.from.max(holder.start),
+            to: span.to.min(holder.end(rate)),
+        };
+        self.apply(Command::Cut {
+            clip: holder.id,
+            spans: vec![span],
+            why: why.into(),
+        })?;
+        Ok(())
+    }
+
+    fn cut(&mut self, tid: TimelineId, what: &Value, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let why = o
+            .get("why")
+            .and_then(Value::as_str)
+            .unwrap_or("cut by Claude")
+            .to_string();
+        let p = pick(o)?;
+        let (from, to) = match what {
+            Value::String(phrase) => (phrase.clone(), phrase.clone()),
+            Value::Object(w) => (
+                w.get("from")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                w.get("to")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            ),
+            _ => {
+                return Err(bad(
+                    "t.cut(\"words\", {why}) or t.cut({from: \"words\", to: \"words\"}).",
+                ));
+            }
+        };
+        if looks_like_time(&from) {
+            let (a, b) = (
+                frames(ticks(&json!(from))?.seconds(), &t),
+                frames(ticks(&json!(to))?.seconds(), &t),
+            );
+            self.apply(Command::CutStretch {
+                timeline: tid,
+                from: a,
+                to: b,
+                leave_gap: false,
+                why,
+            })?;
+            return Ok(json!(format!("cut {:.1}s", (b - a).seconds(t.rate))));
+        }
+        let first = self.when(tid, &json!(from), &p, None)?;
+        let last = if to == from {
+            first
+        } else {
+            self.when(
+                tid,
+                &json!(to),
+                &pick(&json!({ "in": o.get("in") }))?,
+                Some(first.frame),
+            )?
+        };
+        // The edges come from the sound, by core: the quiet place before the first word and after the last.
+        let (first_media, last_media) = (
+            self.clip_media(&t, first.clip),
+            self.clip_media(&t, last.clip),
+        );
+        let from_at = self.cut_start(first_media, Some(first.first_key), first.at);
+        let to_at = self.cut_end(last_media, Some(last.last_key), last.end);
+        if first.clip == last.clip {
+            // The cut stays inside the clip.
+            let rate = t.rate;
+            let (clip_from, clip_to) = t
+                .clip(first.clip)
+                .map_or((from_at, to_at), |c| (c.start, c.end(rate)));
+            let span = Span {
+                from: from_at.max(clip_from),
+                to: to_at.min(clip_to),
+            };
+            self.apply(Command::Cut {
+                clip: first.clip,
+                spans: vec![span],
+                why,
+            })?;
+        } else {
+            let from_frame = (first.frame - frames((first.at - from_at).seconds().max(0.0), &t))
+                .max(Frames::ZERO);
+            let to_frame = last.frame + frames((to_at - last.at).seconds().max(0.0), &t);
+            self.apply(Command::CutStretch {
+                timeline: tid,
+                from: from_frame,
+                to: to_frame,
+                leave_gap: false,
+                why,
+            })?;
+        }
+        let cut = (to_at - from_at).seconds();
+        self.seconds_changed += cut;
+        Ok(json!(format!("cut {cut:.1}s")))
+    }
+
+    fn remove(&mut self, tid: TimelineId, what: &Value) -> Res<Value> {
+        let all: Vec<Value> = match what {
+            Value::Array(list) => list.clone(),
+            one => vec![one.clone()],
+        };
+        let (mut clips, mut items, mut edits) = (Vec::new(), Vec::new(), Vec::new());
+        for v in &all {
+            match v.as_str().and_then(|s| s.chars().next()) {
+                Some('c') => clips.push(clip_id(v)?),
+                Some('i') => items.push(item_id(v)?),
+                Some('t') => edits.push(timeline_id(v)?),
+                _ => {
+                    return Err(bad(
+                        "t.remove takes ids like c5, i7 or t2. Removed things go to the bin or the undo history; nothing is deleted for good.",
+                    ));
+                }
+            }
+        }
+        if !clips.is_empty() {
+            self.apply(Command::Delete {
+                clips,
+                leave_gap: false,
+                why: "removed by Claude".into(),
+            })?;
+        }
+        if !items.is_empty() {
+            self.apply(Command::RemoveItems { items })?;
+        }
+        for timeline in edits {
+            self.apply(Command::DeleteTimeline { timeline })?;
+        }
+        let _ = tid;
+        Ok(json!(
+            "removed. Nothing is deleted for good: the person can bring it back with Undo, in Changes, or from the bin."
+        ))
+    }
+
+    fn move_clips(&mut self, clips: &Value, o: &Value) -> Res<Value> {
+        let clips = clip_list(clips)?;
+        let after = match (o.get("after"), o.get("first").and_then(Value::as_bool)) {
+            (Some(c), _) => Some(clip_id(c)?),
+            (None, Some(true)) => None,
+            _ => {
+                return Err(bad(
+                    "t.move(c, {after: \"c2\"}) or t.move(c, {first: true}).",
+                ));
+            }
+        };
+        self.apply(Command::Move { clips, after })?;
+        Ok(json!("moved"))
+    }
+
+    fn trim(&mut self, clip: &Value, o: &Value) -> Res<Value> {
+        let clip = clip_id(clip)?;
+        for (key, edge) in [("start", Edge::Start), ("end", Edge::End)] {
+            if let Some(to) = o.get(key) {
+                self.apply(Command::Trim {
+                    clip,
+                    edge,
+                    to: ticks(to)?,
+                })?;
+            }
+        }
+        let c = self.draft.project.timeline_with_clip(clip).and_then(|t| {
+            t.clip(clip)
+                .map(|c| (c.start, c.end(t.rate), c.length.seconds(t.rate)))
+        });
+        Ok(c.map_or(json!("trimmed"), |(a, b, len)| json!({ "start": format!("{:.2}", a.seconds()), "end": format!("{:.2}", b.seconds()), "length": format!("{len:.1}s") })))
+    }
+
+    fn change_clips(
+        &mut self,
+        clips: &Value,
+        set: impl Fn(&mut ClipChange, &Value),
+        v: &Value,
+    ) -> Res<Value> {
+        let clips = clip_list(clips)?;
+        let mut to = ClipChange::default();
+        set(&mut to, v);
+        self.apply(Command::ChangeClips { clips, to })?;
+        Ok(json!("ok"))
+    }
+
+    fn fade(&mut self, tid: TimelineId, clips: &Value, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let to = ClipChange {
+            fade_in: seconds(o, "in").map(|s| frames(s, &t)),
+            fade_out: seconds(o, "out").map(|s| frames(s, &t)),
+            ..ClipChange::default()
+        };
+        self.apply(Command::ChangeClips {
+            clips: clip_list(clips)?,
+            to,
+        })?;
+        Ok(json!("ok"))
+    }
+
+    /// Hides the jump between two pieces of one shot: a little closer on every other piece.
+    fn reframe(&mut self, tid: TimelineId, clips: &Value, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let list = if clips.is_null() {
+            t.main
+                .iter()
+                .filter(|c| c.is_live())
+                .map(|c| c.id)
+                .collect()
+        } else {
+            clip_list(clips)?
+        };
+        let scale = seconds(o, "scale").unwrap_or(1.25) as f32;
+        let (x, y) = (
+            seconds(o, "x").unwrap_or(0.5) as f32,
+            seconds(o, "y").unwrap_or(0.5) as f32,
+        );
+        let alternate = o.get("alternate").and_then(Value::as_bool).unwrap_or(false);
+        for (n, clip) in list.iter().enumerate() {
+            let framing = if alternate && n % 2 == 0 {
+                Framing::default()
+            } else {
+                Framing { scale, x, y }
+            };
+            self.apply(Command::ChangeClips {
+                clips: vec![*clip],
+                to: ClipChange {
+                    framing: Some(framing),
+                    ..ClipChange::default()
+                },
+            })?;
+        }
+        Ok(json!(format!("{} clips reframed", list.len())))
+    }
+
+    // ---- Things on top ----
+
+    fn zoom(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let (spot, end) = self.timing(tid, o, 2.0)?;
+        let (mut x, mut y) = (0.5, 0.5);
+        let mut amount = seconds(o, "amount");
+        if let Some(Value::Array(aim)) = o.get("aim") {
+            (x, y) = (
+                aim.first().and_then(Value::as_f64).unwrap_or(0.5),
+                aim.get(1).and_then(Value::as_f64).unwrap_or(0.5),
+            );
+        }
+        if let Some(Value::Array(b)) = o.get("box") {
+            let n: Vec<f64> = b.iter().filter_map(Value::as_f64).collect();
+            if n.len() != 4 || n[2] <= n[0] || n[3] <= n[1] {
+                return Err(bad(
+                    "box is [left, top, right, bottom] as parts of the frame, from 0 to 1.",
+                ));
+            }
+            (x, y) = ((n[0] + n[2]) / 2.0, (n[1] + n[3]) / 2.0);
+            amount = amount.or(Some((1.0 / (n[2] - n[0]).max(n[3] - n[1])).min(3.0)));
+        }
+        let amount = amount.unwrap_or(1.3).clamp(1.01, 4.0);
+        let what = What::Zoom {
+            amount: amount as f32,
+            x: x as f32,
+            y: y as f32,
+            arrive: frames(seconds(o, "arrive").unwrap_or(0.4), &t),
+            leave: frames(seconds(o, "leave").unwrap_or(0.3), &t),
+            ease: ease(o)?,
+        };
+        let id = self.put_item(tid, LaneKind::Effects, what, spot.anchor(), end)?;
+        let mut out = json!({ "item": format!("i{}", id.0) });
+        let width = self
+            .draft
+            .project
+            .media(self.clip_media(&t, spot.clip))
+            .map_or(0, |m| m.kind.size().map_or(0, |s| s.0));
+        if amount > 1.7 && width > 0 && width < 1000 {
+            out["warn"] = json!(format!(
+                "{amount:.1}x on a {width}px wide video will look soft. Keep it under 1.7x."
+            ));
+        }
+        Ok(out)
+    }
+
+    fn clip_media(&self, t: &Timeline, clip: ClipId) -> editor_core::MediaId {
+        t.clip(clip).and_then(Clip::media).unwrap_or_default()
+    }
+
+    /// Flash, shake, black and grey: short effects on the Effects lane.
+    fn simple_effect(&mut self, tid: TimelineId, o: &Value, kind: &str) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let default_for = match kind {
+            "flash" => 0.15,
+            "shake" => 0.4,
+            _ => 1.0,
+        };
+        let (spot, end) = self.timing(tid, o, default_for)?;
+        let strength = seconds(o, "strength").unwrap_or(0.5) as f32;
+        let what = match kind {
+            "flash" => What::Flash { strength },
+            "shake" => What::Shake { strength },
+            "black" => What::Black {
+                arrive: frames(seconds(o, "arrive").unwrap_or(0.2), &t),
+                leave: frames(seconds(o, "leave").unwrap_or(0.2), &t),
+            },
+            _ => What::Grey,
+        };
+        let id = self.put_item(tid, LaneKind::Effects, what, spot.anchor(), end)?;
+        Ok(json!({ "item": format!("i{}", id.0) }))
+    }
+
+    /// Hides words that are already on the picture, by blurring a box.
+    fn cover(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
+        let (spot, end) = self.timing(tid, o, 3.0)?;
+        let b: Vec<f64> = o
+            .get("box")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        let [left, top, right, bottom] = b[..] else {
+            return Err(bad(
+                "t.cover({at, for, box: [left, top, right, bottom]}): parts of the frame, from 0 to 1.",
+            ));
+        };
+        let place = Place {
+            x: ((left + right) / 2.0) as f32,
+            y: ((top + bottom) / 2.0) as f32,
+            width: (right - left) as f32,
+            ..Place::default()
+        };
+        let id = self.put_item(
+            tid,
+            LaneKind::Effects,
+            What::Cover {
+                place,
+                height: (bottom - top) as f32,
+            },
+            spot.anchor(),
+            end,
+        )?;
+        Ok(json!({ "item": format!("i{}", id.0) }))
+    }
+
+    fn text(&mut self, tid: TimelineId, text: &Value, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let text = text.as_str().unwrap_or("").trim().to_string();
+        if text.is_empty() {
+            return Err(bad("t.text(\"words on screen\", {at, for})."));
+        }
+        // A label must stay long enough to be read.
+        let read = (text.split_whitespace().count() as f64 * 0.4 + 0.8).max(1.5);
+        let (spot, end) = self.timing(tid, o, read)?;
+        let mut look = TextLook::default();
+        look.size = seconds(o, "size").unwrap_or(f64::from(look.size)) as f32;
+        if let Some(c) = o.get("colour").or(o.get("color")) {
+            let c = c.as_str().unwrap_or("");
+            check_colour("colour", c)?;
+            look.colour = c.into();
+        }
+        if let Some(b) = o.get("background").filter(|b| !b.is_null()) {
+            let b = b.as_str().unwrap_or("");
+            check_colour("background", b)?;
+            look.background = Some(b.into());
+        }
+        let place = Place {
+            x: seconds(o, "x").unwrap_or(0.5) as f32,
+            y: seconds(o, "y").unwrap_or(0.2) as f32,
+            width: seconds(o, "width").unwrap_or(0.8) as f32,
+            ..Place::default()
+        };
+        let what = What::Text {
+            text,
+            look,
+            place,
+            enter: motion(o, "enter", &t)?,
+            leave: motion(o, "leave", &t)?,
+        };
+        let id = self.put_item(tid, LaneKind::Text, what, spot.anchor(), end)?;
+        let mut out = json!({ "item": format!("i{}", id.0) });
+        if seconds(o, "for").is_some_and(|s| s < 1.5) {
+            out["warn"] = json!("under 1.5 s is too short to read");
+        }
+        Ok(out)
+    }
+
+    /// A sound of the app, or one of the person's files, put so that its hit lands on the moment.
+    fn sound(&mut self, tid: TimelineId, what: &Value, o: &Value, music: bool) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        let name = what.as_str().unwrap_or("");
+        let (media, hit) = if name.starts_with('m') && name[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            (media_id(what)?, Ticks::ZERO)
+        } else if let Some(sound) = self
+            .draft
+            .library
+            .sounds
+            .iter()
+            .find(|s| s.name == name)
+            .cloned()
+        {
+            let made = self.apply(Command::AddLibrarySound { name: name.into() })?;
+            (
+                *made
+                    .media
+                    .first()
+                    .ok_or_else(|| refused("not_made", "The sound was not added."))?,
+                sound.hit,
+            )
+        } else {
+            return Err(refused(
+                "no_such_sound",
+                format!(
+                    "There is no sound \"{name}\". Look with sounds(\"words\"), or use a file id like m4."
+                ),
+            ));
+        };
+        let length = self
+            .media(media)?
+            .kind
+            .length()
+            .unwrap_or(Ticks::from_seconds(1.0));
+        let volume = seconds(o, "volume").unwrap_or(if music { 30.0 } else { 80.0 }) as u16;
+        let talk = seconds(o, "talk").unwrap_or(if music { 100.0 } else { 60.0 }) as u16;
+        let under = seconds(o, "under_talk").unwrap_or(if music { 40.0 } else { 100.0 }) as u16;
+        let sound_length = o
+            .get("for")
+            .and_then(Value::as_f64)
+            .map_or(length - Ticks::ZERO, Ticks::from_seconds);
+        let fade = |key: &str, default: f64| frames(seconds(o, key).unwrap_or(default), &t);
+        let (start, end, lane) = if music && o.get("at").is_none() {
+            let whole = layout.main_length.max(Frames(1));
+            let end = if o.get("for").is_some() {
+                End::After(frames(sound_length.seconds(), &t))
+            } else {
+                End::After(whole)
+            };
+            (Anchor::Timeline(Frames::ZERO), end, LaneKind::Music)
+        } else {
+            let (spot, end) = self.timing(tid, o, sound_length.min(length).seconds())?;
+            let lane = if music {
+                LaneKind::Music
+            } else {
+                LaneKind::SoundEffects
+            };
+            // The hit comes `hit` after the start of the sound, so the sound starts that much earlier.
+            let hit_frames = frames(hit.seconds(), &t);
+            let clip = t
+                .clip(spot.clip)
+                .ok_or_else(|| refused("no_such_clip", "The clip is gone."))?;
+            let offset = clip.offset_of(spot.at, t.rate);
+            let start = if offset >= hit_frames {
+                Anchor::Moment {
+                    clip: spot.clip,
+                    at: clip.footage_at(offset - hit_frames, t.rate),
+                }
+            } else {
+                Anchor::Timeline((spot.frame - hit_frames).max(Frames::ZERO))
+            };
+            (start, end, lane)
+        };
+        let what = What::Sound {
+            media,
+            from: Ticks::ZERO,
+            volume: volume.min(200),
+            fade_in: fade("fade_in", if music { 1.0 } else { 0.0 }),
+            fade_out: fade("fade_out", if music { 2.0 } else { 0.0 }),
+            talk_percent: talk.min(200),
+            under_talk_percent: under.min(200),
+        };
+        let id = self.put_item(tid, lane, what, start, end)?;
+        let mut out = json!({ "item": format!("i{}", id.0) });
+        if !music && talk >= 100 && volume > 60 {
+            out["note"] = json!("It may cover speech. talk: 40 lowers the talking while it plays.");
+        }
+        Ok(out)
+    }
+
+    /// A picture, gif or second video on top.
+    fn place(&mut self, tid: TimelineId, media: editor_core::MediaId, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let m = self.media(media)?.clone();
+        if m.kind.size().is_none() {
+            return Err(refused(
+                "wrong_kind",
+                format!("{} is a sound. Use t.sound or t.music.", m.name),
+            ));
+        }
+        let (spot, end) = self.timing(tid, o, 2.5)?;
+        let place = Place {
+            x: seconds(o, "x").unwrap_or(0.5) as f32,
+            y: seconds(o, "y").unwrap_or(0.5) as f32,
+            width: seconds(o, "width").unwrap_or(0.4) as f32,
+            turn: seconds(o, "turn").unwrap_or(0.0) as f32,
+            opacity: seconds(o, "opacity").unwrap_or(1.0) as f32,
+        };
+        let from = o.get("from").map(ticks).transpose()?.unwrap_or(Ticks::ZERO);
+        let what = What::Picture {
+            media,
+            from,
+            place,
+            crop: Crop::default(),
+            volume: seconds(o, "volume").unwrap_or(0.0) as u16,
+            enter: motion(o, "enter", &t)?,
+            leave: motion(o, "leave", &t)?,
+        };
+        let id = self.put_item(tid, LaneKind::Overlay, what, spot.anchor(), end)?;
+        Ok(json!({ "item": format!("i{}", id.0) }))
+    }
+
+    fn hide_words(&mut self, tid: TimelineId, phrase: &Value, o: &Value) -> Res<Value> {
+        let spot = self.when(tid, phrase, &pick(o)?, None)?;
+        self.apply(Command::EditCaption {
+            clip: spot.clip,
+            edit: editor_core::CaptionEdit::Hide {
+                first: spot.first_key,
+                last: spot.last_key,
+            },
+        })?;
+        Ok(json!("hidden from the captions"))
+    }
+
+    // ---- Looking at the result ----
+
+    fn clips_text(&mut self, tid: TimelineId) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        let lines: Vec<String> = layout
+            .clips
+            .iter()
+            .map(|p| {
+                let c = &t.main[p.index];
+                let what = match &c.source {
+                    Source::Media(m) => {
+                        format!("m{} {}-{}", m.0, clock(c.start), clock(c.end(t.rate)))
+                    }
+                    Source::Freeze { media, at } => format!("freeze m{} {}", media.0, clock(*at)),
+                    Source::Gap => "gap".to_string(),
+                };
+                format!(
+                    "c{} | {} | {:.1}s | {what}",
+                    c.id.0,
+                    on_clock(&t, p.from),
+                    c.length.seconds(t.rate)
+                )
+            })
+            .collect();
+        Ok(json!(lines))
+    }
+
+    fn items_text(&mut self, tid: TimelineId) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        let lines: Vec<String> = layout
+            .items
+            .iter()
+            .map(|p| {
+                format!(
+                    "i{} | {} | {:.1}s | {}",
+                    t.items[p.index].id.0,
+                    on_clock(&t, p.from),
+                    (p.to - p.from).seconds(t.rate),
+                    describe(&t.items[p.index].what)
+                )
+            })
+            .collect();
+        Ok(json!(lines))
+    }
+
+    /// The small check: how long it is, what will be heard, and the few warnings that matter.
+    fn check(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
+        let t = self.timeline(tid)?;
+        let layout = lay_out(&t);
+        let rate = t.rate;
+        let mut heard = String::new();
+        let mut warnings: Vec<String> = Vec::new();
+        for (n, placed) in layout.clips.iter().enumerate() {
+            let clip = &t.main[placed.index];
+            let part = match clip.source {
+                Source::Media(m) => {
+                    let words = self.all_words(m)?;
+                    let (a, b) = (
+                        words.partition_point(|w| w.start < clip.start),
+                        words.partition_point(|w| w.start < clip.end(rate)),
+                    );
+                    words[a..b]
+                        .iter()
+                        .map(|w| w.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+                _ => String::new(),
+            };
+            let continues = n > 0 && runs_on(&t.main[layout.clips[n - 1].index], clip, rate);
+            if n > 0 {
+                heard.push_str(if continues { " " } else { " / " });
+            }
+            heard.push_str(&part);
+        }
+        // The rules are core's alone, the same as in the window. The same warning in many places is one line:
+        // where it first happens, every clip it is about, and what fixes it.
+        let mut groups: Vec<(editor_core::check::WarningKind, String, Frames, Vec<String>)> =
+            Vec::new();
+        for w in editor_core::check::check(&self.draft.project, &self.draft.library, &t, &layout) {
+            let who = match (w.clip, w.item) {
+                (Some(c), _) => format!("c{}", c.0),
+                (None, Some(i)) => format!("i{}", i.0),
+                _ => String::new(),
+            };
+            match groups
+                .iter_mut()
+                .find(|g| g.0 == w.kind && g.1 == w.message)
+            {
+                Some(group) => group.3.push(who),
+                None => groups.push((w.kind, w.message, w.at, vec![who])),
+            }
+        }
+        for (kind, message, at, who) in groups {
+            let who: Vec<String> = who.into_iter().filter(|w| !w.is_empty()).collect();
+            let where_ = match who.len() {
+                0 => String::new(),
+                1 => format!(" {}", who[0]),
+                n => format!(" {n} places: {}", who.join(",")),
+            };
+            warnings.push(format!(
+                "{}{where_}: {message} Fix: {}",
+                on_clock(&t, at),
+                hint_for(kind)
+            ));
+        }
+        warnings.truncate(12);
+        // A long edit shows only the start and the end of every piece, so the answer stays small.
+        if heard.len() > 3000 && o.get("full").and_then(Value::as_bool) != Some(true) {
+            heard = heard
+                .split(" / ")
+                .map(|p| {
+                    let w: Vec<&str> = p.split_whitespace().collect();
+                    if w.len() <= 12 {
+                        p.to_string()
+                    } else {
+                        format!("{} ... {}", w[..5].join(" "), w[w.len() - 5..].join(" "))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" / ");
+        }
+        self.seconds_read += layout.length.seconds(rate);
+        if o.get("pictures").and_then(Value::as_bool) == Some(true) {
+            let joins: Vec<Frames> = layout
+                .clips
+                .iter()
+                .skip(1)
+                .map(|p| p.from)
+                .take(10)
+                .collect();
+            for frame in joins {
+                self.post.push(Post::Look {
+                    shots: vec![Shot::Edit(tid, frame + Frames(2))],
+                });
+            }
+        }
+        Ok(json!({
+            "length": format!("{} ({:.1}s)", on_clock(&t, layout.length), layout.length.seconds(rate)),
+            "pieces": layout.clips.len(),
+            "heard": heard,
+            "warnings": if warnings.is_empty() { json!("none") } else { json!(warnings) },
+            "not_checked": "how it sounds and looks: use look() for pictures. How a line was delivered cannot be known from words.",
+        }))
+    }
+}
+
+/// The one command that fixes a kind of warning.
+fn hint_for(kind: editor_core::check::WarningKind) -> &'static str {
+    use editor_core::check::WarningKind::*;
+    match kind {
+        Choppy => "fewer, longer moments, or t.shorten_pauses(clips, \"gentle\") less.",
+        MidSentence => "t.trim(c, {start|end}) to the sentence edge, or pick other words.",
+        JumpCut => "t.reframe(c, {scale: 1.25}).",
+        ShortText => "t.text(..., {for: 2}).",
+        Soft => "a smaller amount in t.zoom, under 1.7.",
+        Overlap => "talk: 40 on the sound, or move one with at.",
+        TwiceCaptioned => "t.captions({on: false}).",
+    }
+}
+
+/// "gentle", "medium" or "strong", the same three as in the window. Nothing else: the number of seconds is gone.
+fn strength_of(v: &Value) -> Res<editor_core::Strength> {
+    match v.as_str() {
+        None if v.is_null() => Ok(editor_core::Strength::Gentle),
+        Some("gentle") => Ok(editor_core::Strength::Gentle),
+        Some("medium") => Ok(editor_core::Strength::Medium),
+        Some("strong") => Ok(editor_core::Strength::Strong),
+        _ => Err(bad(
+            "pauses: use \"gentle\", \"medium\" or \"strong\". t.shorten_pauses(clips, \"gentle\") works on clips you added.",
+        )),
+    }
+}
+
+/// A colour for text, as the picture maker reads it: #rgb, #rrggbb or #rrggbbaa.
+fn check_colour(what: &str, text: &str) -> Res<()> {
+    let hex = text.strip_prefix('#').unwrap_or("");
+    if matches!(hex.len(), 3 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    Err(bad(format!(
+        "{what}: \"{text}\" is not a colour. Write it like \"#ffcc00\" (yellow), \"#fff\" or \"#000000cc\" (black, a little see-through). Names such as red do not work."
+    )))
+}
+
+/// How a script says "speed": 1.5 is one and a half times, 150 is percent.
+fn percent(v: &Value, speed: bool) -> u32 {
+    let n = v.as_f64().unwrap_or(100.0);
+    if speed && n <= 4.0 {
+        (n * 100.0) as u32
+    } else {
+        n as u32
+    }
+}
+
+fn item_seconds(t: &Timeline, item: &Item) -> f64 {
+    match item.end {
+        End::After(n) => n.seconds(t.rate),
+        End::At(_) => lay_out(t)
+            .item(item.id)
+            .map_or(0.0, |p| (p.to - p.from).seconds(t.rate)),
+    }
+}
+
+fn describe(what: &What) -> String {
+    match what {
+        What::Picture { media, .. } => format!("picture m{}", media.0),
+        What::Text { text, .. } => format!("text \"{text}\""),
+        What::Sound { media, volume, .. } => format!("sound m{} volume {volume}", media.0),
+        What::Zoom { amount, .. } => format!("zoom {amount:.2}x"),
+        What::Flash { .. } => "flash".into(),
+        What::Shake { .. } => "shake".into(),
+        What::Black { .. } => "black".into(),
+        What::Grey => "grey".into(),
+        What::Cover { .. } => "cover".into(),
+    }
+}

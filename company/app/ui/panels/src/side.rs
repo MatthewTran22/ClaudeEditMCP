@@ -6,8 +6,21 @@ use leptos::prelude::*;
 #[component]
 pub fn LeftPanel() -> impl IntoView {
     let e = editor();
-    let files = move || e.project.read().media.iter().map(|m| (m.id, m.name.clone())).collect::<Vec<_>>();
-    let add = move |_| e.send(Request::PickFiles { to: ImportTo::Smart { timeline: e.open_timeline.get_untracked() } });
+    let files = move || {
+        e.project
+            .read()
+            .media
+            .iter()
+            .map(|m| (m.id, m.name.clone()))
+            .collect::<Vec<_>>()
+    };
+    let add = move |_| {
+        e.send(Request::PickFiles {
+            to: ImportTo::Smart {
+                timeline: e.open_timeline.get_untracked(),
+            },
+        })
+    };
     view! {
         <aside id="left" class="panel">
             <div class="tabs" role="tablist"><button role="tab" aria-selected="true">"Media"</button></div>

@@ -12,8 +12,8 @@ use std::time::Duration;
 use editor_core::{Facts, MediaId, Refused, Speech, refused};
 use editor_messages::{Event, SaveState};
 
-use crate::{Events, seconds_now};
 use crate::files::{FACTS, LOG, Line, LogLine, PROJECT, Saved, words_file};
+use crate::{Events, seconds_now};
 
 /// What stays in the log when it is shortened: at least this many lines, and everything from the last 30
 /// days. So undo survives closing the app, and whatever Claude did can be taken back for a month.
@@ -35,13 +35,29 @@ pub struct Saver {
 }
 
 impl Saver {
-    pub fn start(folder: &Path, last_line: u64, events: Events) -> std::result::Result<Saver, Refused> {
+    pub fn start(
+        folder: &Path,
+        last_line: u64,
+        events: Events,
+    ) -> std::result::Result<Saver, Refused> {
         let (sender, jobs) = channel();
         let state = Arc::new(Mutex::new(SaveState::Saved));
-        let writer = Writer { folder: folder.to_path_buf(), line: last_line, state: state.clone(), events };
-        let thread = std::thread::Builder::new().name("saving".into()).spawn(move || writer.run(&jobs));
-        let thread = thread.map_err(|e| refused("cannot_open", format!("Can't start saving: {e}")))?;
-        Ok(Saver { jobs: Some(sender), state, thread: Some(thread) })
+        let writer = Writer {
+            folder: folder.to_path_buf(),
+            line: last_line,
+            state: state.clone(),
+            events,
+        };
+        let thread = std::thread::Builder::new()
+            .name("saving".into())
+            .spawn(move || writer.run(&jobs));
+        let thread =
+            thread.map_err(|e| refused("cannot_open", format!("Can't start saving: {e}")))?;
+        Ok(Saver {
+            jobs: Some(sender),
+            state,
+            thread: Some(thread),
+        })
     }
 
     fn send(&self, job: Job) {
@@ -67,7 +83,10 @@ impl Saver {
     }
 
     pub fn state(&self) -> SaveState {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub fn wait(&self) -> SaveState {
@@ -78,13 +97,19 @@ impl Saver {
     }
 }
 
-impl Drop for Saver {
-    /// Write everything that is still waiting before the program ends.
-    fn drop(&mut self) {
+impl Saver {
+    /// Write everything that is still waiting, and stop.
+    pub fn finish(&mut self) {
         self.jobs = None;
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+impl Drop for Saver {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
@@ -109,7 +134,9 @@ impl Writer {
             let mut tries = 0;
             while let Err(error) = self.write(&job) {
                 tries += 1;
-                self.show(SaveState::Failed { message: error.to_string() });
+                self.show(SaveState::Failed {
+                    message: error.to_string(),
+                });
                 if tries > 30 {
                     break;
                 }
@@ -132,19 +159,42 @@ impl Writer {
     fn write(&self, job: &Job) -> Result<()> {
         match job {
             Job::Line(what) => {
-                let mut text = format!("{{\"line\":{},\"what\":{}}}", self.line, serde_json::to_string(what)?);
+                let mut text = format!(
+                    "{{\"line\":{},\"what\":{}}}",
+                    self.line,
+                    serde_json::to_string(what)?
+                );
                 text.push('\n');
-                let mut log = OpenOptions::new().create(true).append(true).open(self.folder.join(LOG))?;
-                log.write_all(text.as_bytes())?;
-                log.sync_data()
+                let mut log = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(self.folder.join(LOG))?;
+                let before = log.metadata()?.len();
+                let written = log
+                    .write_all(text.as_bytes())
+                    .and_then(|()| log.sync_data());
+                if written.is_err() {
+                    // Half a line must not stay: the next try would be glued to it.
+                    let _ = log.set_len(before);
+                }
+                written
             }
             Job::Whole(saved) => {
-                replace(&self.folder.join(PROJECT), &serde_json::to_vec(&Saved { line: self.line, ..saved.clone() })?)?;
+                replace(
+                    &self.folder.join(PROJECT),
+                    &serde_json::to_vec(&Saved {
+                        line: self.line,
+                        ..saved.clone()
+                    })?,
+                )?;
                 self.shorten_log()
             }
             Job::Words(media, speech) => {
                 std::fs::create_dir_all(self.folder.join("words"))?;
-                replace(&self.folder.join(words_file(*media)), &serde_json::to_vec(speech.as_ref())?)
+                replace(
+                    &self.folder.join(words_file(*media)),
+                    &serde_json::to_vec(speech.as_ref())?,
+                )
             }
             Job::Facts(facts) => replace(&self.folder.join(FACTS), &serde_json::to_vec(facts)?),
             Job::Tell(_) => Ok(()),
@@ -154,17 +204,31 @@ impl Writer {
     /// Only after `project.json` is safely written. Lines keep their numbers, so a crash in between is harmless.
     fn shorten_log(&self) -> Result<()> {
         let path = self.folder.join(LOG);
-        let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
-        let read = |text| serde_json::from_str::<Line>(text).ok().map(|line| (text, line.what));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Ok(());
+        };
+        let read = |text| {
+            serde_json::from_str::<Line>(text)
+                .ok()
+                .map(|line| (text, line.what))
+        };
         let lines: Vec<(&str, LogLine)> = text.lines().map_while(read).collect();
         let since = seconds_now().saturating_sub(KEEP_SECONDS);
-        let recent = |(_, what): &(&str, LogLine)| matches!(what, LogLine::Step(step) if step.time >= since);
+        let recent =
+            |(_, what): &(&str, LogLine)| matches!(what, LogLine::Step(step) if step.time >= since);
         let first_recent = lines.iter().position(recent).unwrap_or(lines.len());
         let keep = first_recent.min(lines.len().saturating_sub(KEEP_LINES));
         if keep == 0 {
             return Ok(());
         }
-        replace(&path, lines[keep..].iter().flat_map(|(line, _)| [line, "\n"]).collect::<String>().as_bytes())
+        replace(
+            &path,
+            lines[keep..]
+                .iter()
+                .flat_map(|(line, _)| [line, "\n"])
+                .collect::<String>()
+                .as_bytes(),
+        )
     }
 }
 

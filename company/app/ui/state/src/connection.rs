@@ -11,9 +11,18 @@ use crate::Editor;
 
 /// Ask the engine and wait for the answer.
 pub async fn ask(request: Request) -> Result<Reply, Refused> {
-    let lost = |e: gloo_net::Error| refused("no_engine", format!("The editor does not answer: {e}"));
-    let response = http::Request::post(address::API).json(&request).map_err(lost)?.send().await.map_err(lost)?;
-    response.json::<Result<Reply, Refused>>().await.map_err(lost)?
+    let lost =
+        |e: gloo_net::Error| refused("no_engine", format!("The editor does not answer: {e}"));
+    let response = http::Request::post(address::API)
+        .json(&request)
+        .map_err(lost)?
+        .send()
+        .await
+        .map_err(lost)?;
+    response
+        .json::<Result<Reply, Refused>>()
+        .await
+        .map_err(lost)?
 }
 
 /// Listen for as long as the page lives. After a break, ask for everything again.
@@ -24,7 +33,9 @@ pub fn listen(editor: Editor) {
                 // The first event is `Reopened`, which loads everything. It comes only once the engine is
                 // listening for changes, so nothing falls between the two.
                 while let Some(Ok(message)) = socket.next().await {
-                    let Message::Text(text) = message else { continue };
+                    let Message::Text(text) = message else {
+                        continue;
+                    };
                     match serde_json::from_str::<Event>(&text) {
                         Ok(event) => editor.take_event(event).await,
                         Err(error) => leptos::logging::error!("unreadable event: {error}"),
@@ -38,6 +49,8 @@ pub fn listen(editor: Editor) {
 }
 
 fn events_address() -> String {
-    let host = web_sys::window().and_then(|w| w.location().host().ok()).unwrap_or_default();
+    let host = web_sys::window()
+        .and_then(|w| w.location().host().ok())
+        .unwrap_or_default();
     format!("ws://{host}{}", address::EVENTS)
 }

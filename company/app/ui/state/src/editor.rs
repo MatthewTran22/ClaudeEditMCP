@@ -72,6 +72,9 @@ pub struct Editor {
     pub files_over: RwSignal<Option<DropSpot>>,
     /// Where those files would land. Written by the part they are above.
     pub landing: RwSignal<Option<ImportTo>>,
+    /// This is the app, with a real window. Files and the clipboard then come through the engine. In a
+    /// browser the page does it itself with `files::install`.
+    pub has_window: RwSignal<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -124,7 +127,11 @@ pub struct Marks {
 
 impl Selection {
     pub fn is_empty(&self) -> bool {
-        *self == Selection { in_preview: self.in_preview, ..Selection::default() }
+        *self
+            == Selection {
+                in_preview: self.in_preview,
+                ..Selection::default()
+            }
     }
 }
 
@@ -148,6 +155,7 @@ pub fn start() -> Editor {
     let editor = Editor::new();
     provide_context(editor);
     listen(editor);
+    crate::files::install(editor);
     editor
 }
 
@@ -162,12 +170,22 @@ impl Editor {
 
         let timeline = Memo::new(move |_| {
             let project = before.get().unwrap_or_else(|| project.get());
-            let open = dragged.get().or_else(|| project.timeline(open_timeline.get()).cloned());
+            let open = dragged
+                .get()
+                .or_else(|| project.timeline(open_timeline.get()).cloned());
             // The open timeline may just have been undone.
-            open.or_else(|| project.timelines.first().cloned()).unwrap_or_else(|| Arc::new(Timeline::new(TimelineId(0), "")))
+            open.or_else(|| project.timelines.first().cloned())
+                .unwrap_or_else(|| Arc::new(Timeline::new(TimelineId(0), "")))
         });
         let layout = Memo::new(move |_| Arc::new(lay_out(&timeline.get())));
-        let captions = Memo::new(move |_| Arc::new(captions(&project.get(), &library.get(), &timeline.get(), &layout.get())));
+        let captions = Memo::new(move |_| {
+            Arc::new(captions(
+                &project.get(),
+                &library.get(),
+                &timeline.get(),
+                &layout.get(),
+            ))
+        });
         let marks = Memo::new(move |_| marks_from(&review.read()));
 
         Editor {
@@ -197,13 +215,18 @@ impl Editor {
             peek: RwSignal::new(None),
             listening_volume: RwSignal::new(80),
             selection: RwSignal::default(),
-            view: RwSignal::new(View { from: 0.0, pixels_per_frame: 0.5, width: 1344.0 }),
+            view: RwSignal::new(View {
+                from: 0.0,
+                pixels_per_frame: 0.5,
+                width: 1344.0,
+            }),
             snap: RwSignal::new(true),
             source: RwSignal::new(None),
             right_tab: RwSignal::new(Tab::Details),
             notice: RwSignal::new(None),
             files_over: RwSignal::new(None),
             landing: RwSignal::new(None),
+            has_window: RwSignal::new(false),
         }
     }
 
@@ -211,7 +234,10 @@ impl Editor {
 
     /// Change the project, as one step. A refusal is shown to the person.
     pub fn edit(self, title: &str, commands: Vec<Command>) {
-        self.send(Request::Edit { title: title.into(), commands });
+        self.send(Request::Edit {
+            title: title.into(),
+            commands,
+        });
     }
 
     /// Show the result of these commands without doing them, while the person drags. Always starts from
@@ -222,7 +248,8 @@ impl Editor {
         for command in commands {
             apply(&mut draft, &library, apply::By::PERSON, command)?;
         }
-        self.dragged.set(draft.timeline(self.open_timeline.get_untracked()).cloned());
+        self.dragged
+            .set(draft.timeline(self.open_timeline.get_untracked()).cloned());
         Ok(())
     }
 
@@ -290,11 +317,21 @@ impl Editor {
     // ---- Following the engine ----
 
     pub(crate) async fn load_everything(self) {
-        let Ok(Reply::Everything(all)) = ask(Request::Everything).await else { return };
+        let Ok(Reply::Everything(all)) = ask(Request::Everything).await else {
+            return;
+        };
         let all = *all;
-        self.library.update(|l| *l = Arc::new(Library { facts: all.facts, ..Library::default() }));
+        self.library.update(|l| {
+            *l = Arc::new(Library {
+                facts: all.facts,
+                ..Library::default()
+            })
+        });
         self.version.set(all.version);
-        if all.project.timeline(self.open_timeline.get_untracked()).is_none()
+        if all
+            .project
+            .timeline(self.open_timeline.get_untracked())
+            .is_none()
             && let Some(first) = all.project.timelines.first()
         {
             self.open_timeline.set(first.id);
@@ -302,13 +339,18 @@ impl Editor {
         self.project.set(all.project.clone());
         self.folder.set(all.folder);
         self.history.set(all.history);
-        self.media.set(all.media.into_iter().map(|m| (m.id, m)).collect());
+        self.media
+            .set(all.media.into_iter().map(|m| (m.id, m)).collect());
         self.jobs.set(all.jobs);
         self.saved.set(all.saved);
         self.assistant.set(all.assistant);
+        self.has_window.set(all.has_window);
         if !self.connected.get_untracked() {
             self.connected.set(true);
-            self.send(Request::Log { level: "info".into(), text: format!("page ready, version {}", all.version) });
+            self.send(Request::Log {
+                level: "info".into(),
+                text: format!("page ready, version {}", all.version),
+            });
         }
         if let Some(text) = all.reopened {
             self.tell(&text, false);
@@ -345,7 +387,15 @@ impl Editor {
 
     pub(crate) async fn take_event(self, event: Event) {
         match event {
-            Event::Changed { version, by, changes, next_id, history, notes, .. } => {
+            Event::Changed {
+                version,
+                by,
+                changes,
+                next_id,
+                history,
+                notes,
+                ..
+            } => {
                 if version <= self.version.get_untracked() {
                     return; // already in what we loaded
                 }
@@ -390,7 +440,9 @@ impl Editor {
         let open = self.open_timeline.get_untracked();
         let under = {
             let project = self.project.read_untracked();
-            project.timeline(open).and_then(|t| lay_out(t).footage_at(t, self.playhead.get_untracked()))
+            project
+                .timeline(open)
+                .and_then(|t| lay_out(t).footage_at(t, self.playhead.get_untracked()))
         };
         let mut project = self.project.get_untracked().as_ref().clone();
         play(&mut project, changes);
@@ -413,9 +465,12 @@ impl Editor {
         let t = self.timeline.get_untracked();
         self.selection.update(|s| {
             s.clips.retain(|id| t.clip(*id).is_some_and(Clip::is_live));
-            s.cuts.retain(|id| t.clip(*id).is_some_and(|c| !c.is_live()));
+            s.cuts
+                .retain(|id| t.clip(*id).is_some_and(|c| !c.is_live()));
             s.items.retain(|id| t.item(*id).is_some());
-            s.caption = s.caption.filter(|(id, ..)| t.clip(*id).is_some_and(Clip::is_live));
+            s.caption = s
+                .caption
+                .filter(|(id, ..)| t.clip(*id).is_some_and(Clip::is_live));
         });
     }
 }
@@ -428,4 +483,28 @@ fn marks_from(rows: &[ReviewRow]) -> Marks {
         *marks.counts.entry(row.timeline).or_default() += 1;
     }
     marks
+}
+
+impl Editor {
+    /// Keep a small setting, such as the size of a panel. It is kept by the engine, beside the projects:
+    /// in the app the page's own address changes at every start, so the browser would forget it.
+    pub fn remember(self, name: &str, value: &str) {
+        // Only a convenience, so a refusal is not shown.
+        let (name, value) = (name.to_string(), value.to_string());
+        spawn_local(async move {
+            let _ = ask(Request::Remember { name, value }).await;
+        });
+    }
+}
+
+/// What `Editor::remember` kept, if anything.
+pub async fn recall(name: &str) -> Option<String> {
+    match ask(Request::Recall {
+        name: name.to_string(),
+    })
+    .await
+    {
+        Ok(Reply::Remembered(value)) => value,
+        _ => None,
+    }
 }

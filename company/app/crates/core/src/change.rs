@@ -33,56 +33,139 @@ pub struct Step {
 /// One thing before and after. Nothing before means it is new; nothing after means it is gone.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Change {
-    ProjectName { before: String, after: String },
-    Media { before: Option<Arc<Media>>, after: Option<Arc<Media>> },
+    ProjectName {
+        before: String,
+        after: String,
+    },
+    Media {
+        before: Option<Arc<Media>>,
+        after: Option<Arc<Media>>,
+    },
     /// Everything about a timeline except `main` and `items`, which are left empty here.
-    Timeline { before: Option<Box<Timeline>>, after: Option<Box<Timeline>> },
-    Bin { before: Vec<Binned>, after: Vec<Binned> },
-    TimelineOrder { before: Vec<TimelineId>, after: Vec<TimelineId> },
-    Clip { timeline: TimelineId, before: Option<Box<Clip>>, after: Option<Box<Clip>> },
+    Timeline {
+        before: Option<Box<Timeline>>,
+        after: Option<Box<Timeline>>,
+    },
+    Bin {
+        before: Vec<Binned>,
+        after: Vec<Binned>,
+    },
+    TimelineOrder {
+        before: Vec<TimelineId>,
+        after: Vec<TimelineId>,
+    },
+    Clip {
+        timeline: TimelineId,
+        before: Option<Box<Clip>>,
+        after: Option<Box<Clip>>,
+    },
     /// The order of `main`, with the names of every clip, live or cut.
-    ClipOrder { timeline: TimelineId, before: Vec<ClipId>, after: Vec<ClipId> },
-    Item { timeline: TimelineId, before: Option<Box<Item>>, after: Option<Box<Item>> },
+    ClipOrder {
+        timeline: TimelineId,
+        before: Vec<ClipId>,
+        after: Vec<ClipId>,
+    },
+    Item {
+        timeline: TimelineId,
+        before: Option<Box<Item>>,
+        after: Option<Box<Item>>,
+    },
 }
 
 impl Change {
     /// The same change the other way round.
     pub fn reversed(self) -> Change {
         match self {
-            Change::ProjectName { before, after } => Change::ProjectName { before: after, after: before },
-            Change::Media { before, after } => Change::Media { before: after, after: before },
-            Change::Timeline { before, after } => Change::Timeline { before: after, after: before },
-            Change::Bin { before, after } => Change::Bin { before: after, after: before },
-            Change::TimelineOrder { before, after } => Change::TimelineOrder { before: after, after: before },
-            Change::Clip { timeline, before, after } => Change::Clip { timeline, before: after, after: before },
-            Change::ClipOrder { timeline, before, after } => Change::ClipOrder { timeline, before: after, after: before },
-            Change::Item { timeline, before, after } => Change::Item { timeline, before: after, after: before },
+            Change::ProjectName { before, after } => Change::ProjectName {
+                before: after,
+                after: before,
+            },
+            Change::Media { before, after } => Change::Media {
+                before: after,
+                after: before,
+            },
+            Change::Timeline { before, after } => Change::Timeline {
+                before: after,
+                after: before,
+            },
+            Change::Bin { before, after } => Change::Bin {
+                before: after,
+                after: before,
+            },
+            Change::TimelineOrder { before, after } => Change::TimelineOrder {
+                before: after,
+                after: before,
+            },
+            Change::Clip {
+                timeline,
+                before,
+                after,
+            } => Change::Clip {
+                timeline,
+                before: after,
+                after: before,
+            },
+            Change::ClipOrder {
+                timeline,
+                before,
+                after,
+            } => Change::ClipOrder {
+                timeline,
+                before: after,
+                after: before,
+            },
+            Change::Item {
+                timeline,
+                before,
+                after,
+            } => Change::Item {
+                timeline,
+                before: after,
+                after: before,
+            },
         }
     }
 }
 
 /// A list of changes that undoes this one.
 pub fn reversed(changes: &[Change]) -> Vec<Change> {
-    changes.iter().rev().cloned().map(Change::reversed).collect()
+    changes
+        .iter()
+        .rev()
+        .cloned()
+        .map(Change::reversed)
+        .collect()
 }
 
 /// Everything that differs between two versions of a project.
 pub fn compare(old: &Project, new: &Project) -> Vec<Change> {
     let mut changes = Vec::new();
     if old.name != new.name {
-        changes.push(Change::ProjectName { before: old.name.clone(), after: new.name.clone() });
+        changes.push(Change::ProjectName {
+            before: old.name.clone(),
+            after: new.name.clone(),
+        });
     }
     if old.bin != new.bin {
-        changes.push(Change::Bin { before: old.bin.clone(), after: new.bin.clone() });
+        changes.push(Change::Bin {
+            before: old.bin.clone(),
+            after: new.bin.clone(),
+        });
     }
     for after in &new.media {
         let before = old.media.iter().find(|m| m.id == after.id);
         if before.is_none_or(|b| !Arc::ptr_eq(b, after) && b != after) {
-            changes.push(Change::Media { before: before.cloned(), after: Some(after.clone()) });
+            changes.push(Change::Media {
+                before: before.cloned(),
+                after: Some(after.clone()),
+            });
         }
     }
     for before in old.media.iter().filter(|m| new.media(m.id).is_none()) {
-        changes.push(Change::Media { before: Some(before.clone()), after: None });
+        changes.push(Change::Media {
+            before: Some(before.clone()),
+            after: None,
+        });
     }
     for after in &new.timelines {
         match old.timeline(after.id) {
@@ -90,7 +173,10 @@ pub fn compare(old: &Project, new: &Project) -> Vec<Change> {
             Some(before) => {
                 let (a, b) = (without_contents(before), without_contents(after));
                 if a != b {
-                    changes.push(Change::Timeline { before: Some(Box::new(a)), after: Some(Box::new(b)) });
+                    changes.push(Change::Timeline {
+                        before: Some(Box::new(a)),
+                        after: Some(Box::new(b)),
+                    });
                 }
                 compare_contents(before, after, &mut changes);
             }
@@ -98,19 +184,38 @@ pub fn compare(old: &Project, new: &Project) -> Vec<Change> {
                 let empty = without_contents(after);
                 compare_contents(&empty, after, &mut changes);
                 // Before its contents, which need it to be there.
-                let place = changes.iter().position(|c| belongs_to(c, after.id)).unwrap_or(changes.len());
-                changes.insert(place, Change::Timeline { before: None, after: Some(Box::new(empty)) });
+                let place = changes
+                    .iter()
+                    .position(|c| belongs_to(c, after.id))
+                    .unwrap_or(changes.len());
+                changes.insert(
+                    place,
+                    Change::Timeline {
+                        before: None,
+                        after: Some(Box::new(empty)),
+                    },
+                );
             }
         }
     }
-    for before in old.timelines.iter().filter(|t| new.timeline(t.id).is_none()) {
+    for before in old
+        .timelines
+        .iter()
+        .filter(|t| new.timeline(t.id).is_none())
+    {
         let empty = without_contents(before);
         compare_contents(before, &empty, &mut changes);
-        changes.push(Change::Timeline { before: Some(Box::new(empty)), after: None });
+        changes.push(Change::Timeline {
+            before: Some(Box::new(empty)),
+            after: None,
+        });
     }
     let order = |p: &Project| p.timelines.iter().map(|t| t.id).collect::<Vec<_>>();
     if order(old) != order(new) {
-        changes.push(Change::TimelineOrder { before: order(old), after: order(new) });
+        changes.push(Change::TimelineOrder {
+            before: order(old),
+            after: order(new),
+        });
     }
     changes
 }
@@ -143,26 +248,51 @@ fn compare_contents(old: &Timeline, new: &Timeline, changes: &mut Vec<Change>) {
     for after in &new.main {
         let before = old_clips.get(&after.id).copied();
         if before != Some(after) {
-            changes.push(Change::Clip { timeline, before: before.cloned().map(Box::new), after: Some(Box::new(after.clone())) });
+            changes.push(Change::Clip {
+                timeline,
+                before: before.cloned().map(Box::new),
+                after: Some(Box::new(after.clone())),
+            });
         }
     }
     for before in old.main.iter().filter(|c| !new_clips.contains_key(&c.id)) {
-        changes.push(Change::Clip { timeline, before: Some(Box::new(before.clone())), after: None });
+        changes.push(Change::Clip {
+            timeline,
+            before: Some(Box::new(before.clone())),
+            after: None,
+        });
     }
-    if !old.main.iter().map(|c| c.id).eq(new.main.iter().map(|c| c.id)) {
+    if !old
+        .main
+        .iter()
+        .map(|c| c.id)
+        .eq(new.main.iter().map(|c| c.id))
+    {
         let order = |t: &Timeline| t.main.iter().map(|c| c.id).collect();
-        changes.push(Change::ClipOrder { timeline, before: order(old), after: order(new) });
+        changes.push(Change::ClipOrder {
+            timeline,
+            before: order(old),
+            after: order(new),
+        });
     }
     let old_items: HashMap<ItemId, &Item> = old.items.iter().map(|i| (i.id, i)).collect();
     let new_items: HashMap<ItemId, &Item> = new.items.iter().map(|i| (i.id, i)).collect();
     for after in &new.items {
         let before = old_items.get(&after.id).copied();
         if before != Some(after) {
-            changes.push(Change::Item { timeline, before: before.cloned().map(Box::new), after: Some(Box::new(after.clone())) });
+            changes.push(Change::Item {
+                timeline,
+                before: before.cloned().map(Box::new),
+                after: Some(Box::new(after.clone())),
+            });
         }
     }
     for before in old.items.iter().filter(|i| !new_items.contains_key(&i.id)) {
-        changes.push(Change::Item { timeline, before: Some(Box::new(before.clone())), after: None });
+        changes.push(Change::Item {
+            timeline,
+            before: Some(Box::new(before.clone())),
+            after: None,
+        });
     }
 }
 
@@ -174,13 +304,17 @@ pub fn play(project: &mut Project, changes: &[Change]) {
             Change::ProjectName { after, .. } => project.name = after.clone(),
             Change::Bin { after, .. } => project.bin = after.clone(),
             Change::Media { before, after } => {
-                let Some(id) = before.as_ref().or(after.as_ref()).map(|m| m.id) else { continue };
+                let Some(id) = before.as_ref().or(after.as_ref()).map(|m| m.id) else {
+                    continue;
+                };
                 put(&mut project.media, after.clone(), |m| m.id == id);
                 // Ids only grow, so this keeps files in the order they were added, also after an undo.
                 project.media.sort_by_key(|m| m.id);
             }
             Change::Timeline { before, after } => {
-                let Some(id) = before.as_ref().or(after.as_ref()).map(|t| t.id) else { continue };
+                let Some(id) = before.as_ref().or(after.as_ref()).map(|t| t.id) else {
+                    continue;
+                };
                 let after = after.as_ref().map(|settings| {
                     let mut timeline = settings.as_ref().clone();
                     if let Some(now) = project.timeline(id) {
@@ -191,14 +325,26 @@ pub fn play(project: &mut Project, changes: &[Change]) {
                 });
                 put(&mut project.timelines, after, |t| t.id == id);
             }
-            Change::Clip { timeline, before, after } => {
-                let Some(id) = before.as_ref().or(after.as_ref()).map(|c| c.id) else { continue };
+            Change::Clip {
+                timeline,
+                before,
+                after,
+            } => {
+                let Some(id) = before.as_ref().or(after.as_ref()).map(|c| c.id) else {
+                    continue;
+                };
                 if let Some(t) = timeline_mut(project, *timeline) {
                     put(&mut t.main, after.as_deref().cloned(), |c| c.id == id);
                 }
             }
-            Change::Item { timeline, before, after } => {
-                let Some(id) = before.as_ref().or(after.as_ref()).map(|i| i.id) else { continue };
+            Change::Item {
+                timeline,
+                before,
+                after,
+            } => {
+                let Some(id) = before.as_ref().or(after.as_ref()).map(|i| i.id) else {
+                    continue;
+                };
                 if let Some(t) = timeline_mut(project, *timeline) {
                     put(&mut t.items, after.as_deref().cloned(), |i| i.id == id);
                     t.items.sort_by_key(|i| i.id);
@@ -211,12 +357,21 @@ pub fn play(project: &mut Project, changes: &[Change]) {
     for change in changes {
         match change {
             Change::TimelineOrder { after, .. } => {
-                project.timelines.sort_by_key(|t| after.iter().position(|id| *id == t.id).unwrap_or(usize::MAX));
+                project.timelines.sort_by_key(|t| {
+                    after
+                        .iter()
+                        .position(|id| *id == t.id)
+                        .unwrap_or(usize::MAX)
+                });
             }
-            Change::ClipOrder { timeline, after, .. } => {
+            Change::ClipOrder {
+                timeline, after, ..
+            } => {
                 if let Some(t) = timeline_mut(project, *timeline) {
-                    let places: HashMap<ClipId, usize> = after.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-                    t.main.sort_by_key(|c| places.get(&c.id).copied().unwrap_or(usize::MAX));
+                    let places: HashMap<ClipId, usize> =
+                        after.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+                    t.main
+                        .sort_by_key(|c| places.get(&c.id).copied().unwrap_or(usize::MAX));
                 }
             }
             _ => {}
@@ -225,7 +380,11 @@ pub fn play(project: &mut Project, changes: &[Change]) {
 }
 
 fn timeline_mut(project: &mut Project, id: TimelineId) -> Option<&mut Timeline> {
-    project.timelines.iter_mut().find(|t| t.id == id).map(Arc::make_mut)
+    project
+        .timelines
+        .iter_mut()
+        .find(|t| t.id == id)
+        .map(Arc::make_mut)
 }
 
 /// Replace, add or remove one thing in a list.

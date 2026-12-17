@@ -18,7 +18,16 @@ tokio.workspace = true
 axum = { version = "0.8", features = ["ws"] }
 tokio-util = { version = "0.7", features = ["io"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tungstenite = "0.29"
+base64 = "0.22"
 
 [[bin]]
 name = "editor-dev"
 path = "src/bin/editor-dev.rs"
+[[bin]]
+name = "editor-drive"
+path = "src/bin/editor-drive.rs"
+
+[[bin]]
+name = "editor-bigproject"
+path = "src/bin/editor-bigproject.rs"

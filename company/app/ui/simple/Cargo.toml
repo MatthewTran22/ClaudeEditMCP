@@ -1,0 +1,18 @@
+[package]
+name = "editor-ui-simple"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The simple window: add files, see what Claude does, watch finished videos, take changes back."
+
+[dependencies]
+editor-core.workspace = true
+editor-messages.workspace = true
+editor-ui-state.workspace = true
+editor-ui-kit.workspace = true
+leptos.workspace = true
+console_error_panic_hook = "0.1"
+web-sys = { workspace = true, features = ["Window", "Document", "KeyboardEvent", "HtmlVideoElement"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"

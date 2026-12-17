@@ -1,0 +1,8 @@
+[build]
+target = "index.html"
+dist = "dist"
+# The engine serves this page under /simple/, beside the full editor at /.
+public_url = "/simple/"
+
+[tools]
+wasm_bindgen = "0.2.130"

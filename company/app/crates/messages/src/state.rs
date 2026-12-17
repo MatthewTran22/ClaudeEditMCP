@@ -20,6 +20,24 @@ pub struct Snapshot {
     pub assistant: Option<AssistantStatus>,
     /// The app ended badly last time. Says what, if anything, was lost.
     pub reopened: Option<String>,
+    /// The program has a real window, so file windows and the Windows clipboard work. In a browser the
+    /// page uses its own file field and the paste event instead.
+    #[serde(default)]
+    pub has_window: bool,
+}
+
+/// A video that an export finished. Kept in the project folder, so the list survives a restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FinishedVideo {
+    /// Goes in `address::finished`. Never used twice in one project.
+    pub id: u32,
+    pub name: String,
+    pub path: String,
+    pub length: Option<Ticks>,
+    /// Seconds since 1970.
+    pub time: u64,
+    /// The file is gone from the disk.
+    pub missing: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -59,7 +77,10 @@ pub enum PlayFrom {
     Unknown,
     Original,
     /// Pieces of `PIECE_SECONDS`. These numbers are ready. For the others use the original, if it plays.
-    Pieces { ready: Vec<u32>, original_plays: bool },
+    Pieces {
+        ready: Vec<u32>,
+        original_plays: bool,
+    },
 }
 
 /// How long one piece of a preview copy is.
@@ -69,10 +90,14 @@ pub const PIECE_SECONDS: i64 = 10;
 pub enum WordsStatus {
     #[default]
     NotStarted,
-    Working { percent: u8 },
+    Working {
+        percent: u8,
+    },
     Done,
     NoSpeech,
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -102,9 +127,14 @@ pub enum JobState {
     Waiting,
     Running,
     Paused,
-    Done { file: Option<String>, length: Option<Ticks> },
+    Done {
+        file: Option<String>,
+        length: Option<Ticks>,
+    },
     Cancelled,
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -142,7 +172,9 @@ pub enum AssistantState {
     NotConnected,
     Connected,
     /// "searching words"
-    Working { doing: String },
+    Working {
+        doing: String,
+    },
     Paused,
     /// The last script did not work, and changed nothing.
     Failed,

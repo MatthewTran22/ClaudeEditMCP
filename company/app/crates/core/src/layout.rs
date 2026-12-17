@@ -58,7 +58,10 @@ pub const MOST_ROWS: u8 = 4;
 /// Whether `b` shows the footage right after `a`, at the same speed.
 pub fn runs_on(a: &Clip, b: &Clip, rate: Rate) -> bool {
     let apart = (a.end(rate) - b.start).0.abs();
-    matches!(a.source, Source::Media(_)) && a.source == b.source && a.speed_percent == b.speed_percent && apart < rate.one_frame().0 / 4
+    matches!(a.source, Source::Media(_))
+        && a.source == b.source
+        && a.speed_percent == b.speed_percent
+        && apart < rate.one_frame().0 / 4
 }
 
 pub fn lay_out(t: &Timeline) -> Layout {
@@ -67,7 +70,12 @@ pub fn lay_out(t: &Timeline) -> Layout {
     for (index, clip) in t.main.iter().enumerate() {
         layout.starts.push(now);
         if clip.is_live() {
-            layout.clips.push(PlacedClip { id: clip.id, from: now, to: now + clip.length, index });
+            layout.clips.push(PlacedClip {
+                id: clip.id,
+                from: now,
+                to: now + clip.length,
+                index,
+            });
             now = now + clip.length;
             continue;
         }
@@ -76,12 +84,23 @@ pub fn lay_out(t: &Timeline) -> Layout {
                 join.pieces.push(clip.id);
                 join.length = join.length + clip.length;
             }
-            _ => layout.joins.push(Join { at: now, pieces: vec![clip.id], length: clip.length }),
+            _ => layout.joins.push(Join {
+                at: now,
+                pieces: vec![clip.id],
+                length: clip.length,
+            }),
         }
     }
     layout.main_length = now;
     place_items(t, &mut layout);
-    let ends = |music: bool| layout.items.iter().filter(move |p| music || t.items[p.index].lane != LaneKind::Music).map(|p| p.to).max();
+    let ends = |music: bool| {
+        layout
+            .items
+            .iter()
+            .filter(move |p| music || t.items[p.index].lane != LaneKind::Music)
+            .map(|p| p.to)
+            .max()
+    };
     layout.length = now.max(ends(false).unwrap_or_default());
     if layout.length == Frames::ZERO {
         layout.length = ends(true).unwrap_or_default();
@@ -90,10 +109,13 @@ pub fn lay_out(t: &Timeline) -> Layout {
 }
 
 fn place_items(t: &Timeline, layout: &mut Layout) {
-    let places: HashMap<ClipId, usize> = t.main.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+    let places: HashMap<ClipId, usize> =
+        t.main.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
     let mut placed = Vec::new();
     for (index, item) in t.items.iter().enumerate() {
-        let Some((from, missed)) = resolve(t, layout, &places, &item.start) else { continue };
+        let Some((from, missed)) = resolve(t, layout, &places, &item.start) else {
+            continue;
+        };
         // A sound made for a moment makes no sense once that moment is gone. A title or picture that
         // reaches past the cut is kept, and starts at the join.
         if missed > Frames::ZERO && matches!(item.what, What::Sound { .. }) {
@@ -107,7 +129,13 @@ fn place_items(t: &Timeline, layout: &mut Layout) {
             },
         };
         if to > from {
-            placed.push(PlacedItem { id: item.id, from, to, index, row: item.row.min(MOST_ROWS - 1) });
+            placed.push(PlacedItem {
+                id: item.id,
+                from,
+                to,
+                index,
+                row: item.row.min(MOST_ROWS - 1),
+            });
         }
     }
     // Earlier items keep their row; later ones step up until there is room.
@@ -116,7 +144,11 @@ fn place_items(t: &Timeline, layout: &mut Layout) {
     let mut busy_until: HashMap<(LaneKind, u8), Frames> = HashMap::new();
     for i in order {
         let lane = t.items[placed[i].index].lane;
-        let free = |row: &u8| busy_until.get(&(lane, *row)).is_none_or(|end| *end <= placed[i].from);
+        let free = |row: &u8| {
+            busy_until
+                .get(&(lane, *row))
+                .is_none_or(|end| *end <= placed[i].from)
+        };
         let wish = placed[i].row;
         let row = (wish..MOST_ROWS).chain(0..wish).find(free).unwrap_or(wish);
         placed[i].row = row;
@@ -127,13 +159,20 @@ fn place_items(t: &Timeline, layout: &mut Layout) {
 
 /// The frame of an anchor. If its moment is cut, that is the join, with how much of the cut came
 /// after the moment.
-fn resolve(t: &Timeline, layout: &Layout, places: &HashMap<ClipId, usize>, anchor: &Anchor) -> Option<(Frames, Frames)> {
+fn resolve(
+    t: &Timeline,
+    layout: &Layout,
+    places: &HashMap<ClipId, usize>,
+    anchor: &Anchor,
+) -> Option<(Frames, Frames)> {
     let (clip, at) = match anchor {
         Anchor::Timeline(frame) => return Some((*frame, Frames::ZERO)),
         Anchor::Moment { clip, at } => (clip, at),
     };
     let i = *places.get(clip)?;
-    let offset = t.main[i].offset_of(*at, t.rate).clamp(Frames::ZERO, t.main[i].length);
+    let offset = t.main[i]
+        .offset_of(*at, t.rate)
+        .clamp(Frames::ZERO, t.main[i].length);
     if t.main[i].is_live() {
         return Some((layout.starts[i] + offset, Frames::ZERO));
     }
@@ -151,7 +190,9 @@ impl Layout {
     /// The live clip on screen at a frame.
     pub fn clip_at(&self, frame: Frames) -> Option<&PlacedClip> {
         let after = self.clips.partition_point(|c| c.from <= frame);
-        self.clips.get(after.checked_sub(1)?).filter(|c| frame < c.to)
+        self.clips
+            .get(after.checked_sub(1)?)
+            .filter(|c| frame < c.to)
     }
 
     pub fn clip(&self, id: ClipId) -> Option<&PlacedClip> {
@@ -165,14 +206,23 @@ impl Layout {
     /// The footage on screen at a frame: which clip, and which moment on its own clock.
     pub fn footage_at(&self, t: &Timeline, frame: Frames) -> Option<(ClipId, Ticks)> {
         let placed = self.clip_at(frame)?;
-        Some((placed.id, t.main[placed.index].footage_at(frame - placed.from, t.rate)))
+        Some((
+            placed.id,
+            t.main[placed.index].footage_at(frame - placed.from, t.rate),
+        ))
     }
 
     /// The frame where a moment of a clip shows. For a cut piece, the join it left.
     pub fn frame_of(&self, t: &Timeline, clip: ClipId, at: Ticks) -> Option<Frames> {
         let i = t.main.iter().position(|c| c.id == clip)?;
-        let offset = t.main[i].offset_of(at, t.rate).clamp(Frames::ZERO, t.main[i].length);
-        Some(if t.main[i].is_live() { self.starts[i] + offset } else { self.starts[i] })
+        let offset = t.main[i]
+            .offset_of(at, t.rate)
+            .clamp(Frames::ZERO, t.main[i].length);
+        Some(if t.main[i].is_live() {
+            self.starts[i] + offset
+        } else {
+            self.starts[i]
+        })
     }
 
     /// The anchor a new item should get at this frame: the footage under it, or the timeline itself

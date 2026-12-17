@@ -1,0 +1,815 @@
+//! What a script sees and changes while it runs: a draft of the project, and the functions that read it.
+//! Editing functions are in `edits.rs`. Nothing here holds the desk lock: the draft is a private copy.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use editor_core::apply::By;
+use editor_core::words::{ShownWord, clock, ends_sentence, plain, read_clock, shown_words};
+use editor_core::{ClipId, ItemId};
+use editor_core::{
+    Command, Frames, Made, Media, MediaId, MediaKind, Refused, Speech, Ticks, Timeline, TimelineId,
+    apply, refused,
+};
+use editor_desk::{Draft, add, seconds_now};
+use editor_engine::{Engine, Open};
+use editor_messages::WordsStatus;
+use serde_json::{Value, json};
+
+pub type Res<T> = Result<T, Refused>;
+
+pub fn bad(message: impl Into<String>) -> Refused {
+    refused("bad_input", message)
+}
+
+/// Slow work that starts only after the step is saved.
+#[derive(Clone, Debug)]
+pub enum Post {
+    Export {
+        timeline: TimelineId,
+        name: String,
+    },
+    /// Moments to look at, as one sheet of small pictures.
+    Look {
+        shots: Vec<Shot>,
+    },
+    /// Wait until a job named by an earlier script is over.
+    Wait {
+        job: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Shot {
+    File(MediaId, Ticks),
+    Edit(TimelineId, Frames),
+}
+
+/// A phrase found in a file.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    /// When its first word starts and its last word ends, as heard.
+    pub from: Ticks,
+    pub to: Ticks,
+    pub first: editor_core::WordKey,
+    pub last: editor_core::WordKey,
+}
+
+pub struct Session {
+    pub engine: Arc<Engine>,
+    pub open: Open,
+    pub draft: Draft,
+    pub by: By,
+    pub made: Made,
+    /// Name of each command applied, for the receipt.
+    pub commands: Vec<String>,
+    pub words: HashMap<MediaId, Rc<Vec<ShownWord>>>,
+    pub seconds_read: f64,
+    pub seconds_changed: f64,
+    pub post: Vec<Post>,
+    /// Set when words are needed that are not written down yet: (file, from, to). The door waits for them.
+    pub waiting: Option<(MediaId, Ticks, Ticks)>,
+    pub title: String,
+    /// What the script wrote with `log`.
+    pub log: Vec<String>,
+}
+
+impl Session {
+    pub fn new(engine: &Arc<Engine>, draft: Draft) -> Session {
+        let by = By {
+            time: seconds_now(),
+            ..By::CLAUDE
+        };
+        Session {
+            engine: engine.clone(),
+            open: engine.open(),
+            draft,
+            by,
+            made: Made::default(),
+            commands: Vec::new(),
+            words: HashMap::new(),
+            seconds_read: 0.0,
+            seconds_changed: 0.0,
+            post: Vec::new(),
+            waiting: None,
+            title: String::new(),
+            log: Vec::new(),
+        }
+    }
+
+    /// True once the script has changed anything.
+    pub fn changed(&self) -> bool {
+        !self.commands.is_empty()
+    }
+
+    pub fn apply(&mut self, command: Command) -> Res<Made> {
+        let name = format!("{command:?}");
+        self.commands
+            .push(name.split([' ', '{', '(']).next().unwrap_or("").to_string());
+        let made = apply(
+            &mut self.draft.project,
+            &self.draft.library,
+            self.by,
+            &command,
+        )?;
+        add(&mut self.made, made.clone());
+        Ok(made)
+    }
+
+    /// The function a script calls. `args` are the arguments as JSON.
+    pub fn call(&mut self, name: &str, args: &[Value]) -> Res<Value> {
+        let arg = |n: usize| args.get(n).unwrap_or(&Value::Null);
+        match name {
+            "project" => Ok(self.project_text()),
+            "outline" => self.outline(media_id(arg(0))?, arg(1)),
+            "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2)),
+            "find" => self.find_text(media_id(arg(0))?, arg(1), arg(2)),
+            "sounds" => Ok(self.sounds(arg(0))),
+            "history" => Ok(self.history()),
+            "jobs" => Ok(self.jobs()),
+            "wait_for" => {
+                self.post.push(Post::Wait {
+                    job: id_number(arg(0), 'j')?,
+                });
+                Ok(Value::Null)
+            }
+            "look" => self.look(arg(0), arg(1)),
+            "person_asked" => {
+                self.by.person_asked = arg(0).as_bool().unwrap_or(true);
+                Ok(Value::Null)
+            }
+            "restore" => {
+                self.apply(Command::RestoreTimeline {
+                    timeline: timeline_id(arg(0))?,
+                })?;
+                Ok(json!("brought back from the bin"))
+            }
+            "fix_words" => self.fix_words(media_id(arg(0))?, arg(1), arg(2)),
+            "timeline" => self.timeline_open(arg(0), arg(1)),
+            "log" => {
+                self.log.push(arg(0).as_str().unwrap_or("").to_string());
+                Ok(Value::Null)
+            }
+            "set_title" => {
+                self.title = arg(0).as_str().unwrap_or("").chars().take(60).collect();
+                Ok(Value::Null)
+            }
+            _ => match name.strip_prefix("t.") {
+                Some(method) => self.timeline_call(method, timeline_id(arg(0))?, &args[1..]),
+                None => Err(refused(
+                    "no_such_command",
+                    format!("There is no command {name}. Use search to find the right one."),
+                )),
+            },
+        }
+    }
+
+    // ---- Looking things up ----
+
+    pub fn media(&self, id: MediaId) -> Res<&Media> {
+        self.draft.project.media(id).ok_or_else(|| {
+            refused(
+                "no_such_media",
+                format!("There is no file m{}. project() lists them.", id.0),
+            )
+        })
+    }
+
+    pub fn timeline(&self, id: TimelineId) -> Res<Arc<Timeline>> {
+        self.draft
+            .project
+            .timeline(id)
+            .cloned()
+            .ok_or_else(|| refused("no_such_timeline", format!("There is no edit t{}.", id.0)))
+    }
+
+    pub fn speech(&self, id: MediaId) -> Option<Arc<Speech>> {
+        self.draft.library.speech.get(&id).cloned()
+    }
+
+    /// Whether the words of a stretch are written down. If not, says what the door must wait for.
+    pub fn need_words(&mut self, id: MediaId, from: Ticks, to: Ticks) -> Res<()> {
+        let media = self.media(id)?;
+        if !media.kind.has_sound() {
+            return Ok(());
+        }
+        let length = media.kind.length().unwrap_or(to);
+        let to = to.min(length);
+        let name = media.name.clone();
+        let covered = self
+            .speech(id)
+            .is_some_and(|s| s.finished || covers(&s, from, to));
+        if covered {
+            return Ok(());
+        }
+        // Whisper gave up: waiting is pointless, so say so instead of "try again in a minute".
+        if let Some(message) = self.words_failure(id) {
+            return Err(refused(
+                "words_failed",
+                format!(
+                    "The words of {name} could not be written down: {message} Ask the person to look at the file in the editor. Cuts by time still work."
+                ),
+            ));
+        }
+        let percent = self.speech(id).map_or(0, |s| {
+            (heard_seconds(&s) / length.seconds().max(1.0) * 100.0) as u32
+        });
+        self.waiting = Some((id, from, to));
+        Err(refused(
+            "words_not_ready",
+            format!(
+                "The words of {name} are still being written down ({percent}% so far). Run the same script again in a minute."
+            ),
+        ))
+    }
+
+    /// What the media part says went wrong with the words of a file, without any file path.
+    fn words_failure(&self, id: MediaId) -> Option<String> {
+        // Words that are all there stay good, even if a later try to listen again failed.
+        if self.speech(id).is_some_and(|s| s.finished) {
+            return None;
+        }
+        let statuses = self.engine.open().media.statuses();
+        statuses
+            .into_iter()
+            .find(|s| s.id == id)
+            .and_then(|s| match s.words {
+                WordsStatus::Failed { message } => Some(without_paths(&message)),
+                _ => None,
+            })
+    }
+
+    /// Every word of a file with spelling fixes, made once.
+    pub fn all_words(&mut self, id: MediaId) -> Res<Rc<Vec<ShownWord>>> {
+        if let Some(known) = self.words.get(&id) {
+            return Ok(known.clone());
+        }
+        let media = self.media(id)?;
+        let end = media.kind.length().unwrap_or(Ticks::ZERO);
+        let list = match self.speech(id) {
+            Some(speech) => shown_words(media, &speech, Ticks::ZERO, Ticks(i64::MAX / 2)),
+            None => Vec::new(),
+        };
+        let list = Rc::new(list);
+        let _ = end;
+        self.words.insert(id, list.clone());
+        Ok(list)
+    }
+
+    /// Where a phrase is said in a file: the words it starts and ends with, and when they are heard.
+    pub fn find_hits(&mut self, id: MediaId, phrase: &str) -> Res<Vec<Hit>> {
+        let words = self.all_words(id)?;
+        let wanted: Vec<String> = phrase
+            .split_whitespace()
+            .map(plain)
+            .filter(|w| !w.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Err(bad("Give some words to look for."));
+        }
+        let fits = |group: &&[ShownWord]| {
+            group
+                .iter()
+                .zip(&wanted)
+                .all(|(w, want)| plain(&w.text) == *want)
+        };
+        let hit = |g: &[ShownWord]| Hit {
+            from: g[0].start,
+            to: g[g.len() - 1].end,
+            first: g[0].key,
+            last: g[g.len() - 1].key,
+        };
+        Ok(words.windows(wanted.len()).filter(fits).map(hit).collect())
+    }
+
+    /// The same, as times only.
+    pub fn find_phrase(&mut self, id: MediaId, phrase: &str) -> Res<Vec<(Ticks, Ticks)>> {
+        Ok(self
+            .find_hits(id, phrase)?
+            .into_iter()
+            .map(|h| (h.from, h.to))
+            .collect())
+    }
+
+    // ---- What Claude asks to read ----
+
+    fn project_text(&self) -> Value {
+        let project = &self.draft.project;
+        let window = if self.engine.window().is_open() {
+            "open"
+        } else {
+            "closed (working from the tray)"
+        };
+        let files: Vec<String> = project.media.iter().map(|m| self.media_line(m)).collect();
+        let edits: Vec<String> = project.timelines.iter().map(|t| timeline_line(t)).collect();
+        let mut out = vec![format!("window: {window}")];
+        if files.is_empty() {
+            out.push("files: none yet. Ask the person to add videos, pictures or sounds in the editor: drag them in, or use Add files, or paste. You cannot add files yourself.".into());
+        } else {
+            out.push("files:".into());
+            out.extend(files);
+        }
+        out.push("edits:".into());
+        out.extend(edits);
+        json!(out)
+    }
+
+    fn media_line(&self, m: &Media) -> String {
+        let kind = match &m.kind {
+            MediaKind::Video {
+                length,
+                width,
+                height,
+                has_sound,
+                ..
+            } => format!(
+                "video {} {width}x{height}{}",
+                clock(*length),
+                if *has_sound { "" } else { " no sound" }
+            ),
+            MediaKind::Image { width, height } => format!("picture {width}x{height}"),
+            MediaKind::Loop { length, .. } => format!("gif {}", clock(*length)),
+            MediaKind::Sound { length } => format!("sound {}", clock(*length)),
+        };
+        // The app's own sound effects have no speech, and Whisper does not listen to them.
+        let library_sound = self
+            .draft
+            .library
+            .sounds
+            .iter()
+            .any(|s| s.media.fingerprint == m.fingerprint);
+        let words = match (m.kind.has_sound() && !library_sound, self.speech(m.id)) {
+            (false, _) => String::new(),
+            (true, _) if self.words_failure(m.id).is_some() => format!(
+                ", words: FAILED. {}",
+                self.words_failure(m.id).unwrap_or_default()
+            ),
+            (true, None) => ", words: not yet".to_string(),
+            (true, Some(s)) if s.finished => format!(", words: {}", s.words.len()),
+            (true, Some(s)) => format!(
+                ", words: {}% heard",
+                (heard_seconds(&s) / m.kind.length().map_or(1.0, |l| l.seconds().max(1.0)) * 100.0)
+                    as u32
+            ),
+        };
+        format!("m{} {} | {kind}{words}", m.id.0, m.name)
+    }
+
+    /// One line for every stretch of the file: how much is said, and how it starts.
+    fn outline(&mut self, id: MediaId, opts: &Value) -> Res<Value> {
+        let media = self.media(id)?.clone();
+        let length = media
+            .kind
+            .length()
+            .ok_or_else(|| bad(format!("{} is a picture: it has no words.", media.name)))?;
+        let step = opts
+            .get("step")
+            .and_then(Value::as_f64)
+            .unwrap_or(120.0)
+            .max(20.0);
+        let words = self.all_words(id)?;
+        let heard = self.speech(id).map_or(0.0, |s| heard_seconds(&s));
+        if let Some(message) = self.words_failure(id) {
+            return Ok(json!([format!(
+                "The words of {} could not be written down: {message} Cuts by time still work.",
+                media.name
+            )]));
+        }
+        let mut lines = Vec::new();
+        let mut from = 0.0;
+        while from < length.seconds() {
+            let to = from + step;
+            let a = words.partition_point(|w| w.start.seconds() < from);
+            let b = words.partition_point(|w| w.start.seconds() < to);
+            let part = &words[a..b];
+            // Laughter and shouting are the best clue to a good moment that we have without hearing it.
+            let fun = part.iter().filter(|w| is_fun(&w.text)).count();
+            let start: Vec<&str> = part.iter().take(9).map(|w| w.text.as_str()).collect();
+            lines.push(format!(
+                "{} | {} words{} | {}",
+                clock(Ticks::from_seconds(from)),
+                part.len(),
+                if fun > 2 {
+                    format!(", fun {fun}")
+                } else {
+                    String::new()
+                },
+                start.join(" ")
+            ));
+            from = to;
+        }
+        self.seconds_read += length.seconds();
+        if heard + 1.0 < length.seconds() {
+            lines.push(format!(
+                "(only {}% of the words are written down so far)",
+                (heard / length.seconds() * 100.0) as u32
+            ));
+        }
+        Ok(json!(lines))
+    }
+
+    fn words_text(&mut self, id: MediaId, from: &Value, to: &Value) -> Res<Value> {
+        let (from, to) = (ticks(from)?, ticks(to)?);
+        if to <= from {
+            return Err(bad("words(m, from, to): `to` must be after `from`."));
+        }
+        if (to - from).seconds() > 2400.0 {
+            return Err(refused(
+                "too_much",
+                "Read at most 40 minutes of words at a time. Use outline(m) to choose where.",
+            ));
+        }
+        self.need_words(id, from, to)?;
+        let words = self.all_words(id)?;
+        let a = words.partition_point(|w| w.start < from);
+        let b = words.partition_point(|w| w.start < to);
+        self.seconds_read += (to - from).seconds();
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let mut count = 0;
+        for (n, w) in words[a..b].iter().enumerate() {
+            let gap = n > 0 && (w.start - words[a + n - 1].end).seconds() > 1.5;
+            if gap && !line.is_empty() {
+                lines.push(line.trim_end().to_string());
+                line.clear();
+                count = 0;
+            }
+            if line.is_empty() {
+                line = format!("[{}] ", clock(w.start));
+            }
+            line.push_str(&w.text);
+            line.push(' ');
+            count += 1;
+            if ends_sentence(&w.text) || count >= 30 {
+                lines.push(line.trim_end().to_string());
+                line.clear();
+                count = 0;
+            }
+        }
+        if !line.is_empty() {
+            lines.push(line.trim_end().to_string());
+        }
+        Ok(json!(lines))
+    }
+
+    fn find_text(&mut self, id: MediaId, phrase: &Value, opts: &Value) -> Res<Value> {
+        let phrase = phrase
+            .as_str()
+            .ok_or_else(|| bad("find(m, \"words\"): give the words as text."))?;
+        let length = self.media(id)?.kind.length().unwrap_or(Ticks::ZERO);
+        self.need_words(id, Ticks::ZERO, length)?;
+        let mut found = self.find_phrase(id, phrase)?;
+        if let Some(near) = opts.get("near") {
+            let near = ticks(near)?;
+            found.sort_by_key(|(from, _)| (from.0 - near.0).abs());
+        }
+        let most = opts.get("most").and_then(Value::as_u64).unwrap_or(8) as usize;
+        let around = opts.get("around").and_then(Value::as_u64).unwrap_or(6) as usize;
+        let words = self.all_words(id)?;
+        let lines: Vec<String> = found
+            .iter()
+            .take(most)
+            .map(|(from, _)| {
+                let at = words.partition_point(|w| w.start < *from);
+                let part: Vec<&str> = words
+                    [at.saturating_sub(around)..(at + around * 2).min(words.len())]
+                    .iter()
+                    .map(|w| w.text.as_str())
+                    .collect();
+                format!("{} | {}", clock(*from), part.join(" "))
+            })
+            .collect();
+        Ok(if lines.is_empty() {
+            json!(format!("\"{phrase}\" is not said in this file."))
+        } else {
+            json!(lines)
+        })
+    }
+
+    fn sounds(&self, query: &Value) -> Value {
+        let words: Vec<String> = query
+            .as_str()
+            .unwrap_or("")
+            .split_whitespace()
+            .map(plain)
+            .collect();
+        let list = self.draft.library.sounds.iter();
+        let fits = |s: &&editor_core::LibrarySound| {
+            let text = plain(&format!("{} {}", s.name, s.good_for));
+            words.iter().all(|w| text.contains(w.as_str()))
+        };
+        let found: Vec<String> = list
+            .filter(fits)
+            .take(12)
+            .map(|s| {
+                format!(
+                    "{} | {} | hit at {:.1}s",
+                    s.name,
+                    s.good_for,
+                    s.hit.seconds()
+                )
+            })
+            .collect();
+        if found.is_empty() {
+            json!("No sound fits. Try one word, or sounds() for all.")
+        } else {
+            json!(found)
+        }
+    }
+
+    fn history(&self) -> Value {
+        let history = self.open.desk.history();
+        let lines: Vec<String> = history
+            .steps
+            .iter()
+            .rev()
+            .take(12)
+            .map(|s| format!("s{} {:?} {}", s.number, s.by, s.title))
+            .collect();
+        json!(lines)
+    }
+
+    fn jobs(&self) -> Value {
+        let jobs = self.open.media.jobs();
+        let lines: Vec<String> = jobs
+            .iter()
+            .map(|j| format!("j{} {} {}% {:?}", j.id.0, j.title, j.percent, j.state))
+            .collect();
+        if lines.is_empty() {
+            json!("No jobs.")
+        } else {
+            json!(lines)
+        }
+    }
+
+    fn look(&mut self, what: &Value, times: &Value) -> Res<Value> {
+        let times: Vec<&Value> = match times {
+            Value::Array(list) => list.iter().collect(),
+            Value::Null => Vec::new(),
+            one => vec![one],
+        };
+        if times.is_empty() || times.len() > 12 {
+            return Err(bad("look(m or t, [times]): between 1 and 12 moments."));
+        }
+        let id = what.as_str().unwrap_or("");
+        for time in times {
+            if id.starts_with('m') {
+                let media = media_id(what)?;
+                self.post.push(Post::Look {
+                    shots: vec![Shot::File(media, ticks(time)?)],
+                });
+            } else {
+                let t = self.timeline(timeline_id(what)?)?;
+                let frame = Frames::from_seconds(ticks(time)?.seconds(), t.rate);
+                self.post.push(Post::Look {
+                    shots: vec![Shot::Edit(t.id, frame)],
+                });
+            }
+        }
+        self.seconds_read += 1.0;
+        Ok(json!("Pictures follow the answer."))
+    }
+
+    fn fix_words(&mut self, media: MediaId, heard: &Value, text: &Value) -> Res<Value> {
+        let (heard, text) = (heard.as_str().unwrap_or(""), text.as_str().unwrap_or(""));
+        let length = self.media(media)?.kind.length().unwrap_or(Ticks::ZERO);
+        self.need_words(media, Ticks::ZERO, length)?;
+        let made = self.apply(Command::FixEverywhere {
+            media,
+            heard: heard.into(),
+            text: text.into(),
+        })?;
+        self.words.remove(&media);
+        Ok(json!(made.notes.first().cloned().unwrap_or_default()))
+    }
+
+    // ---- Opening an edit ----
+
+    fn timeline_open(&mut self, name: &Value, opts: &Value) -> Res<Value> {
+        let name = name.as_str().unwrap_or("").trim().to_string();
+        if name.is_empty() {
+            return Err(bad("timeline(\"name\"): give the edit a name."));
+        }
+        let lower = name.to_lowercase();
+        let found = self
+            .draft
+            .project
+            .timelines
+            .iter()
+            .find(|t| t.name.to_lowercase() == lower || format!("t{}", t.id.0) == lower)
+            .map(|t| t.id);
+        let shape = opts
+            .get("shape")
+            .and_then(Value::as_str)
+            .map(shape_from)
+            .transpose()?;
+        let id = match found {
+            Some(id) => id,
+            None => {
+                // The empty "Edit 1" that every project starts with is used first.
+                let blank = self
+                    .draft
+                    .project
+                    .timelines
+                    .iter()
+                    .find(|t| t.main.is_empty() && t.items.is_empty())
+                    .map(|t| t.id);
+                match blank.filter(|_| self.draft.project.timelines.len() == 1) {
+                    Some(id) => {
+                        self.apply(Command::RenameTimeline {
+                            timeline: id,
+                            name: name.clone(),
+                        })?;
+                        id
+                    }
+                    None => {
+                        let made = self.apply(Command::NewTimeline {
+                            name: name.clone(),
+                            shape: shape.map(|s| s.0),
+                        })?;
+                        *made
+                            .timelines
+                            .first()
+                            .ok_or_else(|| refused("not_made", "The edit was not made."))?
+                    }
+                }
+            }
+        };
+        self.change_timeline(id, opts)?;
+        let t = self.timeline(id)?;
+        Ok(json!({ "id": format!("t{}", id.0), "name": t.name }))
+    }
+
+    /// Shape, fit, volume and captions from the options of `timeline()` and `t.settings()`.
+    pub fn change_timeline(&mut self, id: TimelineId, opts: &Value) -> Res<()> {
+        let t = self.timeline(id)?;
+        let mut change = editor_core::TimelineChange::default();
+        if let Some(text) = opts.get("shape").and_then(Value::as_str) {
+            let (shape, fit) = shape_from(text)?;
+            change.shape = Some(shape);
+            change.fit = fit;
+        }
+        if let Some(fit) = opts.get("fit").and_then(Value::as_str) {
+            change.fit = Some(if fit == "whole" {
+                editor_core::Fit::Whole
+            } else {
+                editor_core::Fit::Fill
+            });
+        }
+        change.volume = opts
+            .get("volume")
+            .and_then(Value::as_u64)
+            .map(|v| v.min(200) as u16);
+        if let Some(on) = opts.get("captions").and_then(Value::as_bool) {
+            change.captions = Some(editor_core::CaptionStyle {
+                on,
+                ..t.captions.clone()
+            });
+        }
+        if change != editor_core::TimelineChange::default() {
+            self.apply(Command::ChangeTimeline {
+                timeline: id,
+                to: change,
+            })?;
+        }
+        Ok(())
+    }
+}
+
+// ---- Reading what a script wrote ----
+
+pub fn timeline_line(t: &Timeline) -> String {
+    let layout = editor_core::lay_out(t);
+    format!(
+        "t{} {} | {:?} | {} | {} clips, {} things",
+        t.id.0,
+        t.name,
+        t.shape,
+        clock(Ticks::from_seconds(layout.length.seconds(t.rate))),
+        layout.clips.len(),
+        t.items.len()
+    )
+}
+
+/// A message may name a place on the disk, with the person's user name in it, and a folder may have
+/// spaces. So from the first path on, nothing is kept.
+fn without_paths(message: &str) -> String {
+    let chars: Vec<char> = message.chars().collect();
+    let slash = |c: char| c == '\\' || c == '/';
+    let start = (0..chars.len()).find(|&i| {
+        ((i == 0 || !chars[i - 1].is_alphanumeric())
+            && chars[i].is_ascii_alphabetic()
+            && chars.get(i + 1) == Some(&':')
+            && chars.get(i + 2).is_some_and(|c| slash(*c)))
+            || ((i == 0 || chars[i - 1].is_whitespace() || "(\"'".contains(chars[i - 1]))
+                && slash(chars[i])
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|c| slash(*c) || c.is_alphanumeric()))
+    });
+    match start {
+        Some(i) => format!(
+            "{}(a place on this computer).",
+            chars[..i].iter().collect::<String>()
+        ),
+        None => message.to_string(),
+    }
+}
+
+fn covers(speech: &Speech, from: Ticks, to: Ticks) -> bool {
+    let mut at = from;
+    for span in &speech.heard {
+        if span.from <= at && span.to > at {
+            at = span.to;
+        }
+    }
+    at >= to
+}
+
+fn heard_seconds(speech: &Speech) -> f64 {
+    speech.heard.iter().map(|s| (s.to - s.from).seconds()).sum()
+}
+
+fn is_fun(word: &str) -> bool {
+    let p = plain(word);
+    p.starts_with("haha")
+        || p.starts_with("lol")
+        || p.starts_with("lmao")
+        || p.starts_with("laugh")
+        || word.contains('!')
+}
+
+// ---- Reading names and times out of what a script passed in ----
+
+pub fn id_number(v: &Value, letter: char) -> Res<u32> {
+    match v {
+        Value::Number(n) => n
+            .as_u64()
+            .map(|n| n as u32)
+            .ok_or_else(|| bad("An id is a whole number.")),
+        Value::String(s) => {
+            let text = s.trim().trim_start_matches(letter);
+            text.parse()
+                .map_err(|_| bad(format!("\"{s}\" is not an id like {letter}1.")))
+        }
+        // `t.add` and others also take what they gave back, which is an object with an id.
+        Value::Object(o) => id_number(o.get("id").unwrap_or(&Value::Null), letter),
+        _ => Err(bad(format!("Expected an id like {letter}1."))),
+    }
+}
+
+pub fn media_id(v: &Value) -> Res<MediaId> {
+    id_number(v, 'm').map(MediaId)
+}
+
+pub fn timeline_id(v: &Value) -> Res<TimelineId> {
+    id_number(v, 't').map(TimelineId)
+}
+
+pub fn clip_id(v: &Value) -> Res<ClipId> {
+    id_number(v, 'c').map(ClipId)
+}
+
+pub fn item_id(v: &Value) -> Res<ItemId> {
+    id_number(v, 'i').map(ItemId)
+}
+
+/// A time in a file: seconds, or "1:02:03".
+pub fn ticks(v: &Value) -> Res<Ticks> {
+    match v {
+        Value::Number(n) => n
+            .as_f64()
+            .filter(|s| *s >= 0.0)
+            .map(Ticks::from_seconds)
+            .ok_or_else(|| bad("A time cannot be below zero.")),
+        Value::String(s) => read_clock(s).ok_or_else(|| {
+            bad(format!(
+                "\"{s}\" is not a time. Use seconds or \"1:02:03\"."
+            ))
+        }),
+        _ => Err(bad("Expected a time in seconds or \"1:02:03\".")),
+    }
+}
+
+/// True for "1:02:03" or "62.5", which are times, and false for words.
+pub fn looks_like_time(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == ':' || c == '.')
+}
+
+pub fn shape_from(text: &str) -> Res<(editor_core::Shape, Option<editor_core::Fit>)> {
+    use editor_core::{Fit, Shape};
+    match text {
+        "wide" | "16:9" | "original" => Ok((Shape::Wide, None)),
+        "tall" | "9:16" | "tall_crop" => Ok((Shape::Tall, Some(Fit::Fill))),
+        "tall_fit" => Ok((Shape::Tall, Some(Fit::Whole))),
+        "square" | "1:1" => Ok((Shape::Square, None)),
+        "portrait" | "4:5" => Ok((Shape::Portrait, None)),
+        other => Err(bad(format!(
+            "Unknown shape \"{other}\". Use wide, tall, tall_fit, square or portrait."
+        ))),
+    }
+}

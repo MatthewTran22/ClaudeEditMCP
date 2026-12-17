@@ -7,18 +7,34 @@ use crate::time::Frames;
 impl Edit<'_> {
     fn check_item(&self, item: &Item) -> Outcome {
         if !item.what.fits(item.lane) {
-            return Err(refused("wrong_lane", format!("That does not go on the {:?} lane.", item.lane)));
+            return Err(refused(
+                "wrong_lane",
+                format!("That does not go on the {:?} lane.", item.lane),
+            ));
         }
         if let Some(id) = item.what.media() {
-            let media = self.media.iter().find(|m| m.id == id).ok_or_else(|| no_media(id))?;
-            let can = if matches!(item.what, What::Sound { .. }) { media.kind.has_sound() } else { media.kind.size().is_some() };
+            let media = self
+                .media
+                .iter()
+                .find(|m| m.id == id)
+                .ok_or_else(|| no_media(id))?;
+            let can = if matches!(item.what, What::Sound { .. }) {
+                media.kind.has_sound()
+            } else {
+                media.kind.size().is_some()
+            };
             if !can {
-                return Err(refused("wrong_kind", format!("{} cannot be used there.", media.name)));
+                return Err(refused(
+                    "wrong_kind",
+                    format!("{} cannot be used there.", media.name),
+                ));
             }
         }
         let mut anchors = vec![&item.start];
         match &item.end {
-            End::After(length) if *length < Frames(1) => return Err(refused("too_short", "It needs a length.")),
+            End::After(length) if *length < Frames(1) => {
+                return Err(refused("too_short", "It needs a length."));
+            }
             End::After(_) => {}
             End::At(anchor) => anchors.push(anchor),
         }
@@ -35,25 +51,39 @@ impl Edit<'_> {
     pub(super) fn add_item(&mut self, item: &Item) -> Outcome {
         self.check_item(item)?;
         let id = ItemId(new_id(self.next_id));
-        self.t.items.push(Item { id, by_hand: Vec::new(), ..item.clone() });
+        self.t.items.push(Item {
+            id,
+            by_hand: Vec::new(),
+            ..item.clone()
+        });
         self.made.items.push(id);
         Ok(())
     }
 
     pub(super) fn change_item(&mut self, item: &Item) -> Outcome {
         self.check_item(item)?;
-        let place = self.t.items.iter().position(|i| i.id == item.id).ok_or_else(|| no_item(item.id))?;
+        let place = self
+            .t
+            .items
+            .iter()
+            .position(|i| i.id == item.id)
+            .ok_or_else(|| no_item(item.id))?;
         let old = &self.t.items[place];
         let changed = changed_parts(old, item);
         if self.by.must_respect_the_person() && changed.iter().any(|p| old.by_hand.contains(p)) {
-            self.made.left_alone.push(format!("i{}: set by the person", item.id.0));
+            self.made
+                .left_alone
+                .push(format!("i{}: set by the person", item.id.0));
             return Ok(());
         }
         let mut by_hand = old.by_hand.clone();
         if self.by.author == Author::Person {
             by_hand.extend(changed.into_iter().filter(|p| !old.by_hand.contains(p)));
         }
-        self.t.items[place] = Item { by_hand, ..item.clone() };
+        self.t.items[place] = Item {
+            by_hand,
+            ..item.clone()
+        };
         Ok(())
     }
 
@@ -61,7 +91,9 @@ impl Edit<'_> {
         for id in items {
             let item = self.t.item(*id).ok_or_else(|| no_item(*id))?;
             if self.by.must_respect_the_person() && !item.by_hand.is_empty() {
-                self.made.left_alone.push(format!("i{}: set by the person", id.0));
+                self.made
+                    .left_alone
+                    .push(format!("i{}: set by the person", id.0));
                 continue;
             }
             self.t.items.retain(|i| i.id != *id);
@@ -71,18 +103,42 @@ impl Edit<'_> {
 
     pub(super) fn detach_sound(&mut self, id: ClipId) -> Outcome {
         let rate = self.t.rate;
-        let clip = self.t.main.iter_mut().find(|c| c.id == id).ok_or_else(|| no_clip(id))?;
-        let Source::Media(media) = clip.source else { return Err(refused("no_sound", "This clip has no sound.")) };
+        let clip = self
+            .t
+            .main
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(|| no_clip(id))?;
+        let Source::Media(media) = clip.source else {
+            return Err(refused("no_sound", "This clip has no sound."));
+        };
         if clip.speed_percent != 100 {
-            return Err(refused("speed_changed", "Set the speed back to 1x before detaching the sound."));
+            return Err(refused(
+                "speed_changed",
+                "Set the speed back to 1x before detaching the sound.",
+            ));
         }
         let item = Item {
             id: ItemId(0),
             lane: LaneKind::Music,
             row: 0,
-            start: Anchor::Moment { clip: id, at: clip.start },
-            end: End::At(Anchor::Moment { clip: id, at: clip.end(rate) }),
-            what: What::Sound { media, from: clip.start, volume: clip.volume, fade_in: clip.fade_in, fade_out: clip.fade_out, talk_percent: 100, under_talk_percent: 100 },
+            start: Anchor::Moment {
+                clip: id,
+                at: clip.start,
+            },
+            end: End::At(Anchor::Moment {
+                clip: id,
+                at: clip.end(rate),
+            }),
+            what: What::Sound {
+                media,
+                from: clip.start,
+                volume: clip.volume,
+                fade_in: clip.fade_in,
+                fade_out: clip.fade_out,
+                talk_percent: 100,
+                under_talk_percent: 100,
+            },
             by_hand: Vec::new(),
         };
         clip.muted = true;
@@ -92,19 +148,27 @@ impl Edit<'_> {
     pub(super) fn paste(&mut self, at: Frames, what: &Clipping) -> Outcome {
         let mut renamed = HashMap::new();
         if !what.clips.is_empty() {
-            let mut place = self.index_at_frame(at);
-            for clip in &what.clips {
+            let first = self.index_at_frame(at);
+            for (offset, clip) in what.clips.iter().enumerate() {
                 let id = ClipId(new_id(self.next_id));
                 renamed.insert(clip.id, id);
                 self.made.clips.push(id);
-                self.t.main.insert(place, Clip { id, by_hand: Vec::new(), kept: Vec::new(), ..clip.clone() });
-                place += 1;
+                self.t.main.insert(
+                    first + offset,
+                    Clip {
+                        id,
+                        by_hand: Vec::new(),
+                        kept: Vec::new(),
+                        ..clip.clone()
+                    },
+                );
             }
         }
         let layout = lay_out(self.t);
         for copied in &what.items {
             let mut item = copied.item.clone();
-            let known = |a: &Anchor| matches!(a, Anchor::Moment { clip, .. } if renamed.contains_key(clip));
+            let known =
+                |a: &Anchor| matches!(a, Anchor::Moment { clip, .. } if renamed.contains_key(clip));
             if known(&item.start) {
                 point_at(&mut item.start, &renamed);
             } else {
@@ -123,13 +187,34 @@ impl Edit<'_> {
 /// Pick things up for Paste. Things lying on a copied clip come along with it.
 pub fn copy(t: &Timeline, clips: &[ClipId], items: &[ItemId]) -> Clipping {
     let layout = lay_out(t);
-    let chosen: Vec<_> = layout.clips.iter().filter(|p| clips.contains(&p.id)).collect();
-    let on_chosen = |i: &Item| matches!(i.start, Anchor::Moment { clip, .. } if clips.contains(&clip));
-    let things: Vec<_> = layout.items.iter().filter(|p| items.contains(&p.id) || on_chosen(&t.items[p.index])).collect();
-    let first = chosen.iter().map(|c| c.from).chain(things.iter().map(|i| i.from)).min().unwrap_or(Frames::ZERO);
+    let chosen: Vec<_> = layout
+        .clips
+        .iter()
+        .filter(|p| clips.contains(&p.id))
+        .collect();
+    let on_chosen =
+        |i: &Item| matches!(i.start, Anchor::Moment { clip, .. } if clips.contains(&clip));
+    let things: Vec<_> = layout
+        .items
+        .iter()
+        .filter(|p| items.contains(&p.id) || on_chosen(&t.items[p.index]))
+        .collect();
+    let first = chosen
+        .iter()
+        .map(|c| c.from)
+        .chain(things.iter().map(|i| i.from))
+        .min()
+        .unwrap_or(Frames::ZERO);
     Clipping {
         clips: chosen.iter().map(|p| t.main[p.index].clone()).collect(),
-        items: things.iter().map(|p| CopiedItem { after: p.from - first, length: p.to - p.from, item: t.items[p.index].clone() }).collect(),
+        items: things
+            .iter()
+            .map(|p| CopiedItem {
+                after: p.from - first,
+                length: p.to - p.from,
+                item: t.items[p.index].clone(),
+            })
+            .collect(),
     }
 }
 
@@ -147,9 +232,10 @@ fn changed_parts(old: &Item, new: &Item) -> Vec<Part> {
     match (&old.what, &new.what) {
         (a, b) if a == b => {}
         (What::Sound { .. }, _) => parts.push(Part::Sound),
-        (What::Text { text: a, .. }, What::Text { text: b, .. }) if a != b => parts.push(Part::Text),
+        (What::Text { text: a, .. }, What::Text { text: b, .. }) if a != b => {
+            parts.push(Part::Text)
+        }
         _ => parts.push(Part::Look),
     }
     parts
 }
-
