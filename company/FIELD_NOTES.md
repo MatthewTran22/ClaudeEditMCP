@@ -53,3 +53,13 @@ The rough editor only found words and showed stills. The video was made outside 
 4. Exports are 640x360, the size of the source. *Needs:* 1080p by default, so text and zooms are sharp.
 5. "i24 would have run past the end" did not say what i24 was. Use names.
 6. Reframing cropped the stream's own captions and check() said nothing.
+
+## Found by the founder, 17 December
+Claude used the real app through MCP on a 2.5 hour stream with one overlay picture whose file was missing. Each of these is now a permanent test in `app/crates/claude/src/tools_tests.rs`.
+
+1. **Looking at the finished edit failed when any file was missing.** `t.look('0:30')` answered with a fixed list of moments (it ignored the time) and then raw ffmpeg text and no pictures. Now the frame is made without the missing thing, and one line names it by item id and name and says the person must find it again in the editor. `t.look("0:30")`, `t.look(["0:30","1:10"])`, `t.look({at})` and `look(t, times)` give the edit at those times, zooms drawn. Tests: `looking_at_the_edit_works_when_an_overlay_picture_is_missing`, `looking_at_a_time_gives_that_time_with_the_zoom_drawn`.
+2. **A folder path and raw tool text reached Claude.** Cleaned where answers and script errors leave (`clean.rs`, used by `sandbox.rs` and `door.rs`), not for this one case. Test: `no_folder_and_no_program_text_reaches_claude`.
+3. **Search found nothing for "look".** Every command of the sandbox now has an entry (`commands.rs`) with arguments and an example. Test: `every_command_of_the_sandbox_is_found_by_its_name`, which asks the sandbox for its own list.
+4. **Nothing said how to open an edit.** Now in the description of execute, in project(), in search ("edit", "open", "timeline"), and an unknown name such as `edit` is answered with the nearest command. Test: `how_to_open_an_edit_is_in_the_description_project_search_and_the_error`.
+
+Small ones on the way: a zoom in `t.items()` shows its aim (`a_zoom_in_the_list_of_things_shows_its_aim`); raw footage the person deleted in the editor shows in project() and history() (`raw_footage_the_person_deleted_is_described_in_project_and_history`).

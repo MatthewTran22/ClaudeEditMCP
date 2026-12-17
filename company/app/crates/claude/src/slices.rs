@@ -418,10 +418,91 @@ impl Session {
         ))
     }
 
-    /// `t.look({slice:"s3"})`: the start, the middle, each effect and the end, at most six.
+    /// What is left out of a picture of the edit because its file is missing, in one plain line.
+    fn missing_line(&self, t: &Timeline) -> Option<String> {
+        let mut gone: Vec<String> = Vec::new();
+        let mut note = |what: &str, id: String, media: editor_core::MediaId| {
+            if self.is_missing(media) {
+                let name = self
+                    .media(media)
+                    .map_or_else(|_| format!("m{}", media.0), |m| m.name.clone());
+                gone.push(format!("{what} {id} ({name})"));
+            }
+        };
+        for c in t.main.iter().filter(|c| c.is_live()) {
+            if let Some(m) = c.media() {
+                note("clip", format!("c{}", c.id.0), m);
+            }
+        }
+        for i in &t.items {
+            if let Some(m) = i.what.media() {
+                let what = if matches!(i.what, What::Sound { .. }) {
+                    "sound"
+                } else {
+                    "picture"
+                };
+                note(what, format!("i{}", i.id.0), m);
+            }
+        }
+        gone.dedup();
+        (!gone.is_empty()).then(|| {
+            format!(
+                "Left out because its file is missing: {}. The person must find it again in the editor.",
+                gone.join(", ")
+            )
+        })
+    }
+
+    /// `t.look("0:30")`, `t.look(["0:30", "1:10"])`, `t.look({at: "0:30"})`: the finished edit at those
+    /// times, zooms and everything on top drawn. `t.look()` and `t.look({slice:"s3"})`: the start, the
+    /// middle, each effect and the end, at most six.
     fn look_edit(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
         let layout = lay_out(&t);
+        let asked: Option<Vec<&Value>> = match o {
+            Value::String(_) | Value::Number(_) => Some(vec![o]),
+            Value::Array(list) => Some(list.iter().collect()),
+            Value::Object(_) => match o.get("at") {
+                Some(Value::Array(list)) => Some(list.iter().collect()),
+                Some(Value::Null) | None => None,
+                Some(one) => Some(vec![one]),
+            },
+            _ => None,
+        };
+        if let Some(list) = asked {
+            if list.is_empty() || list.len() > 12 {
+                return Err(bad("t.look(times): between 1 and 12 times of the edit."));
+            }
+            if layout.length <= Frames::ZERO {
+                return Err(bad("There is nothing to look at: the edit is empty."));
+            }
+            let mut frames = Vec::new();
+            for time in list {
+                let at = ticks(time)?;
+                let frame = Frames::from_seconds(at.seconds(), t.rate);
+                if frame >= layout.length {
+                    return Err(bad(format!(
+                        "The edit is {} long: {} is past its end.",
+                        clock(Ticks::from_seconds(layout.length.seconds(t.rate))),
+                        clock(at)
+                    )));
+                }
+                frames.push((frame.max(Frames::ZERO), clock(at)));
+            }
+            for (frame, _) in &frames {
+                self.post.push(Post::Look {
+                    shots: vec![Shot::Edit(tid, *frame)],
+                });
+            }
+            self.seconds_read += 1.0;
+            if let Some(line) = self.missing_line(&t) {
+                self.log.push(line);
+            }
+            return Ok(json!({
+                "pictures": format!("follow the answer, in this order, of {} as it will be exported", t.name),
+                "at": frames.into_iter().map(|f| f.1).collect::<Vec<_>>(),
+            }));
+        }
         let (from, to, what) = match o.get("slice") {
             Some(v) => {
                 let s = self.slice_of(&t, v)?;
@@ -464,6 +545,9 @@ impl Session {
             });
         }
         self.seconds_read += 1.0;
+        if let Some(line) = self.missing_line(&t) {
+            self.log.push(line);
+        }
         let at: Vec<String> = frames
             .iter()
             .map(|(f, why)| format!("{} {why}", clock(Ticks::from_seconds(f.seconds(t.rate)))))

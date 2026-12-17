@@ -5,6 +5,8 @@
 //! checked before a video is made.
 
 mod bridge;
+mod clean;
+mod commands;
 pub mod cli;
 pub mod door;
 mod edits;
@@ -351,3 +353,6 @@ mod tests;
 mod reel_tests;
 #[cfg(test)]
 mod slice_tests;
+
+#[cfg(test)]
+mod tools_tests;

@@ -120,6 +120,28 @@ impl Renderer {
         Ok(canvas)
     }
 
+    /// For a look at the edit, not an export: a picture or video that cannot be read is left out and the
+    /// rest is drawn. Words that cannot be drawn still stop it.
+    pub fn draw_without_unreadable(&mut self, layers: &[Layer]) -> Result<Pixmap, Refused> {
+        let mut canvas = Pixmap::new(self.width, self.height)
+            .ok_or_else(|| refused("too_large", "The video is too large to draw."))?;
+        canvas.fill(tiny_skia::Color::BLACK);
+        for layer in layers {
+            let from_file = matches!(
+                layer.paint,
+                Paint::Image { .. }
+                    | Paint::Frozen { .. }
+                    | Paint::Video { .. }
+                    | Paint::Loop { .. }
+            );
+            match self.draw_layer(&mut canvas, layer) {
+                Err(_) if from_file => {}
+                other => other?,
+            }
+        }
+        Ok(canvas)
+    }
+
     fn draw_layer(&mut self, canvas: &mut Pixmap, l: &Layer) -> Result<(), Refused> {
         let (w, h) = (self.width as f32, self.height as f32);
         match &l.paint {

@@ -83,7 +83,10 @@ pub fn run(
                 let result = commands.borrow_mut().call(&name, &args);
                 match result {
                     Ok(v) => json!({ "ok": v }),
-                    Err(e) => json!({ "error": e.to_string() }),
+                    // Whatever a command failed on, nothing but our own words goes into the script.
+                    Err(e) => {
+                        json!({ "error": format!("{}: {}", e.code, crate::clean::for_claude(&e.code, &e.message)) })
+                    }
                 }
                 .to_string()
             })?;
@@ -163,28 +166,37 @@ fn explain(ctx: &Ctx, error: rquickjs::Error, code: &str) -> Refused {
             .collect();
         format!("Line {n}: {text}\n")
     });
+    let near = message
+        .split(" is not defined")
+        .next()
+        .filter(|_| message.contains(" is not defined"))
+        .and_then(|name| name.split_whitespace().last())
+        .and_then(crate::commands::nearest);
     let (code_word, hint) = if message.contains("out of memory") {
         (
             "too_much_memory",
-            "\nA script may use 64 MB. Keep less at once.",
+            "\nA script may use 64 MB. Keep less at once.".to_string(),
         )
     } else if message.contains("is not defined") {
         (
             "not_defined",
-            "\nThere is no network, file access or require. Use search to find the right command.",
+            match near {
+                Some(sentence) => format!("\n{sentence}"),
+                None => "\nThere is no network, file access or require. Use search to find the right command.".to_string(),
+            },
         )
     } else if message.contains("not a function") {
         (
             "script_failed",
-            "\nSomething you called is not a command, or is not what you think. items(), clips(), sounds(), history() and project() give lists: use .map, .filter, .join on them, not text methods like .split. A misspelled command name does the same. search lists the commands.",
+            "\nSomething you called is not a command, or is not what you think. items(), clips(), sounds(), history() and project() give lists: use .map, .filter, .join on them, not text methods like .split. A misspelled command name does the same. search lists the commands.".to_string(),
         )
     } else if message.contains("is not initialized") {
         (
             "not_defined",
-            "\nA variable may not have the same name as a command. Rename the variable.",
+            "\nA variable may not have the same name as a command. Rename the variable.".to_string(),
         )
     } else {
-        ("script_failed", "")
+        ("script_failed", String::new())
     };
     refused(code_word, format!("{place}{message}{hint}"))
 }

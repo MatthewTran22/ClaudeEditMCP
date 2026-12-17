@@ -408,6 +408,10 @@ impl Session {
         }
         out.push("edits:".into());
         out.extend(edits);
+        out.push(match project.timelines.first() {
+            Some(t) => format!("open an edit: t = timeline(\"t{}\") (its id or name)", t.id.0),
+            None => "open an edit: t = timeline(\"Name\") makes one".to_string(),
+        });
         out.extend(self.slices_in_project());
         out.extend(self.watching_line());
         out.extend(self.next_line());
