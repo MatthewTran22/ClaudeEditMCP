@@ -1,0 +1,141 @@
+//! The one list of edits. The window, Claude's scripts and the command line all use it, so anything
+//! one of them can do, the others can too.
+
+use serde::{Deserialize, Serialize};
+
+use crate::library::Span;
+use crate::project::*;
+use crate::time::{Frames, Ticks};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Command {
+    RenameProject { name: String },
+
+    // ---- Media. Claude may not add, move or remove files. ----
+    /// The id in `media` is ignored; a new one is given.
+    AddMedia { media: Media },
+    RenameMedia { media: MediaId, name: String },
+    /// The file was moved, or another one takes its place.
+    RelinkMedia { media: MediaId, path: String, fingerprint: String, kind: MediaKind },
+    /// Refused while it is in use, unless its clips may go too.
+    RemoveMedia { media: MediaId, with_clips: bool },
+    /// Change how a run of words is written. None goes back to what was heard.
+    FixWords { media: MediaId, first: WordKey, last: WordKey, text: Option<String> },
+    /// The same fix everywhere it was heard, for names: "Vidal" is always "Vedal".
+    FixEverywhere { media: MediaId, heard: String, text: String },
+
+    // ---- Timelines ----
+    /// Without a shape, the first video decides.
+    NewTimeline { name: String, shape: Option<Shape> },
+    CopyTimeline { timeline: TimelineId, name: String },
+    RenameTimeline { timeline: TimelineId, name: String },
+    DeleteTimeline { timeline: TimelineId },
+    /// Puts it in this place in the row of edits.
+    MoveTimeline { timeline: TimelineId, to: usize },
+    ChangeTimeline { timeline: TimelineId, to: TimelineChange },
+    SetLane { timeline: TimelineId, lane: LaneKind, to: LaneSettings },
+
+    // ---- The main lane ----
+    Insert { timeline: TimelineId, pieces: Vec<NewPiece>, at: InsertAt },
+    Split { clip: ClipId, at: Ticks },
+    /// Take stretches out of one clip. They stay in the project and can come back.
+    Cut { clip: ClipId, spans: Vec<Span>, why: String },
+    /// Take whole clips out. Main closes up unless a gap is asked for. Deleting a gap closes it.
+    Delete { clips: Vec<ClipId>, leave_gap: bool, why: String },
+    /// Take out everything on Main between two places on the timeline.
+    CutStretch { timeline: TimelineId, from: Frames, to: Frames, leave_gap: bool, why: String },
+    BringBack { clips: Vec<ClipId> },
+    /// `to` is on the clip's own clock: file time for video, time since its start for stills and gaps.
+    Trim { clip: ClipId, edge: Edge, to: Ticks },
+    /// None puts them first.
+    Move { clips: Vec<ClipId>, after: Option<ClipId> },
+    Freeze { clip: ClipId, at: Ticks, length: Frames },
+    ChangeClips { clips: Vec<ClipId>, to: ClipChange },
+    EditCaption { clip: ClipId, edit: CaptionEdit },
+    /// Mutes the clip and puts its sound on the Music lane, still tied to it.
+    DetachSound { clip: ClipId },
+    /// No clips means every clip. Only between sentences, and never down to nothing.
+    ShortenPauses { timeline: TimelineId, clips: Vec<ClipId>, strength: Strength },
+
+    // ---- The other lanes ----
+    /// The id in `item` is ignored; a new one is given.
+    AddItem { timeline: TimelineId, item: Item },
+    ChangeItem { item: Item },
+    RemoveItems { items: Vec<ItemId> },
+
+    /// Clips go in on Main at `at`; everything else keeps its distance to the first thing copied.
+    Paste { timeline: TimelineId, at: Frames, what: Clipping },
+    /// Forget that the person set these by hand.
+    LetClaudeChange { clips: Vec<ClipId>, items: Vec<ItemId> },
+}
+
+/// Fields left as None stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimelineChange {
+    pub shape: Option<Shape>,
+    pub fit: Option<Fit>,
+    pub volume: Option<u16>,
+    pub even_loudness: Option<bool>,
+    pub captions: Option<CaptionStyle>,
+}
+
+/// Fields left as None stay as they are, so it works for several clips at once.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipChange {
+    pub speed_percent: Option<u32>,
+    pub volume: Option<u16>,
+    pub muted: Option<bool>,
+    pub fade_in: Option<Frames>,
+    pub fade_out: Option<Frames>,
+    pub sound_early: Option<Frames>,
+    pub framing: Option<Framing>,
+    pub fit: Option<Fit>,
+}
+
+/// Footage to put on Main. For an image, a freeze frame or a gap, only the length of the span counts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewPiece {
+    pub source: Source,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum InsertAt {
+    Start,
+    End,
+    After(ClipId),
+    /// Between clips if that is a join; otherwise the clip there is split.
+    Frame(Frames),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Edge {
+    Start,
+    End,
+}
+
+/// Gentle is the normal choice. See FOUNDER_CHANGES.md, "cuts that feel natural".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Strength {
+    #[default]
+    Gentle,
+    Medium,
+    Strong,
+}
+
+/// What Copy picks up. Names are the old ones until it is pasted.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Clipping {
+    pub clips: Vec<Clip>,
+    pub items: Vec<CopiedItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopiedItem {
+    /// How long after the first copied thing it starts.
+    pub after: Frames,
+    pub length: Frames,
+    pub item: Item,
+}

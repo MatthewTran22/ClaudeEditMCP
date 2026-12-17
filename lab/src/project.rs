@@ -42,6 +42,9 @@ pub struct Clip {
     pub shape: Shape,
     /// File name of the finished clip, once it has been exported
     pub file: Option<String>,
+    /// What Claude asked for, so a change only has to name what is different
+    #[serde(default)]
+    pub made_from: serde_json::Value,
 }
 
 impl Clip {
@@ -245,7 +248,7 @@ mod tests {
         assert_eq!(pieces.len(), 2);
         assert!(pieces[0].end >= 11.0 && pieces[0].end <= 11.1);
         assert!(pieces[1].start >= 12.0 && pieces[1].start <= 12.1);
-        let clip = Clip { name: "a".into(), why: String::new(), pieces, captions: false, shape: Shape::Original, file: None };
+        let clip = Clip { name: "a".into(), why: String::new(), pieces, captions: false, shape: Shape::Original, file: None, made_from: Default::default() };
         assert_eq!(p.spoken(&clip), "keep this / but yes");
     }
 

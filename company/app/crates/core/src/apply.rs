@@ -1,0 +1,324 @@
+//! Turns a `Command` into a changed project. Every edit in the app goes through `apply`.
+
+mod items;
+mod main_lane;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::change::Author;
+use crate::command::*;
+use crate::library::Library;
+use crate::project::*;
+use crate::refused::{Refused, refused};
+use crate::words;
+
+pub use items::copy;
+
+/// Who asks for an edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct By {
+    pub author: Author,
+    /// Claude may change what the person set by hand, because the person asked for it in chat.
+    pub person_asked: bool,
+}
+
+impl By {
+    pub const PERSON: By = By { author: Author::Person, person_asked: false };
+    pub const CLAUDE: By = By { author: Author::Claude, person_asked: false };
+
+    fn must_respect_the_person(self) -> bool {
+        self.author == Author::Claude && !self.person_asked
+    }
+}
+
+/// What an edit made, for the one who asked.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Made {
+    pub media: Vec<MediaId>,
+    pub timelines: Vec<TimelineId>,
+    /// New clips, and the pieces that a cut switched off.
+    pub clips: Vec<ClipId>,
+    pub items: Vec<ItemId>,
+    /// Short sentences for the person, such as "Deleted clip and 2 things on it".
+    pub notes: Vec<String>,
+    /// What Claude wanted to change but the person had set by hand.
+    pub left_alone: Vec<String>,
+}
+
+/// A timeline being changed, with everything an edit of it needs.
+struct Edit<'a> {
+    t: &'a mut Timeline,
+    media: &'a [Arc<Media>],
+    library: &'a Library,
+    next_id: &'a mut u32,
+    by: By,
+    made: Made,
+}
+
+/// Change a draft of the project. If this refuses, throw the draft away: it may be half changed.
+pub fn apply(draft: &mut Project, library: &Library, by: By, command: &Command) -> Result<Made, Refused> {
+    match command {
+        Command::RenameProject { name } => {
+            draft.name = name_from(name)?;
+            Ok(Made::default())
+        }
+
+        Command::AddMedia { .. } | Command::RelinkMedia { .. } | Command::RemoveMedia { .. } if by.author == Author::Claude => {
+            Err(refused("person_only", "Only the person can add, move or remove files. Ask them to do it in the editor."))
+        }
+        Command::AddMedia { media } => {
+            let id = MediaId(new_id(&mut draft.next_id));
+            draft.media.push(Arc::new(Media { id, ..media.clone() }));
+            Ok(Made { media: vec![id], ..Made::default() })
+        }
+        Command::RenameMedia { media, name } => {
+            media_mut(draft, *media)?.name = name_from(name)?;
+            Ok(Made::default())
+        }
+        Command::RelinkMedia { media, path, fingerprint, kind } => {
+            let m = media_mut(draft, *media)?;
+            if std::mem::discriminant(&m.kind) != std::mem::discriminant(kind) {
+                return Err(refused("wrong_kind", format!("{path} is a different kind of file.")));
+            }
+            m.path = path.clone();
+            m.fingerprint = fingerprint.clone();
+            m.kind = kind.clone();
+            Ok(Made::default())
+        }
+        Command::RemoveMedia { media, with_clips } => remove_media(draft, *media, *with_clips),
+        Command::FixWords { media, first, last, text } => {
+            fix_words(media_mut(draft, *media)?, *first, *last, text.as_deref());
+            Ok(Made::default())
+        }
+        Command::FixEverywhere { media, heard, text } => {
+            let speech = library.speech.get(media).ok_or_else(|| refused("no_words", "The words of this file are not written down yet."))?;
+            let found = words::find_all(speech, heard);
+            let m = media_mut(draft, *media)?;
+            for (first, last) in &found {
+                fix_words(m, *first, *last, Some(text));
+            }
+            Ok(Made { notes: vec![format!("Fixed in {} places", found.len())], ..Made::default() })
+        }
+
+        Command::NewTimeline { name, shape } => {
+            let mut t = Timeline::new(TimelineId(new_id(&mut draft.next_id)), &name_from(name)?);
+            if let Some(shape) = shape {
+                t.shape = *shape;
+                t.shape_chosen = true;
+            }
+            Ok(add_timeline(draft, t))
+        }
+        Command::CopyTimeline { timeline, name } => {
+            let mut t = draft.timeline(*timeline).ok_or_else(|| no_timeline(*timeline))?.as_ref().clone();
+            t.id = TimelineId(new_id(&mut draft.next_id));
+            t.name = name_from(name)?;
+            rename_contents(&mut t, &mut draft.next_id);
+            Ok(add_timeline(draft, t))
+        }
+        Command::RenameTimeline { timeline, name } => edit(draft, library, by, *timeline, |e| {
+            e.t.name = name_from(name)?;
+            Ok(())
+        }),
+        Command::DeleteTimeline { timeline } => {
+            draft.timeline(*timeline).ok_or_else(|| no_timeline(*timeline))?;
+            draft.timelines.retain(|t| t.id != *timeline);
+            if draft.timelines.is_empty() {
+                // There is always one to work on.
+                let id = TimelineId(new_id(&mut draft.next_id));
+                return Ok(add_timeline(draft, Timeline::new(id, "Edit 1")));
+            }
+            Ok(Made::default())
+        }
+        Command::MoveTimeline { timeline, to } => {
+            let from = draft.timelines.iter().position(|t| t.id == *timeline).ok_or_else(|| no_timeline(*timeline))?;
+            let moved = draft.timelines.remove(from);
+            draft.timelines.insert((*to).min(draft.timelines.len()), moved);
+            Ok(Made::default())
+        }
+        Command::ChangeTimeline { timeline, to } => edit(draft, library, by, *timeline, |e| {
+            change_timeline(e.t, to);
+            Ok(())
+        }),
+        Command::SetLane { timeline, lane, to } => edit(draft, library, by, *timeline, |e| {
+            e.t.lanes.insert(*lane, LaneSettings { volume: to.volume.min(200), ..*to });
+            Ok(())
+        }),
+
+        Command::Insert { timeline, pieces, at } => edit(draft, library, by, *timeline, |e| e.insert(pieces, *at)),
+        Command::CutStretch { timeline, from, to, leave_gap, why } => edit(draft, library, by, *timeline, |e| e.cut_stretch(*from, *to, *leave_gap, why)),
+        Command::ShortenPauses { timeline, clips, strength } => edit(draft, library, by, *timeline, |e| e.shorten_pauses(clips, *strength)),
+        Command::AddItem { timeline, item } => edit(draft, library, by, *timeline, |e| e.add_item(item)),
+        Command::Paste { timeline, at, what } => edit(draft, library, by, *timeline, |e| e.paste(*at, what)),
+
+        Command::Split { clip, at } => edit_clips(draft, library, by, &[*clip], |e| e.split(*clip, *at)),
+        Command::Cut { clip, spans, why } => edit_clips(draft, library, by, &[*clip], |e| e.cut(*clip, spans, why)),
+        Command::Trim { clip, edge, to } => edit_clips(draft, library, by, &[*clip], |e| e.trim(*clip, *edge, *to)),
+        Command::Freeze { clip, at, length } => edit_clips(draft, library, by, &[*clip], |e| e.freeze(*clip, *at, *length)),
+        Command::DetachSound { clip } => edit_clips(draft, library, by, &[*clip], |e| e.detach_sound(*clip)),
+        Command::EditCaption { clip, edit } => edit_clips(draft, library, by, &[*clip], |e| e.edit_caption(*clip, edit)),
+        Command::Delete { clips, leave_gap, why } => edit_clips(draft, library, by, clips, |e| e.delete(clips, *leave_gap, why)),
+        Command::BringBack { clips } => edit_clips(draft, library, by, clips, |e| e.bring_back(clips)),
+        Command::Move { clips, after } => edit_clips(draft, library, by, clips, |e| e.move_clips(clips, *after)),
+        Command::ChangeClips { clips, to } => edit_clips(draft, library, by, clips, |e| e.change_clips(clips, to)),
+
+        Command::ChangeItem { item } => edit_items(draft, library, by, &[item.id], |e| e.change_item(item)),
+        Command::RemoveItems { items } => edit_items(draft, library, by, items, |e| e.remove_items(items)),
+
+        Command::LetClaudeChange { clips, items } => {
+            for t in &mut draft.timelines {
+                if clips.iter().any(|c| t.clip(*c).is_some()) || items.iter().any(|i| t.item(*i).is_some()) {
+                    let t = Arc::make_mut(t);
+                    for clip in t.main.iter_mut().filter(|c| clips.contains(&c.id)) {
+                        clip.by_hand.clear();
+                        clip.kept.clear();
+                    }
+                    for item in t.items.iter_mut().filter(|i| items.contains(&i.id)) {
+                        item.by_hand.clear();
+                    }
+                }
+            }
+            Ok(Made::default())
+        }
+    }
+}
+
+// ---- Finding the right timeline ----
+
+type Outcome = Result<(), Refused>;
+
+fn edit(draft: &mut Project, library: &Library, by: By, id: TimelineId, change: impl FnOnce(&mut Edit) -> Outcome) -> Result<Made, Refused> {
+    let Project { media, timelines, next_id, .. } = draft;
+    let t = timelines.iter_mut().find(|t| t.id == id).ok_or_else(|| no_timeline(id))?;
+    let mut e = Edit { t: Arc::make_mut(t), media, library, next_id, by, made: Made::default() };
+    change(&mut e)?;
+    Ok(e.made)
+}
+
+/// All the clips must be on one timeline.
+fn edit_clips(draft: &mut Project, library: &Library, by: By, clips: &[ClipId], change: impl FnOnce(&mut Edit) -> Outcome) -> Result<Made, Refused> {
+    let first = *clips.first().ok_or_else(|| refused("nothing_chosen", "No clip was chosen."))?;
+    let id = draft.timeline_with_clip(first).ok_or_else(|| no_clip(first))?.id;
+    edit(draft, library, by, id, change)
+}
+
+fn edit_items(draft: &mut Project, library: &Library, by: By, items: &[ItemId], change: impl FnOnce(&mut Edit) -> Outcome) -> Result<Made, Refused> {
+    let first = *items.first().ok_or_else(|| refused("nothing_chosen", "Nothing was chosen."))?;
+    let id = draft.timeline_with_item(first).ok_or_else(|| no_item(first))?.id;
+    edit(draft, library, by, id, change)
+}
+
+// ---- Small help ----
+
+fn new_id(next_id: &mut u32) -> u32 {
+    let id = *next_id;
+    *next_id += 1;
+    id
+}
+
+fn media_mut(draft: &mut Project, id: MediaId) -> Result<&mut Media, Refused> {
+    let found = draft.media.iter_mut().find(|m| m.id == id).map(Arc::make_mut);
+    found.ok_or_else(|| no_media(id))
+}
+
+fn fix_words(media: &mut Media, first: WordKey, last: WordKey, text: Option<&str>) {
+    media.word_fixes.retain(|f| f.last < first || f.first > last);
+    if let Some(text) = text {
+        media.word_fixes.push(WordFix { first, last, text: text.trim().to_string() });
+        media.word_fixes.sort_by_key(|f| f.first);
+    }
+}
+
+fn change_timeline(t: &mut Timeline, to: &TimelineChange) {
+    if let Some(shape) = to.shape {
+        t.shape = shape;
+        t.shape_chosen = true;
+    }
+    t.fit = to.fit.unwrap_or(t.fit);
+    t.volume = to.volume.unwrap_or(t.volume).min(200);
+    t.even_loudness = to.even_loudness.unwrap_or(t.even_loudness);
+    if let Some(captions) = &to.captions {
+        t.captions = CaptionStyle { words: captions.words.clamp(1, 7), size_percent: captions.size_percent.clamp(40, 250), ..captions.clone() };
+    }
+}
+
+fn add_timeline(draft: &mut Project, t: Timeline) -> Made {
+    let id = t.id;
+    draft.timelines.push(Arc::new(t));
+    Made { timelines: vec![id], ..Made::default() }
+}
+
+/// Give a copied timeline its own names, and point its items at the new clips.
+fn rename_contents(t: &mut Timeline, next_id: &mut u32) {
+    let mut renamed = HashMap::new();
+    for clip in &mut t.main {
+        let id = ClipId(new_id(next_id));
+        renamed.insert(clip.id, id);
+        clip.id = id;
+    }
+    for item in &mut t.items {
+        item.id = ItemId(new_id(next_id));
+        point_at(&mut item.start, &renamed);
+        if let End::At(anchor) = &mut item.end {
+            point_at(anchor, &renamed);
+        }
+    }
+}
+
+fn point_at(anchor: &mut Anchor, renamed: &HashMap<ClipId, ClipId>) {
+    if let Anchor::Moment { clip, .. } = anchor {
+        *clip = renamed.get(clip).copied().unwrap_or(*clip);
+    }
+}
+
+fn remove_media(draft: &mut Project, id: MediaId, with_clips: bool) -> Result<Made, Refused> {
+    let name = media_mut(draft, id)?.name.clone();
+    let clips = |t: &Timeline| t.main.iter().filter(|c| c.is_live() && c.media() == Some(id)).count();
+    let items = |t: &Timeline| t.items.iter().filter(|i| i.what.media() == Some(id)).count();
+    let used: usize = draft.timelines.iter().map(|t| clips(t) + items(t)).sum();
+    if used > 0 && !with_clips {
+        return Err(refused("in_use", format!("{name} is used {used} times. Remove it and those clips?")));
+    }
+    for t in &mut draft.timelines {
+        if t.main.iter().any(|c| c.media() == Some(id)) || items(t) > 0 {
+            let t = Arc::make_mut(t);
+            t.main.retain(|c| c.media() != Some(id));
+            t.items.retain(|i| i.what.media() != Some(id));
+            drop_lost_items(t);
+        }
+    }
+    draft.media.retain(|m| m.id != id);
+    Ok(Made::default())
+}
+
+/// Items tied to a clip that is gone for good go with it.
+fn drop_lost_items(t: &mut Timeline) {
+    let there: std::collections::HashSet<ClipId> = t.main.iter().map(|c| c.id).collect();
+    let lost = |a: &Anchor| matches!(a, Anchor::Moment { clip, .. } if !there.contains(clip));
+    t.items.retain(|i| !lost(&i.start) && !matches!(&i.end, End::At(a) if lost(a)));
+}
+
+fn name_from(text: &str) -> Result<String, Refused> {
+    match text.trim() {
+        "" => Err(refused("no_name", "Give it a name.")),
+        name => Ok(name.chars().take(120).collect()),
+    }
+}
+
+fn no_media(id: MediaId) -> Refused {
+    refused("no_such_media", format!("There is no file m{}.", id.0))
+}
+
+fn no_timeline(id: TimelineId) -> Refused {
+    refused("no_such_timeline", format!("There is no edit t{}.", id.0))
+}
+
+fn no_clip(id: ClipId) -> Refused {
+    refused("no_such_clip", format!("There is no clip c{}. It may have been joined to its neighbour, or undone.", id.0))
+}
+
+fn no_item(id: ItemId) -> Refused {
+    refused("no_such_item", format!("There is nothing called i{}.", id.0))
+}

@@ -1,0 +1,5 @@
+# Keep the founder's computer usable while agents build.
+[build]
+jobs = 4
+# Paths in this folder are too long for Windows, so everything is built here instead.
+target-dir = "C:/Users/yourl/AppData/Local/Temp/edbuild"

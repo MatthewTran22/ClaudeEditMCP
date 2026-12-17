@@ -172,9 +172,19 @@ http.createServer((req, res) => {
       const root = path.join(here, '..', 'company', 'design')
       let file = path.normalize(path.join(root, decodeURIComponent(req.url.split('?')[0].slice(7))))
       if (file.endsWith(path.sep)) file += 'index.html'
-      const type = { '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png' }[path.extname(file)]
+      const type = { '.html': 'text/html; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.wav': 'audio/wav', '.mp3': 'audio/mpeg' }[path.extname(file)]
       if (!type || !file.startsWith(root + path.sep) || !fs.existsSync(file)) { res.writeHead(404).end(); return }
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }).end(fs.readFileSync(file))
+      // Video needs to jump to any spot, so answer requests for a part of the file.
+      const size = fs.statSync(file).size
+      const part = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
+      if (part && +part[1] < size) {
+        const start = +part[1], end = Math.min(part[2] ? +part[2] : size - 1, size - 1)
+        res.writeHead(206, { 'content-type': type, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1, 'accept-ranges': 'bytes' })
+        fs.createReadStream(file, { start, end }).pipe(res)
+        return
+      }
+      res.writeHead(200, { 'content-type': type, 'content-length': size, 'accept-ranges': 'bytes', 'cache-control': 'no-store' })
+      fs.createReadStream(file).pipe(res)
     } else res.writeHead(404).end()
   } catch (err) { console.error(err); res.writeHead(500).end('error') }
 }).listen(PORT, '127.0.0.1', () => console.log(`Office open on http://localhost:${PORT}, watching ${project}`))

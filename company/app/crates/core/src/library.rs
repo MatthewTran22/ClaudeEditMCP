@@ -1,0 +1,61 @@
+//! What the app worked out from the files. Read only for edits, and not part of undo.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::project::{MediaId, WordKey};
+use crate::time::{TICKS_PER_SECOND, Ticks};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Library {
+    pub speech: HashMap<MediaId, Arc<Speech>>,
+    pub facts: HashMap<MediaId, Facts>,
+}
+
+/// A stretch of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Span {
+    pub from: Ticks,
+    pub to: Ticks,
+}
+
+/// What is said in one file, and how loud it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Speech {
+    /// In time order. Each starts at least 10 ms after the one before, so a `WordKey` names one word.
+    pub words: Vec<Word>,
+    /// Loudness of every 10 ms, 0 to 100. Empty in the page, which has no use for it.
+    pub loudness: Vec<u8>,
+    /// Stretches of 120 ms or more without talking, in time order.
+    pub quiet: Vec<Span>,
+    /// Which parts have been listened to, in time order. Grows while Whisper runs, not always from the start.
+    pub heard: Vec<Span>,
+    pub finished: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Word {
+    pub start: Ticks,
+    pub end: Ticks,
+    pub text: String,
+    /// The sound around it was too even to check its times, such as under loud music.
+    pub unsure: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Facts {
+    /// The picture already has captions on it, so ours start switched off. None: not looked at yet.
+    pub words_on_picture: Option<bool>,
+}
+
+impl Word {
+    pub fn key(&self) -> WordKey {
+        WordKey((self.start.0 / (TICKS_PER_SECOND / 100)).max(0) as u32)
+    }
+
+    pub fn middle(&self) -> Ticks {
+        Ticks((self.start.0 + self.end.0) / 2)
+    }
+}

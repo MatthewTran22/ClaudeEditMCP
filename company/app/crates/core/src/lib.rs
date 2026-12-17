@@ -1,0 +1,27 @@
+//! The heart of the editor: what a project is, and every way to change it.
+//!
+//! Nothing here touches a disk, a thread or a screen, so the engine and the page both use it,
+//! and everything can be tested in a moment.
+
+pub mod apply;
+pub mod captions;
+pub mod change;
+pub mod check;
+pub mod command;
+pub mod layers;
+pub mod layout;
+pub mod library;
+pub mod project;
+pub mod refused;
+pub mod review;
+pub mod time;
+pub mod words;
+
+pub use apply::{Made, apply};
+pub use change::{Author, Change, Step};
+pub use command::*;
+pub use layout::{Layout, lay_out};
+pub use library::*;
+pub use project::*;
+pub use refused::{Refused, refused};
+pub use time::{Frames, Rate, Ticks};

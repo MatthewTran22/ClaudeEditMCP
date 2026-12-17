@@ -73,3 +73,21 @@ What that means for this build:
 - Every script from Claude goes through one door in that crate, where a credit check can be added later. Have it write down, for each script, what was done and how many seconds of video were read, changed and exported, so we can decide what a credit should buy.
 - A script that fails must be easy to recognise there, because failed work will never cost credits.
 - Cheap in tokens matters even more now: someone on Claude's Free plan has little to spend.
+
+## Must have: cuts that feel natural (17 December, from the founder watching)
+He hates edits that are choppy because every silence was removed, with the picture visibly stuttering where it would have been smoother to let her finish the sentence.
+- Never cut inside a sentence just because there is a pause. Cut between finished sentences or thoughts. Pauses before a punchline stay.
+- When a long pause is shortened, leave a natural breath, about 0.3 to 0.5 seconds. Never close it to nothing.
+- No run of rapid cuts by accident. If cutting a pause would leave a piece shorter than about 2 seconds, keep the pause.
+- Where two pieces of the same shot meet, hide the jump: change the zoom a little, put something over it, let the sound lead the picture, or leave it uncut.
+- Removing pauses is a choice with a strength setting, gentle by default, for Claude and by hand. Claude's commands must say this, and must warn when an edit will feel choppy.
+- Playing across a cut must not freeze or drop a frame, in the preview and in the export.
+- Effects must earn their place. A random shake, pulse or bounce is worse than nothing. Ship a few that look good with easing, not many that look cheap.
+- Claude cannot tell how a line was delivered, so it should say so, offer a few choices where it is unsure, and make swapping one quick.
+
+## While building
+- The founder sees any window you open and takes it for the product. Run tests without a window where you can. If one must open, give it the title "TEST, not the app", keep it small, and close it when done.
+- The founder is using this computer. Heavy work made it roar. All agent programs are capped to 8 of 20 threads, so do not change priority or affinity. Run one heavy job at a time, build with at most 4 jobs, test exports on clips under 30 seconds, and measure the speed goals only once, saying they were taken under the cap.
+
+## The look is approved (17 December)
+The founder saw the mock in design/mock and is happy with it. Build the front end to match it closely. Do not redesign it. One fix: when a video already has words on screen, the editor notices and leaves its own captions off.
