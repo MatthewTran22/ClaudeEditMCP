@@ -193,3 +193,7 @@ This replaces the list of moments in SLICES.md as the main way of working, and n
 The founder wants a lean team that stays, not a new crew for every job. There are ten people: lead, core, player, timeline, left panels, right panels, bridge, integrator, tester by hand, tester with Claude. New jobs go to them. Add a role only when none of them can do it, and take it off the office when it is not needed again.
 
 An agent forgets everything when its job ends. So each person keeps notes in `company/team/<name>.md`: what they built, where it is, what went wrong and what to watch for, under 400 words and kept up to date. They read their notes first and update them last.
+
+## Do not disturb the main monitor (17 Dec 2026)
+
+The founder works on the main monitor, in VS Code. Tests run in a hidden browser. Any window that must be visible opens on monitor 2 and never takes the focus. Nobody takes over the mouse or keyboard without the founder's yes.
