@@ -47,7 +47,7 @@ dialog::backdrop{background:#0b1726aa}dialog h2{font-size:28px;padding-right:80p
 dialog p{margin:8px 0 0}#acts li{padding:5px 0;overflow-wrap:anywhere}
 #shut{position:absolute;top:14px;right:14px;min-height:44px;padding:0 14px;border:0;border-radius:8px;background:var(--ink);color:var(--wall);font:600 15px Inter,sans-serif;cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 Inter,sans-serif;margin:0;max-height:300px;overflow:auto;background:var(--line);padding:12px;border-radius:8px}
-.room.screen,.room.slices,.room.dev,.room.video{grid-column:1/-1}
+.room.team{grid-column:1/-1}
 @media(max-width:560px){.room{grid-column:1/-1}#log li{grid-template-columns:70px minmax(0,1fr)}#log li span{grid-column:1/-1}.win i:nth-child(n+2){display:none}}
 </style></head><body>
 <main>
@@ -62,16 +62,19 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 Inter,sans-serif;m
 <div id="actbox"><h3>Recent moves</h3><ul id="acts"></ul></div><div id="resbox"><h3>What they handed in</h3><pre id="res"></pre></div></dialog>
 <script>{
 const $=i=>document.getElementById(i)
+// One standing team. Each seat lists the jobs that person has done, so the newest one shows.
 const TEAMS=[
-["screen","Editor crew","Building the editor you approved into the real desktop app",[["ed:lead","Lead","Lays the shared base, so five people can build at once."],["ed:reel","Reel","Builds the reel on the left and the raw footage on the right, and how Claude works through it."],["ed:player","Player","Plays the reel smoothly, picture and sound together."],["ed:timeline","Timeline","Builds the timeline you drag, cut and zoom."],["ed:left","Left panels","Media, words, text and effects."],["ed:right","Right panels","Top bar, preview, details, Claude’s changes and export."],["ed:integrate","Integrator","Puts it together and compares it with the design you approved."],["ed:test-hand","CapCut user","Makes a reel by hand and judges the looks."],["ed:test-claude","Claude user","Has Claude edit three stretches and complains in between."],["ed:fix","Fixer","Fixes what the two testers found."]]],
-["slices","Slice crew","Building slice by slice editing, with no sound",[["base:lead","Lead","Laid the shared base, so five people could build at once."],["build:core","Core","Builds slices: what belongs together, and locking the ones you said are good."],["build:claude","Claude tools","Builds what Claude can do, and puts the two guides in the tool."],["build:media","Media","Makes quick previews of one slice, and 1080p exports."],["build:page","App screen","Builds the list of slices where you press play and say good."],["build:bridge","Bridge","Swaps credits for access."],["integrate","Integrator","Reviews everything, puts it together and runs every test."],["test:customer","Picky customer","Edits a whole video slice by slice, as a fresh Claude would."],["test:breaker","Breaker","Tries to change locked slices, lose work and get free videos."],["fix","Fixer","Fixes what the two testers found."]]],
-["video","Highlight crew","Making a best-of video from your stream",[["video:story","Story editor","Reads the whole stream and picks the moments and the order."],["video:sound","Sound person","Finds free sound effects and music."],["video:editor","Video editor","Cuts it, with zooms, sounds and animated text."],["video:viewer","Tough viewer","Says where it drags and which effects feel cheap."],["video:final","Finisher","Fixes it, and writes down what our editor was missing."]]],
-["design","Design team","Makes it look and feel like a real editor",[["design:ux","UX designer","Lays out every panel, click and shortcut."],["design:ui","UI designer","Makes the look as something you can click."],["design:critic","Slop critic","Tears the look apart."],["design:polish","Polisher","Fixes it and writes the guide for the engineers."]]],
-["bridge","Bridge crew","Connects Claude on the web to the app",[["bridge:builder","Builder","Builds the server between Claude and the app."],["bridge:breaker","Breaker","Tries to get in, get free videos or get charged twice."],["bridge:fixer","Fixer","Fixes what the breaker found."]]],
-["dev","Developer team","Builds it in Rust, and fixes what QA sends back",[["dev:arch-engine","Engine architect","Works out how to make 2.5 hour videos fast."],["dev:arch-editing","Editing architect","Designs the heart of the editor: clips, lanes, undo, and you and Claude working at once."],["dev:architect","Chief architect","Settles it all and lays the foundation."],["dev:core","Core","Builds the project, every edit and undo."],["dev:media","Media","Brings in videos, images and sound, hears the words, and exports."],["dev:playback","Playback","Makes the preview instant and smooth."],["dev:claude","Claude tools","Builds the tools Claude uses on your open project."],["dev:timeline","Timeline","Builds the timeline."],["dev:panels","Interface","Builds everything else on screen."],["dev:desktop","Desktop","Builds the Tauri window, dragging in files and pasting."],["dev:integrator","Integrator","Puts it together and runs the real app."]]],
-["qa","QA team","Tests it, sends bugs back to developers",[["qa:product","Product tester","Edits with it like a person would."],["qa:breaker","Breaker","Crashes it, feeds it bad files and tries to lose work."],["qa:ai","AI tester","Uses only Claude’s tools to do real jobs."],["qa:look","Look tester","Hunts for anything ugly or cheap."]]],
-["product","Product team","Done. Their plan is with the developers",[["product:pm","Product manager","Decided what’s in the first version."],["product:agent-ux","Agent UX designer","Designed how Claude works the editor."],["product:pricing","Pricing analyst","Worked out price and costs."],["product:architect","Technical planner","Planned the app and how Claude reaches it."],["product:editor","Editing expert","Listed what makes an editor feel real."],["product:lead","Product lead","Merged it all into one spec."]]],
-["marketing","Marketing team","Waiting until there’s something to show",[["mkt:strategist","Strategist","Decides who it’s for, what to say and where."],["mkt:directory","Directory specialist","Gets us listed where people look for AI add-ons."],["mkt:community","Community outreach","Writes Reddit and forum posts."],["mkt:writer","Writer","Writes blog posts and the words on our web page."]]]]
+["team","The team","The same people stay from job to job",[
+[["ed:lead","base:lead"],"Lead","Plans each job with the team and lays the shared base."],
+[["ed:reel","build:core"],"Core","Builds the heart of the editor: the reel, every edit and undo."],
+[["ed:player","build:media"],"Player","Plays picture and sound together, and makes the exports."],
+[["ed:timeline"],"Timeline","Builds the timeline you drag, cut and zoom."],
+[["ed:left","build:claude"],"Left panels","Builds media, words, text and effects."],
+[["ed:right","build:page"],"Right panels","Builds the top bar, details, Claude’s changes and export."],
+[["vercel:bridge","build:bridge"],"Bridge","Connects Claude on the web to the app. Next job: Vercel."],
+[["ed:fix","ed:integrate","fix","integrate"],"Integrator","Reviews everything, puts it together and fixes what testers find."],
+[["ed:test-hand","test:breaker"],"Tester by hand","Uses it like a CapCut person, and judges the looks."],
+[["ed:test-claude","test:customer"],"Tester with Claude","Has Claude edit a real stream, and complains like a customer."]]]]
 // One dot per ~1,000 tokens, placed outward in the order the agent took it in.
 const START=50 // about what every agent here starts with
 const dots=a=>{if(!a?.body?.length)return Array(START).fill('ghost');const d=[];let sum=0;for(const [k,t] of a.body){sum+=t;while(d.length<Math.round(sum/1000))d.push(k)}return d}
@@ -87,7 +90,7 @@ let open=-1,now=Date.now(),feedKey=''
 const card=()=>{if(open<0)return;const s=seats[open],a=s.a
 $('who').textContent=s.name;$('job').textContent=s.job
 $('now').textContent=!a?'Idle. Not called in yet.':a.status=='working'?`Working for ${mins(now-a.started)}, ${a.calls} moves so far.`:a.status=='done'?`Done after ${a.calls} moves.`:a.status=='quiet'?'No activity for 10 minutes. This run may have stopped.':'This run failed.'
-const d=dots(a),key=s.id+d.length;if($('big').dataset.k!==key){$('big').dataset.k=key;$('big').innerHTML=frame(form(d))}
+const d=dots(a),key=s.id[0]+d.length;if($('big').dataset.k!==key){$('big').dataset.k=key;$('big').innerHTML=frame(form(d))}
 $('big').className=a?.status??'idle'
 const sum=k=>Math.round((a?.body??[]).filter(b=>b[0]==k).reduce((n,b)=>n+b[1],0)/1000)
 $('mem').textContent=a?.body.length?`Started with ${sum('start')}k tokens, read ${sum('read')}k, wrote ${sum('wrote')}k. Running on ${a.model}.`:''
@@ -95,7 +98,7 @@ $('actbox').hidden=!a?.recent.length;$('acts').replaceChildren(...(a?.recent??[]
 $('resbox').hidden=!a?.result;if($('res').textContent!==(a?.result??''))$('res').textContent=a?.result??''}
 const apply=d=>{now=d.now;const by=new Map(d.agents.map(a=>[a.label,a]))
 const n={working:0,idle:0,done:0,bad:0}
-seats.forEach((s,i)=>{s.a=by.get(s.id)??null
+seats.forEach((s,i)=>{s.a=s.id.map(l=>by.get(l)).filter(Boolean).sort((a,b)=>b.started-a.started)[0]??null
 const st=s.a?.status??'idle',el=$('seat-'+i);el.className='seat '+st;el.lastElementChild.textContent=WORD[st];const d=dots(s.a),key=(s.a?.started??0)+':'+d.length;if(s.a&&key!==s.key){el.querySelector('.form').innerHTML=form(d,s.key?s.n:1e9);s.key=key;s.n=d.length};n[st in n?st:'bad']++})
 for(const k in n)$('n-'+k).textContent=n[k];$('bad').hidden=!n.bad
 const feed=seats.flatMap(s=>(s.a?.recent??[]).map(r=>({...r,who:s.name}))).sort((a,b)=>b.at-a.at).slice(0,8),key=JSON.stringify(feed)

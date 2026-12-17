@@ -187,3 +187,9 @@ The founder corrected our picture of "slice by slice". It is not a list of momen
 - To the right of it, on the same timeline, is the rest of the raw footage that was not edited yet.
 - The person sees this in the real editor, watches the reel so far, asks for changes, and Claude goes on with the next stretch.
 This replaces the list of moments in SLICES.md as the main way of working, and needs the timeline screen that was on hold.
+
+## One standing team (17 Dec 2026)
+
+The founder wants a lean team that stays, not a new crew for every job. There are ten people: lead, core, player, timeline, left panels, right panels, bridge, integrator, tester by hand, tester with Claude. New jobs go to them. Add a role only when none of them can do it, and take it off the office when it is not needed again.
+
+An agent forgets everything when its job ends. So each person keeps notes in `company/team/<name>.md`: what they built, where it is, what went wrong and what to watch for, under 400 words and kept up to date. They read their notes first and update them last.
