@@ -84,8 +84,6 @@ pub enum Hit {
     Edge(ClipId, Edge),
     Item(ItemId),
     Caption(ClipId, WordKey, WordKey),
-    /// Captions drawn as one quiet band: the whole row is one thing.
-    CaptionsRow,
     Cut(Vec<ClipId>),
     Raw {
         index: usize,
@@ -102,6 +100,8 @@ pub enum Row {
     Stretches,
 }
 
+/// How far from a caption a click still chooses it, in pixels.
+pub const CAPTION_REACH: f64 = 3.0;
 /// Captions narrower than this many pixels on average are drawn as one band.
 pub const QUIET_BAND: f64 = 48.0;
 /// How far from an edge of a clip a trim can be grabbed.
@@ -365,6 +365,43 @@ impl Scene {
         }
     }
 
+    /// The block at pixel (`x`, `y`) of a lane that is `height` pixels high. On the Captions lane a
+    /// click within `CAPTION_REACH` pixels of a caption chooses it, so that one drawn 1 px wide in a
+    /// band can still be picked; the nearest wins, and a later one on a tie.
+    pub fn block_under(
+        &self,
+        lane: LaneKind,
+        view: &View,
+        x: f64,
+        y: f64,
+        height: f64,
+    ) -> Option<&Block> {
+        let place = view.place(x);
+        let rows = self.rows_of(lane) as f64;
+        let row_height = height / rows;
+        let row = ((height - y) / row_height).floor().clamp(0.0, rows - 1.0) as u8;
+        if lane == LaneKind::Captions {
+            let reach = CAPTION_REACH / view.pixels_per_frame;
+            let away = |b: &Block| {
+                if place < b.from {
+                    b.from - place
+                } else if place >= b.to {
+                    place - b.to + 1e-9
+                } else {
+                    0.0
+                }
+            };
+            return self
+                .visible(lane, place - reach, place + reach)
+                .filter(|b| away(b) <= reach)
+                .min_by(|a, b| away(a).total_cmp(&away(b)).then(b.from.total_cmp(&a.from)));
+        }
+        // Later blocks are in front.
+        self.visible(lane, place, place)
+            .filter(|b| place >= b.from && place < b.to && (lane == LaneKind::Main || b.row == row))
+            .last()
+    }
+
     /// What lies at pixel (`x`, `y`) of a lane that is `height` pixels high.
     pub fn hit(
         &self,
@@ -388,20 +425,7 @@ impl Scene {
                 return Hit::Cut(cut.pieces.clone());
             }
         }
-        if lane == LaneKind::Captions
-            && self.captions_are_a_band(view.from, view.place(view.width), view.pixels_per_frame)
-        {
-            return Hit::CaptionsRow;
-        }
-        let rows = self.rows_of(lane) as f64;
-        let row_height = height / rows;
-        let row = ((height - y) / row_height).floor().clamp(0.0, rows - 1.0) as u8;
-        // Later blocks are in front.
-        let found = self
-            .visible(lane, place, place)
-            .filter(|b| place >= b.from && place < b.to && (lane == LaneKind::Main || b.row == row))
-            .last();
-        let Some(block) = found else {
+        let Some(block) = self.block_under(lane, view, x, y, height) else {
             return Hit::Empty;
         };
         match &block.target {

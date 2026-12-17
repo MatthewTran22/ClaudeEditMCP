@@ -28,6 +28,12 @@ Real mouse and key events through the DevTools protocol, one script per kind: cl
 - Traps found there: (1) press Ctrl+Z only if Delete changed something, or it undoes older history; (2) stacked Effects rows were 4 px each, so a lane now grows 12 px per row (`lib.rs` lane style); (3) at 1440x900 the last lane (Sound effects) is under the fold; the lane area scrolls.
 - The scripts live outside the repo (scratchpad `editor/timeline-check`).
 
+## Founder round 2 (lanes)
+- A click on the captions lane always chooses the ONE caption under it (`Scene::block_under`, 3 px reach so a 1 px caption in a band can be picked); `Hit::CaptionsRow` is gone. The whole row is chosen only from the lane name. A chosen thin caption is drawn as a white bar with black edges (`chosen_mark`).
+- Text, Effects and Overlay use one look: filled rounded block (`pill`), name inside only if it fits, otherwise only the hover text (`mouse::hover` sets `title` from `block_under`). No loose text. Rows are packed by time in core `place_items`, never by drawn width (test in `remove.rs`); a lane's height is 14 px per row.
+- Empty lanes show a hint (`lane_hint`); the Effects lane is always shown for that. A block whose file is missing on a lane other than Main is dashed with "File missing".
+- Zoom slider and +/- are correct (Fit = 0 at the left, + moves right); nothing changed.
+
 ## Open
 - A chosen cut mark has no Delete.
 - "Deleted N clips and M things" notes stay on screen after Undo (kit report list, not changed).

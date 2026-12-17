@@ -310,29 +310,26 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                     _ => "--video",
                 }
             }));
-            ctx.fill_rect(x0, y, w.max(1.0), h);
-            if matches!(block.kind, Kind::Text | Kind::Effect) {
-                let ink = if block.kind == Kind::Text {
-                    "--words"
-                } else {
-                    "--effect"
-                };
-                label(
-                    &ctx,
-                    &block.label,
-                    x0 + w.max(1.0),
-                    LABEL_BESIDE,
-                    y,
-                    h,
-                    colors.get(ink),
-                    true,
-                );
+            // A chosen one is wider and one pixel each side, so that it can be found at any zoom.
+            if chosen {
+                chosen_mark(&ctx, x0, w, y, h);
+            } else {
+                ctx.fill_rect(x0, y, w.max(1.0), h);
             }
             continue;
         }
         let dim = block.kind == Kind::Raw;
         ctx.set_global_alpha(if dim { 0.55 } else { 1.0 });
+        let missing = lane != LaneKind::Main
+            && block
+                .media
+                .and_then(|m| f.statuses.get(&m))
+                .is_some_and(|s| s.missing);
+        if missing {
+            missing_block(&ctx, &colors, x0, w, y, h);
+        }
         match block.kind {
+            _ if missing => {}
             Kind::Image if lane != LaneKind::Main => {
                 picture_block(&ctx, &colors, block, x0, w, y, h)
             }
@@ -359,7 +356,11 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                 } else {
                     "--words-quiet"
                 }));
-                ctx.fill_rect(x0, y + h / 2.0 - 4.0, w.max(1.0), 8.0);
+                if chosen {
+                    chosen_mark(&ctx, x0, w, y, h);
+                } else {
+                    ctx.fill_rect(x0, y + h / 2.0 - 4.0, w.max(1.0), 8.0);
+                }
             }
             Kind::Caption => {
                 ctx.set_fill_style_str(colors.get("--words-quiet"));
@@ -376,24 +377,30 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                 );
             }
             Kind::Text => {
-                ctx.set_fill_style_str(colors.get("--words"));
-                ctx.fill_rect(x0, y, w, h);
-                named(&ctx, &colors, block, x0, w, y, h, "--words-ink", "--words");
-            }
-            Kind::Sound => sound_block(&ctx, &colors, f, block, lane, x0, w, y, h),
-            Kind::Effect => {
-                ctx.set_fill_style_str(colors.get("--effect"));
-                ctx.fill_rect(x0, y, w, h);
-                named(
+                pill(&ctx, x0, y, w, h, colors.get("--words"));
+                label(
                     &ctx,
-                    &colors,
-                    block,
+                    &block.label,
                     x0,
                     w,
                     y,
                     h,
-                    "--effect-ink",
-                    "--effect",
+                    colors.get("--words-ink"),
+                    true,
+                );
+            }
+            Kind::Sound => sound_block(&ctx, &colors, f, block, lane, x0, w, y, h),
+            Kind::Effect => {
+                pill(&ctx, x0, y, w, h, colors.get("--effect"));
+                label(
+                    &ctx,
+                    &block.label,
+                    x0,
+                    w,
+                    y,
+                    h,
+                    colors.get("--effect-ink"),
+                    true,
                 );
             }
             Kind::Stretch => {}
@@ -480,40 +487,65 @@ fn label(
     }
 }
 
-/// Room for the name of a short text or effect, beside it.
-const LABEL_BESIDE: f64 = 140.0;
+/// The chosen one of many thin blocks: a bright bar with a dark edge on both sides, so that it can
+/// be seen among its neighbours even when it is one pixel wide.
+fn chosen_mark(ctx: &CanvasRenderingContext2d, x0: f64, w: f64, y: f64, h: f64) {
+    let w = w.max(3.0);
+    ctx.set_global_alpha(1.0);
+    ctx.set_fill_style_str("#000000");
+    ctx.fill_rect(x0 - 2.0, y, w + 4.0, h);
+    ctx.set_fill_style_str("#ffffff");
+    ctx.fill_rect(x0, y, w, h);
+}
 
-/// The name of a text or an effect: inside when it fits, else beside it in the block's colour, as the
-/// mock shows "Flash" next to a flash of a few frames.
-#[allow(clippy::too_many_arguments)]
-fn named(
+/// A filled block with rounded corners, the one look of Text, Effects and Overlay (and the mock's
+/// captions). Too narrow for corners, it is a plain bar.
+fn pill(ctx: &CanvasRenderingContext2d, x: f64, y: f64, w: f64, h: f64, fill: &str) {
+    ctx.set_fill_style_str(fill);
+    round_path(ctx, x, y, w, h);
+    ctx.fill();
+}
+
+fn round_path(ctx: &CanvasRenderingContext2d, x: f64, y: f64, w: f64, h: f64) {
+    ctx.begin_path();
+    let r = if w < 8.0 { 0.0 } else { 3.0_f64.min(h / 2.0) };
+    if r == 0.0 {
+        ctx.rect(x, y, w.max(0.5), h);
+        return;
+    }
+    ctx.move_to(x + r, y);
+    let _ = ctx.arc_to(x + w, y, x + w, y + h, r);
+    let _ = ctx.arc_to(x + w, y + h, x, y + h, r);
+    let _ = ctx.arc_to(x, y + h, x, y, r);
+    let _ = ctx.arc_to(x, y, x + w, y, r);
+    ctx.close_path();
+}
+
+/// A block whose file is gone: dark stripes, a dashed outline and its plain name.
+fn missing_block(
     ctx: &CanvasRenderingContext2d,
     colors: &Palette,
-    block: &Block,
     x0: f64,
     w: f64,
     y: f64,
     h: f64,
-    ink: &str,
-    beside: &str,
 ) {
-    let fits = ctx
-        .measure_text(&block.label)
-        .is_ok_and(|m| m.width() + 10.0 <= w);
-    if fits {
-        label(ctx, &block.label, x0, w, y, h, colors.get(ink), true);
-    } else {
-        label(
-            ctx,
-            &block.label,
-            x0 + w,
-            LABEL_BESIDE,
-            y,
-            h,
-            colors.get(beside),
-            true,
-        );
-    }
+    stripes(ctx, x0, y, w, h, "#2b2121", "#4a2f2d");
+    ctx.set_stroke_style_str(colors.get("--text-2"));
+    let dash = js_sys::Array::of2(&JsValue::from(4.0), &JsValue::from(3.0));
+    let _ = ctx.set_line_dash(&dash);
+    ctx.stroke_rect(x0 + 0.5, y + 0.5, (w - 1.0).max(0.0), h - 1.0);
+    let _ = ctx.set_line_dash(&js_sys::Array::new());
+    label(
+        ctx,
+        "File missing",
+        x0,
+        w,
+        y,
+        h,
+        colors.get("--text-2"),
+        true,
+    );
 }
 
 /// A picture on Overlay, as in the mock: its small picture at the start, its name beside it.
@@ -527,8 +559,7 @@ fn picture_block(
     y: f64,
     h: f64,
 ) {
-    ctx.set_fill_style_str(colors.get("--image"));
-    ctx.fill_rect(x0, y, w, h);
+    pill(ctx, x0, y, w, h, colors.get("--image"));
     // Like its name, the small picture stays in view while the start of the block is scrolled away.
     let end = x0 + w;
     let x0 = x0.max(0.0);

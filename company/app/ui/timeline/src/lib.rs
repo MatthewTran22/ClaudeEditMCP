@@ -83,9 +83,8 @@ pub fn TimelinePart() -> impl IntoView {
         }
         all.push(LaneKind::Text);
         all.push(LaneKind::Overlay);
-        if s.lanes.contains_key(&LaneKind::Effects) {
-            all.push(LaneKind::Effects);
-        }
+        // Always there, so that its hint says what it is for when nothing is on it.
+        all.push(LaneKind::Effects);
         all.extend([LaneKind::Main, LaneKind::Music, LaneKind::SoundEffects]);
         all
     });
@@ -336,7 +335,7 @@ fn lane_view(
         );
     };
     view! {
-        <div class="lane" class:dim=move || settings().hidden || settings().muted data-lane=class style=move || format!("--h: max(var(--lane-{var}), {}px)", u32::from(parts.scene.read().rows_of(lane)) * 12)>
+        <div class="lane" class:dim=move || settings().hidden || settings().muted data-lane=class style=move || format!("--h: max(var(--lane-{var}), {}px)", u32::from(parts.scene.read().rows_of(lane)) * 14)>
             <div class="head">
                 <span class="n" title="Choose everything on this lane" on:click=move |_| remove::choose_lane(lane)
                     on:contextmenu=move |ev| remove::lane_menu(lane, &ev, parts.menus)>{name}</span>
@@ -347,14 +346,29 @@ fn lane_view(
             </div>
             <div class="body"
                 on:pointerdown=move |ev| mouse::down(Row::Lane(lane), ev, parts)
-                on:pointermove=move |ev| mouse::moved(ev, parts)
+                on:pointermove=move |ev| { mouse::hover(Row::Lane(lane), &ev, parts); mouse::moved(ev, parts) }
                 on:pointerup=move |ev| mouse::up(ev, parts)
                 on:wheel=mouse::wheel
                 on:contextmenu=move |ev| context(Row::Lane(lane), ev, parts)>
                 <canvas data-lane=class></canvas>
                 <Show when=move || lane == LaneKind::Main && empty()><div class="first">"Your video goes here"</div></Show>
+                {lane_hint(lane).map(|text| view! {
+                    <Show when=move || parts.scene.read().lanes.get(&lane).is_none_or(Vec::is_empty)><div class="hint">{text}</div></Show>
+                })}
             </div>
         </div>
+    }
+}
+
+/// What a lane with nothing on it says it is for, in plain words.
+fn lane_hint(lane: LaneKind) -> Option<&'static str> {
+    match lane {
+        LaneKind::Text => Some("Titles and words you add"),
+        LaneKind::Overlay => Some("Pictures and videos on top"),
+        LaneKind::Effects => Some("Zooms and shakes"),
+        LaneKind::Music => Some("Music"),
+        LaneKind::SoundEffects => Some("Sounds"),
+        LaneKind::Main | LaneKind::Captions => None,
     }
 }
 
