@@ -59,3 +59,31 @@ impl Word {
         Ticks((self.start.0 + self.end.0) / 2)
     }
 }
+
+impl Speech {
+    /// Put in what was just heard in one part of the file, instead of what was there before.
+    pub fn put(&mut self, part: &HeardPart) {
+        let Span { from, to } = part.span;
+        let inside = |at: Ticks| at >= from && at < to;
+        self.words.retain(|w| !inside(w.middle()));
+        self.words.extend(part.words.iter().cloned());
+        self.words.sort_by_key(|w| w.start);
+        self.quiet.retain(|q| !inside(q.from));
+        self.quiet.extend(part.quiet.iter().copied());
+        self.quiet.sort_by_key(|q| q.from);
+        self.heard.push(part.span);
+        self.heard.sort_by_key(|h| h.from);
+        self.heard.dedup();
+        self.finished = part.finished;
+    }
+}
+
+/// The words of one part of a file, as Whisper finishes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardPart {
+    pub span: Span,
+    pub words: Vec<Word>,
+    pub quiet: Vec<Span>,
+    /// This was the last part.
+    pub finished: bool,
+}

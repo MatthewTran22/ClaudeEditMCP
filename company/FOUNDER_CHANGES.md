@@ -108,3 +108,10 @@ So `execute` must be able to:
 - check the result, all in one call: the words as they will be heard, pictures at the joins, loudness, and warnings (jump cuts in the same framing, choppy pieces, sounds that bury words or cannot be heard, labels too short to read, something covering the face). This is the tough viewer's job, built in.
 
 Sounds: the app comes with a small library of sounds that are free to use, searchable by what they are for, and Claude picks from it. Start from highlight/sounds and its CREDITS.md. People can add their own. Generating new sounds is not part of this version.
+
+## Who uses it, and how (17 December)
+- One person with one Claude chat does everything. No crews. The main test prompt is a casual one: "I have these videos, images and sounds in my project, make me a highlight video". The same Claude picks the story and does the edit.
+- Judging, polishing and choosing extra sounds is up to the person. Keep the check command, but small: what will be heard, pictures at the joins, and the few warnings that matter. Build it last.
+- Most people will use Claude on the web, not the desktop app. Claude on the web cannot reach a computer, so a small server of ours sits between them: Claude calls the server, and the app keeps an outgoing connection open to it. That server is built separately. In this build, keep the Claude crate's way of receiving a script separate from running it, so the same code can take scripts from the local address now and from that outgoing connection later.
+- Assets are added in the app, not in the chat: files attached to a Claude chat do not reach us. Claude sees them in the media list by name, kind, length and a small picture.
+- Each call from the web must answer within 240 seconds, so slow work runs in the background and a script can wait for it in a later call.
