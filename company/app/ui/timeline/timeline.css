@@ -115,3 +115,20 @@
 .ghost { position: absolute; top: 1px; bottom: 1px; border: 1px solid var(--select); background: rgba(255,255,255,.14); z-index: 6; pointer-events: none; }
 #pickbox { position: absolute; border: 1px solid var(--select); background: rgba(255,255,255,.08); z-index: 9; pointer-events: none; }
 
+/* Moved here from panels.css: these are the timeline's. */
+#tools .sep { width: 1px; height: 16px; background: var(--rule); margin: 0 6px; flex: none; }
+@media (max-width: 1279px), (max-height: 819px) {
+  #tools .b span { display: none; }
+  #tools .b:not(.word):not([data-do=split]) { width: 26px; padding: 0; justify-content: center; }
+  #tools .b.word span, #tools [data-do=split] span { display: inline; }
+  #tools input { width: 100px; }
+  .edit { padding: 0 8px; }
+}
+
+/* Lanes and ruler are canvases that fill their cell. */
+.lane canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lane.dim canvas { opacity: .35; }
+.lane.stretches { --h: 16px; border-bottom: 1px solid var(--line); }
+.lane .first { pointer-events: none; }
+#ruler .head .num { position: static; }
+#box { pointer-events: none; }

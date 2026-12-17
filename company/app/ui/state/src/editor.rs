@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use editor_core::captions::{Caption, captions};
 use editor_core::change::play;
+use editor_core::library::Span;
 use editor_core::review::ReviewRow;
 use editor_core::*;
 use editor_messages::*;
@@ -47,12 +48,21 @@ pub struct Editor {
     pub timeline: Memo<Arc<Timeline>>,
     pub layout: Memo<Arc<Layout>>,
     pub captions: Memo<Arc<Vec<Caption>>>,
+    /// Where the reel ends and the raw footage lies, at the squeeze of `view`. Places in it are what
+    /// `View::x_of` takes.
+    pub strip: Memo<Arc<Strip>>,
 
     // ---- What the person is doing ----
-    /// The frame on screen. The player moves it while playing; everyone else uses `seek`.
+    /// The frame of the reel on screen. The player moves it while playing; everyone else uses `seek`.
     pub playhead: RwSignal<Frames>,
+    /// Raw footage on screen instead of the reel, after a click in the raw part. The preview then says
+    /// "Raw footage", and Play plays the recording from here. The player moves `at` while playing;
+    /// everyone else uses `seek_raw`. `seek` goes back to the reel.
+    pub raw_at: RwSignal<Option<RawAt>>,
     /// Goes up with every jump, so that the player can tell a jump from its own progress.
     pub jumps: RwSignal<u64>,
+    /// Playing the reel, or the recording when `raw_at` is set. The reel stops at its end and never runs
+    /// on into the raw footage.
     pub playing: RwSignal<bool>,
     /// 1 is normal, 2 is twice as fast, below zero is backwards.
     pub play_speed: RwSignal<f64>,
@@ -67,6 +77,12 @@ pub struct Editor {
     pub snap: RwSignal<bool>,
     pub source: RwSignal<Option<SourceView>>,
     pub right_tab: RwSignal<Tab>,
+    pub left_tab: RwSignal<LeftTab>,
+    /// The window over everything, if one is open. The right side draws them; anyone may open one.
+    pub dialog: RwSignal<Option<Dialog>>,
+    /// Something carried with the mouse from one part to another. Set by the part it is picked up in,
+    /// used and cleared by the part it is dropped on, cleared by anyone on Esc or a drop elsewhere.
+    pub carrying: RwSignal<Option<Carried>>,
     /// The line in the middle of the tools row, and whether it offers Undo.
     pub notice: RwSignal<Option<(String, bool)>>,
     /// Things that went wrong, each kept until the person closes it: a message that fades can be missed.
@@ -96,6 +112,10 @@ pub struct Selection {
     pub caption: Option<(ClipId, WordKey, WordKey)>,
     /// A stretch marked on the ruler.
     pub stretch: Option<(Frames, Frames)>,
+    /// A stretch of raw footage chosen by dragging over it, for "Add to reel" (E).
+    pub raw: Option<(MediaId, Span)>,
+    /// A stretch in the thin line above Main. Its clips are in `clips` too.
+    pub slice: Option<SliceId>,
     /// The overlay or text has the arrow keys, because it was clicked in the preview.
     pub in_preview: bool,
 }
@@ -108,6 +128,47 @@ pub struct View {
     pub pixels_per_frame: f64,
     /// Pixels for footage, without the lane names.
     pub width: f64,
+    /// Frames of raw footage in one frame of place. 1: the same scale as the reel. See `Strip`.
+    pub squeeze: f64,
+}
+
+/// A moment of raw footage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RawAt {
+    pub media: MediaId,
+    pub at: Ticks,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftTab {
+    Media,
+    Words,
+    Text,
+    Effects,
+}
+
+/// The windows over the editor. See DESIGN.md section 7.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    Export,
+    History,
+    /// "kitchen.mp4 is used 3 times. Remove it and those clips?"
+    RemoveMedia(MediaId),
+    /// "Find file...": the file was moved.
+    Relink(MediaId),
+}
+
+/// What can be carried onto the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Carried {
+    /// A file from the Media list.
+    Media(MediaId),
+    /// A stretch of a recording: words from the Words panel, or raw footage chosen on the timeline.
+    Footage { media: MediaId, span: Span },
+    /// One of the sounds that come with the app.
+    LibrarySound { name: String, kind: MediaKind },
+    /// A text or an effect from the left panel, for its own lane.
+    Item { what: What, length: Frames },
 }
 
 /// A raw file in the preview.
@@ -151,6 +212,38 @@ impl View {
 
     pub fn frame(&self, x: f64) -> Frames {
         Frames((self.from + x / self.pixels_per_frame).round() as i64)
+    }
+
+    /// Pixels from the left edge of the lanes to a place of the strip, which need not be whole.
+    pub fn x_of(&self, place: f64) -> f64 {
+        (place - self.from) * self.pixels_per_frame
+    }
+
+    /// The place of the strip under a pixel, to give to `Strip::at`.
+    pub fn place(&self, x: f64) -> f64 {
+        self.from + x / self.pixels_per_frame
+    }
+
+    /// "Fit": all of the reel and the raw footage in view.
+    pub fn fit(&self, strip: &Strip) -> View {
+        let (pixels_per_frame, squeeze) = strip.fit(self.width);
+        View {
+            from: 0.0,
+            pixels_per_frame,
+            squeeze,
+            ..*self
+        }
+    }
+
+    /// Another zoom, keeping the place under pixel `x` where it is. The raw footage loosens with it.
+    pub fn zoomed(&self, strip: &Strip, pixels_per_frame: f64, x: f64) -> View {
+        let place = self.place(x);
+        View {
+            from: place - x / pixels_per_frame,
+            pixels_per_frame,
+            squeeze: strip.squeeze_at(self.width, pixels_per_frame),
+            ..*self
+        }
     }
 }
 
@@ -196,6 +289,16 @@ impl Editor {
             ))
         });
         let marks = Memo::new(move |_| marks_from(&review.read()));
+        let view = RwSignal::new(View {
+            from: 0.0,
+            pixels_per_frame: 0.5,
+            width: 1344.0,
+            squeeze: 1.0,
+        });
+        let strip = Memo::new(move |_| {
+            let squeeze = view.with(|v| v.squeeze);
+            Arc::new(strip(&timeline.get(), layout.read().length, squeeze))
+        });
 
         Editor {
             connected: RwSignal::new(false),
@@ -216,7 +319,9 @@ impl Editor {
             timeline,
             layout,
             captions,
+            strip,
             playhead: RwSignal::default(),
+            raw_at: RwSignal::new(None),
             jumps: RwSignal::new(0),
             playing: RwSignal::new(false),
             play_speed: RwSignal::new(1.0),
@@ -224,14 +329,13 @@ impl Editor {
             peek: RwSignal::new(None),
             listening_volume: RwSignal::new(80),
             selection: RwSignal::default(),
-            view: RwSignal::new(View {
-                from: 0.0,
-                pixels_per_frame: 0.5,
-                width: 1344.0,
-            }),
+            view,
             snap: RwSignal::new(true),
             source: RwSignal::new(None),
             right_tab: RwSignal::new(Tab::Details),
+            left_tab: RwSignal::new(LeftTab::Media),
+            dialog: RwSignal::new(None),
+            carrying: RwSignal::new(None),
             notice: RwSignal::new(None),
             problems: RwSignal::new(Vec::new()),
             files_over: RwSignal::new(None),
@@ -323,11 +427,105 @@ impl Editor {
         });
     }
 
-    /// Move the playhead by hand.
+    /// Move the playhead by hand, in the reel.
     pub fn seek(self, to: Frames) {
         let last = self.layout.read_untracked().length;
+        self.raw_at.set(None);
         self.playhead.set(Frames(to.0.clamp(0, last.0.max(0))));
         self.jumps.update(|n| *n += 1);
+    }
+
+    /// Show raw footage at a moment, after a click in the raw part. Playing goes on in the recording.
+    pub fn seek_raw(self, media: MediaId, at: Ticks) {
+        self.raw_at.set(Some(RawAt { media, at }));
+        self.jumps.update(|n| *n += 1);
+    }
+
+    /// Go to what is under a pixel of the lanes: the reel or the raw footage. Past the end, nothing.
+    pub fn seek_place(self, place: f64) {
+        match self.strip.read_untracked().at(place) {
+            Some(Spot::Reel(frame)) => self.seek(frame),
+            Some(Spot::Raw { media, at, .. }) => self.seek_raw(media, at),
+            None => {}
+        }
+    }
+
+    /// Put something from the left panel on the open edit at a frame of the reel: the playhead for a
+    /// click, the place under the mouse for a drop, so both give the same thing. What is added is chosen.
+    pub fn put(self, what: Carried, at: Frames) {
+        let t = self.timeline.get_untracked();
+        let (title, commands) = match what {
+            Carried::Media(id) => {
+                let Some(media) = self.project.read_untracked().media(id).cloned() else {
+                    return;
+                };
+                let Some(commands) = crate::placing::add_media(&t, &media, at) else {
+                    self.report(&format!("{} cannot be added there.", media.name));
+                    return;
+                };
+                (format!("Add {}", media.name), commands)
+            }
+            Carried::Footage { media, span } => {
+                let end = self.layout.read_untracked().main_length;
+                let place = if at >= end {
+                    InsertAt::End
+                } else {
+                    InsertAt::Frame(at)
+                };
+                (
+                    "Add to reel".to_string(),
+                    add_to_reel(t.id, media, span, place, None),
+                )
+            }
+            Carried::Item { what, length } => (
+                "Add".to_string(),
+                vec![crate::placing::add_item(&t, what, length, at)],
+            ),
+            Carried::LibrarySound { name, kind } => {
+                // The sound joins the project first; only then is there a file to place.
+                spawn_local(async move {
+                    let first = Request::Edit {
+                        title: format!("Add {name}"),
+                        commands: vec![Command::AddLibrarySound { name: name.clone() }],
+                    };
+                    let Some(Reply::Made(made)) = self.ask_or_tell(first).await else {
+                        return;
+                    };
+                    let Some(id) = made.media.first().copied() else {
+                        return;
+                    };
+                    let file = Media {
+                        id,
+                        name,
+                        path: String::new(),
+                        fingerprint: String::new(),
+                        kind,
+                        word_fixes: Vec::new(),
+                    };
+                    let t = self.timeline.get_untracked();
+                    if let Some(commands) = crate::placing::add_media(&t, &file, at) {
+                        self.edit_and_choose(format!("Add {}", file.name), commands);
+                    }
+                });
+                return;
+            }
+        };
+        self.edit_and_choose(title, commands);
+    }
+
+    /// An edit that adds things, which are chosen when they are made, so Details shows them.
+    pub fn edit_and_choose(self, title: String, commands: Vec<Command>) {
+        spawn_local(async move {
+            let request = Request::Edit { title, commands };
+            if let Some(Reply::Made(made)) = self.ask_or_tell(request).await
+                && !made.items.is_empty()
+            {
+                self.choose(Selection {
+                    items: made.items,
+                    ..Selection::default()
+                });
+            }
+        });
     }
 
     pub fn choose(self, selection: Selection) {
@@ -455,6 +653,15 @@ impl Editor {
             Event::Show { timeline } => self.open_timeline.set(timeline),
             Event::Watch { timeline, slice } => {
                 self.open_timeline.set(timeline);
+                // The reel stands still at the start of what is new. Only a press on Play starts it.
+                self.playing.set(false);
+                self.source.set(None);
+                let start = self
+                    .project
+                    .read_untracked()
+                    .timeline(timeline)
+                    .map_or(Frames::ZERO, |t| watch_from(t, slice));
+                self.seek(start);
                 let round = self.put_in_front.get_untracked().map_or(1, |(_, n)| n + 1);
                 self.put_in_front.set(Some((slice, round)));
             }
@@ -500,8 +707,17 @@ impl Editor {
             s.caption = s
                 .caption
                 .filter(|(id, ..)| t.clip(*id).is_some_and(Clip::is_live));
+            s.slice = s.slice.filter(|id| t.slice(*id).is_some());
+            s.raw = s.raw.filter(|(media, span)| still_raw(&t, *media, *span));
         });
     }
+}
+
+/// Whether a chosen stretch is still raw footage, after an edit that may have used it.
+fn still_raw(t: &Timeline, media: MediaId, span: Span) -> bool {
+    t.raw
+        .iter()
+        .any(|p| p.media == media && p.span.from <= span.from && span.to <= p.span.to)
 }
 
 fn marks_from(rows: &[ReviewRow]) -> Marks {
@@ -535,5 +751,85 @@ pub async fn recall(name: &str) -> Option<String> {
     {
         Ok(Reply::Remembered(value)) => value,
         _ => None,
+    }
+}
+
+/// Where Claude's "look at this" puts the playhead: the start of the slice in the reel, else the start.
+fn watch_from(t: &Timeline, slice: Option<SliceId>) -> Frames {
+    slice
+        .and_then(|slice| lay_out(t).slice(t, slice))
+        .map_or(Frames::ZERO, |stretch| stretch.from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream() -> Timeline {
+        let mut t = Timeline::new(TimelineId(1), "Edit 1");
+        t.raw.push(RawPart {
+            media: MediaId(2),
+            span: Span {
+                from: Ticks::from_seconds(1800.0),
+                to: Ticks::from_seconds(9060.0),
+            },
+        });
+        t
+    }
+
+    #[test]
+    fn zooming_keeps_the_place_under_the_mouse_and_loosens_the_raw_footage() {
+        let strip = strip(&stream(), Frames(5400), 1.0);
+        let fit = View {
+            from: 30.0,
+            pixels_per_frame: 1.0,
+            width: 1000.0,
+            squeeze: 1.0,
+        }
+        .fit(&strip);
+        assert_eq!(fit.from, 0.0);
+        assert!(fit.squeeze > 1.0);
+        let zoomed = fit.zoomed(&strip, fit.pixels_per_frame * 4.0, 700.0);
+        assert!((zoomed.place(700.0) - fit.place(700.0)).abs() < 1e-9);
+        assert!(zoomed.squeeze < fit.squeeze);
+        assert!((zoomed.x_of(zoomed.place(123.0)) - 123.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn claude_shows_a_stretch_from_where_its_clips_start_in_the_reel() {
+        let mut t = stream();
+        let clip = |id: u32, slice: Option<SliceId>| Clip {
+            slice,
+            ..Clip::new(
+                ClipId(id),
+                Source::Media(MediaId(2)),
+                Ticks::from_seconds(100.0),
+                Frames::from_seconds(10.0, Rate::THIRTY),
+            )
+        };
+        t.main = vec![
+            clip(10, None),
+            clip(11, Some(SliceId(4))),
+            clip(12, Some(SliceId(4))),
+        ];
+        assert_eq!(
+            watch_from(&t, Some(SliceId(4))),
+            Frames::from_seconds(10.0, t.rate)
+        );
+        assert_eq!(watch_from(&t, Some(SliceId(9))), Frames::ZERO);
+        assert_eq!(watch_from(&t, None), Frames::ZERO);
+    }
+
+    #[test]
+    fn a_chosen_stretch_of_raw_footage_goes_once_it_is_used() {
+        let mut t = stream();
+        let chosen = Span {
+            from: Ticks::from_seconds(2000.0),
+            to: Ticks::from_seconds(2010.0),
+        };
+        assert!(still_raw(&t, MediaId(2), chosen));
+        assert!(!still_raw(&t, MediaId(3), chosen));
+        t.raw[0].span.from = Ticks::from_seconds(2005.0);
+        assert!(!still_raw(&t, MediaId(2), chosen));
     }
 }

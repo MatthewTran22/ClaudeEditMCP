@@ -4,7 +4,11 @@
 mod connection;
 mod editor;
 mod files;
+pub mod placing;
 
 pub use connection::ask;
-pub use editor::{Editor, Marks, Selection, SourceView, Tab, View, editor, recall, start};
+pub use editor::{
+    Carried, Dialog, Editor, LeftTab, Marks, RawAt, Selection, SourceView, Tab, View, editor,
+    recall, start,
+};
 pub use files::{DropSpot, add_files, upload};

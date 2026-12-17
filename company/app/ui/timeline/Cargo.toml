@@ -12,4 +12,7 @@ editor-ui-kit.workspace = true
 editor-ui-state.workspace = true
 leptos.workspace = true
 wasm-bindgen.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "HtmlImageElement", "PointerEvent", "WheelEvent", "KeyboardEvent", "DomRect", "ResizeObserver", "ResizeObserverEntry", "Performance"] }
+js-sys = "0.3"
+gloo-net = { version = "0.6", features = ["http"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "HtmlImageElement", "PointerEvent", "WheelEvent", "KeyboardEvent", "DomRect", "ResizeObserver", "ResizeObserverEntry", "Performance", "TextMetrics", "CssStyleDeclaration", "HtmlDivElement", "MouseEvent", "Event", "EventTarget", "DomRectReadOnly", "AddEventListenerOptions", "ResizeObserverOptions", "ResizeObserverBoxOptions"] }

@@ -109,3 +109,86 @@ svg.i .f { fill: currentColor; stroke: none; }
 .b[disabled] { color: var(--text-3); background: none; pointer-events: none; }
 .b.main[disabled] { background: var(--lane); }
 
+/* ------------------------------------------- shared by the panels and the timeline */
+.mark { width: 9px; height: 10px; flex: none; background: var(--claude); clip-path: polygon(0 0, 100% 0, 50% 100%); display: inline-block; }
+.mark.off { background: var(--text-3); }
+.mark.plain { background: var(--text); }
+.spin { width: 12px; height: 12px; flex: none; margin-right: 7px; border: 1.5px solid #5c5c5c; border-top-color: var(--text); border-radius: 50%; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+.short { display: none; }
+.panel { background: var(--panel); min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.tabs { height: 32px; flex: none; display: flex; padding: 0 4px; border-bottom: 1px solid var(--line); font-size: var(--size-l); }
+.tabs button { padding: 0 9px; color: var(--text-2); position: relative; display: flex; align-items: center; gap: 6px; }
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected=true] { color: var(--text); font-weight: 600; }
+.tabs button[aria-selected=true]::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: -1px; height: 2px; background: var(--text); }
+.tabs .num { font-size: var(--size); font-weight: 400; color: var(--text-2); }
+.scroll { flex: 1; min-height: 0; overflow: auto; overflow-x: hidden; }
+.field { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; height: 24px; padding: 0 6px; background: var(--window); border: 1px solid var(--rule); border-radius: var(--corner); color: var(--text-3); }
+.field input { flex: 1; width: 100%; min-width: 0; background: none; border: 0; color: var(--text); user-select: text; }
+.field input:focus-visible { outline: 0; }
+.field:focus-within { border-color: #8a8a8a; }
+.filter { display: flex; flex: none; padding: 0 8px 6px; border-bottom: 1px solid var(--rule); }
+.filter button { height: 22px; padding: 0 8px; color: var(--text-2); border-radius: var(--corner); }
+.filter button:hover { color: var(--text); }
+.filter button[aria-pressed=true] { background: var(--control); color: var(--text); }
+.none { padding: 10px 12px; color: var(--text-2); }
+.value { height: 20px; width: 100%; background: var(--window); border: 1px solid transparent; border-radius: var(--corner); padding: 2px 5px 0; text-align: right; font-family: var(--num); font-weight: 400; color: var(--text); user-select: text; }
+.value.left { padding-top: 0; text-align: left; font-family: var(--ui); height: 22px; }
+.value:hover { border-color: #555; }
+.value:focus { border-color: #8a8a8a; outline: 0; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; background: none; --at: 50%; }
+input[type=range]::-webkit-slider-runnable-track { height: 2px; background: linear-gradient(90deg, var(--text-2) var(--at), #545454 var(--at)); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 7px; height: 14px; margin-top: -6px; background: #dcdcdc; border-radius: 1px; }
+input[type=range]:hover::-webkit-slider-thumb { background: #fff; }
+select { height: 22px; width: 100%; background: var(--window); border: 1px solid transparent; border-radius: var(--corner); padding: 0 20px 0 6px; appearance: none;
+  background: var(--window) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23bdbdbd' stroke-width='1.3' stroke-linecap='square'%3E%3Cpath d='m4.500 6.500 3.500 3.500 3.500-3.500'/%3E%3C/svg%3E") no-repeat right 3px center; }
+select:hover { border-color: #555; }
+option { background: var(--panel); }
+.check { appearance: none; width: 14px; height: 14px; border: 1px solid #8a8a8a; background: var(--window); border-radius: 1px; display: inline-grid; place-items: center; flex: none; }
+.check:checked { background: #dcdcdc; border-color: #dcdcdc; }
+.check:checked::after { content: ""; width: 8px; height: 4px; border: solid #141414; border-width: 0 0 1.6px 1.6px; transform: rotate(-45deg) translate(.5px, -1px); }
+.choice { display: flex; background: var(--window); border-radius: var(--corner); }
+.choice button { flex: 1; height: 22px; color: var(--text-2); border-radius: var(--corner); padding: 0 4px; }
+.choice button:hover { color: var(--text); }
+.choice button[aria-pressed=true] { background: var(--control); color: var(--text); }
+.swatch { width: 100%; height: 20px; border: 1px solid #555; background: none; border-radius: var(--corner); padding: 0; }
+.swatch::-webkit-color-swatch-wrapper { padding: 2px; } .swatch::-webkit-color-swatch { border: 0; }
+textarea { width: 100%; height: 46px; resize: none; background: var(--window); border: 1px solid transparent; border-radius: var(--corner); color: var(--text); font: 400 var(--size-l)/18px var(--ui); padding: 4px 6px; margin-bottom: 4px; user-select: text; display: block; }
+textarea:focus { border-color: #8a8a8a; outline: 0; }
+
+/* ------------------------------------------------------ menus and windows */
+.menu { position: fixed; z-index: 100; min-width: 200px; max-height: 70vh; overflow: auto; background: var(--lane); box-shadow: var(--float); border-radius: 3px; padding: 4px 0; }
+.menu button { width: 100%; height: 26px; padding: 0 12px; display: flex; align-items: center; gap: 10px; text-align: left; white-space: nowrap; }
+.menu button:hover, .menu button:focus-visible { background: #4a4a4a; outline: 0; }
+.menu button[disabled] { color: var(--text-3); pointer-events: none; }
+.menu kbd { margin-left: auto; padding-left: 24px; font: inherit; color: var(--text-2); }
+.menu hr { border: 0; border-top: 1px solid #424242; margin: 4px 0; }
+.menu .say { padding: 6px 12px; max-width: 300px; color: var(--text-2); }
+.menu .when { font-family: var(--num); width: 34px; }
+.menu .who { width: 50px; display: flex; align-items: center; gap: 4px; }
+.menu .later { color: var(--text-3); }
+.menu .now { background: var(--control); }
+
+@media (max-width: 1279px), (max-height: 819px) {
+  .long { display: none; } .short { display: inline; }
+  .tabs button { padding: 0 7px; } .tabs button[aria-selected=true]::after { left: 7px; right: 7px; }
+}
+
+/* ------------------------------------- rows of controls and windows (the kit's Row, Window) */
+/* The right panel's css has the same rules for now; they are the kit's. */
+.row { display: grid; grid-template-columns: 82px minmax(0, 1fr) 50px; align-items: center; gap: 8px; min-height: 26px; }
+.row > label, .row > .lab { color: var(--text-2); white-space: nowrap; }
+.row .wide { grid-column: 2 / 4; min-width: 0; }
+.shade, #shade { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.45); display: grid; place-items: center; }
+.window { width: 480px; max-width: calc(100vw - 24px); background: var(--panel); box-shadow: var(--float); border-radius: 3px; }
+.window header { height: 36px; display: flex; align-items: center; padding: 0 5px 0 14px; font-size: var(--size-l); font-weight: 600; border-bottom: 1px solid var(--line); }
+.window header .b { margin-left: auto; }
+.window .in { padding: 10px 14px; }
+.window .in p { color: var(--text-2); line-height: 18px; user-select: text; }
+.window footer { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); color: var(--text-2); }
+.window footer .b:first-of-type { margin-left: auto; }
+@media (max-width: 1279px), (max-height: 819px) {
+  .row { grid-template-columns: 70px minmax(0, 1fr) 46px; gap: 6px; }
+}

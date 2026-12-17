@@ -1,0 +1,89 @@
+/* Lifted from design/mock/index.html, the approved look. Change values only when DESIGN.md does. */
+/* The left panel: Media, Words, Text, Effects. */
+/* Not in base.css: the simple page has a .bar of its own. */
+.bar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+#left { grid-area: left; border-right: 1px solid var(--line); }
+
+.file { height: 48px; outline-offset: -1px; display: flex; align-items: center; gap: 9px; padding: 0 8px; }
+.file:hover { background: var(--lane); }
+.file.on { background: var(--control); }
+.file .pic { width: 62px; height: 35px; flex: none; background: var(--window) center/cover; position: relative; overflow: hidden; }
+.file .pic canvas { width: 62px; height: 35px; display: block; }
+.file .pic.snd { background: var(--sound); }
+.file .what { min-width: 0; flex: 1; }
+.file .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .meta { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file.on .meta { color: var(--text-2); }
+.file .used { color: var(--text-2); display: flex; align-items: center; gap: 2px; flex: none; }
+.file .used svg { width: 12px; height: 12px; }
+.missing { color: var(--error); }
+#job { flex: none; height: 24px; border-top: 1px solid var(--line); display: flex; align-items: center; padding: 0 2px 0 8px; color: var(--text-2); position: relative; }
+#job::before { content: ""; position: absolute; left: 0; top: -1px; height: 1px; width: var(--done); background: var(--text-2); }
+#job > span { white-space: nowrap; overflow: hidden; } #job .b { margin-left: auto; height: 20px; }
+
+/* Words */
+.said { display: grid; grid-template-columns: 52px 1fr; padding: 3px 8px; height: 24px; overflow: hidden; white-space: nowrap; font-size: var(--size-l); line-height: 18px; position: relative; }
+.said .text { overflow: hidden; }
+.long-list { position: relative; }
+.long-list .page { position: absolute; left: 0; right: 0; }
+.scroll.words { position: relative; }
+.progress { flex: none; display: flex; align-items: center; padding: 4px 10px 6px; color: var(--text-2); border-bottom: 1px solid var(--rule); }
+.said .w.fixed { text-decoration: underline dotted var(--text-3); text-underline-offset: 3px; }
+.said .w.hit.cur { box-shadow: 0 0 0 1px var(--select); }
+.picked-bar.fixing .value { flex: 1; min-width: 0; width: auto; }
+.picked-bar.fixing .b:first-of-type { margin-left: 0; }
+.bar.which { padding-top: 0; }
+.bar.which select { flex: 1; }
+.said:hover { background: var(--lane); }
+.said .at { font: 400 var(--size-s)/18px var(--num); color: var(--text-3); position: relative; top: 1px; }
+.said .at.cutline, .said.now .at { color: var(--text-2); }
+.said.now { background: var(--lane); }
+.said .w { padding: 1px 0; }
+.said .w:hover { background: var(--control); }
+.said .w.gone { color: var(--text-3); text-decoration: line-through; text-decoration-thickness: 1px; }
+.said .w.now { box-shadow: inset 0 -2px 0 var(--playhead); }
+.said .w.picked { background: var(--select); color: #111; text-decoration-color: #111; }
+.said .w.hit { box-shadow: 0 0 0 1px var(--text-2); }
+.said .at .mark { vertical-align: -1px; }
+.said .back { position: absolute; right: 6px; top: 2px; height: 20px; padding: 0 7px; background: var(--control); border-radius: var(--corner); opacity: 0; font-size: var(--size); }
+.said:hover .back, .said .back:focus-visible { opacity: 1; }
+.picked-bar { flex: none; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-top: 1px solid var(--line); color: var(--text-2); }
+.picked-bar .b { margin-left: auto; }
+
+/* Text and effect samples */
+.sect { padding: 7px 10px 10px; border-bottom: 1px solid var(--rule); }
+.sect > h3 { font-size: var(--size); line-height: 22px; font-weight: 600; margin-bottom: 2px; }
+.samples { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.sample { height: 58px; background: var(--window) center/cover; display: grid; place-items: center; overflow: hidden; position: relative; text-align: center; padding-bottom: 16px; }
+.sample:hover { box-shadow: inset 0 0 0 1px var(--text-2); }
+.sample .cap { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; font: 400 var(--size-s)/16px var(--ui); color: var(--text); background: #1a1a1a; text-shadow: none; }
+.samples.fx { grid-template-columns: 1fr 1fr 1fr; }
+.samples.fx .sample { background: var(--lane); color: var(--effect-ramp); }
+svg.ramp { width: 60px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+
+/* Media */
+.files.landing { box-shadow: inset 0 0 0 1px var(--text-2); }
+.file input.value { height: 20px; text-align: left; font-family: var(--ui); padding-top: 0; }
+.group { padding: 10px 8px 4px; font-size: var(--size); line-height: 18px; font-weight: 600; color: var(--text-2); border-top: 1px solid var(--rule); margin-top: 6px; }
+.none.hint { padding-top: 0; color: var(--text-3); }
+.file .b.box { flex: none; }
+.ghost { position: fixed; z-index: 120; pointer-events: none; padding: 3px 8px; background: var(--control); border-radius: var(--corner); box-shadow: var(--float); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Text samples show what they will look like over the picture. */
+.sample .sample-text { text-shadow: 0 0 2px #000; }
+.sample.text-plain .sample-text { font-weight: 400; font-size: 17px; text-shadow: 0 1px 2px #000; }
+.sample.text-bold .sample-text { font-weight: 800; font-size: 18px; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+.sample.text-label .sample-text { font-weight: 600; font-size: 13px; background: #111; padding: 1px 7px; text-shadow: none; }
+.sample.text-big-word .sample-text { font-weight: 900; font-size: 25px; letter-spacing: -.5px; text-shadow: 0 0 3px #000; }
+.sample[disabled] { opacity: .45; pointer-events: none; }
+.add-text { padding: 8px 10px 2px; }
+
+/* The line for background work: the words are a button that lists everything. */
+#job > button.text { flex: 1; min-width: 0; text-align: left; overflow: hidden; color: inherit; height: 100%; display: flex; align-items: center; }
+#job .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#job .rest { flex: none; white-space: nowrap; }
+
+/* The label of a row is longer here than in Details: "Words at once". */
+#left .sect .row { grid-template-columns: 96px minmax(0, 1fr) 46px; }
+.sample .cap { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 3px; }
+@media (max-width: 1279px), (max-height: 819px) { .samples.fx { grid-template-columns: 1fr 1fr; } }

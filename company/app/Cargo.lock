@@ -1246,6 +1246,8 @@ version = "0.1.0"
 dependencies = [
  "editor-core",
  "leptos",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -1258,7 +1260,11 @@ dependencies = [
  "editor-ui-player",
  "editor-ui-state",
  "editor-ui-timeline",
+ "gloo-net",
+ "gloo-timers",
+ "js-sys",
  "leptos",
+ "wasm-bindgen",
  "web-sys",
 ]
 
@@ -1270,9 +1276,14 @@ dependencies = [
  "editor-messages",
  "editor-ui-kit",
  "editor-ui-state",
+ "futures-util",
  "gloo-net",
+ "gloo-timers",
+ "js-sys",
  "leptos",
+ "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 
@@ -1315,6 +1326,9 @@ dependencies = [
  "editor-messages",
  "editor-ui-kit",
  "editor-ui-state",
+ "gloo-net",
+ "gloo-timers",
+ "js-sys",
  "leptos",
  "wasm-bindgen",
  "web-sys",

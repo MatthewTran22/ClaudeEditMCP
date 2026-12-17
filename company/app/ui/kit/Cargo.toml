@@ -3,8 +3,10 @@ name = "editor-ui-kit"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Buttons, icons, times and base.css: what every part of the interface shares."
+description = "Buttons, icons, times, fields, menus, windows and base.css: what every part of the interface shares."
 
 [dependencies]
 editor-core.workspace = true
 leptos.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "PointerEvent", "MouseEvent", "KeyboardEvent", "Event", "EventTarget", "DomRect", "Node", "NodeList", "HtmlCollection", "CssStyleDeclaration"] }

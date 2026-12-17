@@ -3,7 +3,7 @@ name = "editor-ui-panels"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Top bar, left and right panels, the frame around the preview, and all windows and menus."
+description = "Everything outside the timeline and the picture: left (Media, Words, Text, Effects) and right (top bar, preview frame, Details, Changes, windows)."
 
 [dependencies]
 editor-core.workspace = true
@@ -13,4 +13,9 @@ editor-ui-state.workspace = true
 editor-ui-timeline.workspace = true
 editor-ui-player.workspace = true
 leptos.workspace = true
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "PointerEvent", "KeyboardEvent", "DomRect"] }
+# Left and right share this file: ask the lead (requests/) to add to it, so neither edits it alone.
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlSelectElement", "HtmlTextAreaElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "HtmlImageElement", "PointerEvent", "MouseEvent", "KeyboardEvent", "FocusEvent", "WheelEvent", "DragEvent", "DataTransfer", "Event", "EventTarget", "DomRect", "ResizeObserver", "ResizeObserverEntry"] }
+gloo-net = { version = "0.6", features = ["http"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen.workspace = true

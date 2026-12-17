@@ -1,12 +1,19 @@
 //! What every part of the interface shares. `base.css` beside this crate holds the colours, sizes and
 //! buttons from DESIGN.md.
 
+mod fields;
 mod icons;
+mod menu;
+pub mod number;
 pub mod times;
+mod window;
 
 use leptos::prelude::*;
 
+pub use fields::{Choice, Dropdown, Live, Row, Slider, SliderRow, TickBox, ValueField};
 pub use icons::{Icon, Picture};
+pub use menu::{Entry, MenuLayer, Menus, step as menu_step};
+pub use window::Window;
 
 /// A small button with only a picture. It always says its name and key when the mouse rests on it.
 #[component]
