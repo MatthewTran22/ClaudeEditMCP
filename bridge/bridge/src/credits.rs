@@ -14,6 +14,8 @@ pub enum Permit {
     TooFew { left: i64 },
     /// This job failed or ran out of time before. A new try needs a new job.
     Over { left: i64 },
+    /// This job was finished and paid for already. A permit is for a new video, so it needs a new job.
+    Paid { left: i64 },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -93,7 +95,10 @@ pub async fn hold(db: &Db, person: &Person, jobs: &[String]) -> Result<Permit> {
     let mut left = before;
     for job in jobs {
         match state_of(&mut tx, &person.0, job).await? {
-            JobState::Held | JobState::Charged => continue,
+            // Asking again for a held job changes nothing, so a lost answer can be asked for again.
+            JobState::Held => continue,
+            // A paid job must not be a permit again, or one charge could cover many videos.
+            JobState::Charged => return Ok(Permit::Paid { left: before }),
             JobState::GivenBack | JobState::Expired => return Ok(Permit::Over { left: before }),
             JobState::Unknown => {}
         }
@@ -188,8 +193,9 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(settle(&db, &p, "a", true).await.unwrap(), (JobState::Charged, 2));
         }
-        // Asking again, or calling it failed afterwards, changes nothing.
-        assert_eq!(hold(&db, &p, &jobs(&["a"])).await.unwrap(), Permit::Allowed { left: 2 });
+        // Calling it failed afterwards changes nothing, and a paid job is no permit for another video.
+        assert_eq!(hold(&db, &p, &jobs(&["a"])).await.unwrap(), Permit::Paid { left: 2 });
+        assert_eq!(hold(&db, &p, &jobs(&["b", "a"])).await.unwrap(), Permit::Paid { left: 2 });
         assert_eq!(settle(&db, &p, "a", false).await.unwrap(), (JobState::Charged, 2));
         assert_eq!(pots(&db, &p.0).await.unwrap(), Pots { given: 3, free: 2, held: 0, spent: 1 });
     }

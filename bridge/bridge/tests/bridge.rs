@@ -59,13 +59,17 @@ impl Running {
     }
 
     async fn app_version(&self, p: &NewPerson, computer: &str, version: &str) -> App {
+        self.app_named(p, computer, computer, version).await
+    }
+
+    async fn app_named(&self, p: &NewPerson, id: &str, name: &str, version: &str) -> App {
         let mut app = App(self.socket(&p.helper_secret).await.unwrap());
         app.say(FromApp::Hello {
             protocol: PROTOCOL,
             app_version: version.into(),
-            computer_id: computer.into(),
-            computer_name: computer.into(),
-            tools: Some(Descriptions { search: "Look up.".into(), execute: format!("Run a script on {computer}.") }),
+            computer_id: id.into(),
+            computer_name: name.into(),
+            tools: Some(Descriptions { search: "Look up.".into(), execute: format!("Run a script on {name}.") }),
         })
         .await;
         app
@@ -211,7 +215,8 @@ async fn every_state_has_a_plain_sentence() {
 
     let one = b.app(&p, "Desk").await.welcome().await;
     let mut two = b.app(&p, "Laptop").await.welcome().await;
-    problem("open on 2 computers: Desk and Laptop").await;
+    problem("open on 2 computers: Desk (connected just now, code Desk) and Laptop (connected just now, code Lapt)").await;
+    problem("helper new-secret").await;
     two.say(FromApp::Bye { reason: Leaving::Closed }).await;
     assert!(two.hear().await.is_none());
     tokio::spawn(one.echo("Desk".into()));
@@ -350,4 +355,62 @@ async fn a_held_credit_comes_back_by_itself() {
     assert!(matches!(app.hear().await, Some(FromBridge::PermitAnswer { allowed: true, credits: 2, .. })));
     tokio::time::sleep(Duration::from_millis(3000)).await;
     assert_eq!(credits::pots(&b.db().await, &p.person).await.unwrap().free, 3);
+}
+
+#[tokio::test]
+async fn a_restarted_bridge_does_not_wait_for_a_computer_that_is_not_there() {
+    let first = start(|_| {}).await;
+    let p = first.person().await;
+    // A bridge that was killed leaves "connected" behind, and the time is recent.
+    sqlx::query("UPDATE people SET presence = 'connected', presence_at = ? WHERE id = ?").bind(bridge::now()).bind(&p.person).execute(&first.db().await).await.unwrap();
+    let again = start(|s| s.database = first.settings.database.clone()).await;
+    let link = format!("{}/c/{}/mcp", again.address, p.link.split('/').nth(4).unwrap());
+    let (worked, text) = claude(&link, "search", "anything").await;
+    assert!(!worked && text.contains("cannot be reached"), "{text}");
+}
+
+#[tokio::test]
+async fn two_computers_with_the_same_name_can_be_told_apart() {
+    let b = start(|_| {}).await;
+    let p = b.person().await;
+    let _one = b.app_named(&p, "1a2b-first", "MATTHEWPC", "0.1.0").await.welcome().await;
+    let _two = b.app_named(&p, "9f3c-second", "MATTHEWPC", "0.1.0").await.welcome().await;
+    let (_, text) = claude(&p.link, "search", "x").await;
+    assert!(text.contains("MATTHEWPC (connected just now, code 1a2b) and MATTHEWPC (connected just now, code 9f3c)"), "{text}");
+}
+
+#[tokio::test]
+async fn a_new_computer_replaces_one_that_went_silent() {
+    let b = start(|s| s.heartbeat = Duration::from_millis(100)).await;
+    let p = b.person().await;
+    // Nobody reads or answers, as when a computer falls asleep without saying goodbye.
+    let _asleep = b.app_named(&p, "old", "Desk", "0.1.0").await.welcome().await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let new = b.app_named(&p, "new", "Desk", "0.1.0").await.welcome().await;
+    tokio::spawn(new.echo("new".into()));
+    assert_eq!(claude(&p.link, "execute", "1").await, (true, "new: 1".into()));
+}
+
+#[tokio::test]
+async fn questions_about_a_job_cannot_pile_up() {
+    let b = start(|s| s.answer_within = Duration::from_millis(600)).await;
+    let p = b.person().await;
+    let mut app = b.app(&p, "Desk").await.welcome().await;
+    let link = p.link.clone();
+    let slow = tokio::spawn(async move { claude(&link, "execute", "slow()").await });
+    assert!(matches!(app.hear().await, Some(FromBridge::Call { .. })));
+    let first = slow.await.unwrap().1;
+    let job = first.split('"').nth(1).unwrap().to_string();
+    let asks: Vec<_> = (0..7)
+        .map(|_| {
+            let (link, job) = (p.link.clone(), job.clone());
+            tokio::spawn(async move { claude(&link, "search", &job).await.1 })
+        })
+        .collect();
+    let mut refused = 0;
+    for a in asks {
+        refused += a.await.unwrap().contains("waiting already") as usize;
+    }
+    assert_eq!(refused, 3, "four may wait, the rest are told at once");
+    drop(app);
 }

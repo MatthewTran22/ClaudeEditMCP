@@ -73,6 +73,20 @@ impl Lab {
         Some(Descriptions { search: find("search")?, execute: find("execute")? })
     }
 
+    /// The folder of the open project, asked with a script of our own, so nothing of Claude's can change the answer.
+    pub async fn folder(&self) -> Result<Option<String>, Trouble> {
+        let reply = self.call("execute", "code", "return JSON.stringify({ folder: status().folder })").await?;
+        let said: Value = serde_json::from_str(&reply.text()).unwrap_or_default();
+        Ok(said["folder"].as_str().map(String::from))
+    }
+
+    /// Takes clips out of the project for good. Only used on videos that were made without a permit.
+    pub async fn delete_clips(&self, names: &[String]) -> bool {
+        let mut code: String = names.iter().map(|n| format!("delete_clip({});\n", json!(n))).collect();
+        code.push_str("return \"done\"");
+        self.call("execute", "code", &code).await.is_ok_and(|r| r.worked)
+    }
+
     /// Is the lab busy with this project, and what went wrong last?
     pub async fn busy_with(&self, folder: &str) -> (bool, String) {
         let code = "const s = status(); return JSON.stringify({ folder: s.folder, now: s.now, problem: s.problem })";

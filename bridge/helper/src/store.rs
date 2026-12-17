@@ -4,10 +4,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::script::Known;
-
-/// How many paid clips we remember, so that changing one stays free while it is being made again
-const PAID_KEPT: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Secrets {
@@ -37,6 +33,9 @@ pub struct Job {
     pub began: u64,
     pub stage: Stage,
 }
+
+/// Names of the clips that have a permit, by project folder
+pub type Known = std::collections::HashMap<String, Vec<String>>;
 
 pub struct Store {
     home: PathBuf,
@@ -123,16 +122,30 @@ impl Store {
     /// The bridge has heard how this job ended.
     pub fn settled(&mut self, id: &str) -> Result<()> {
         match self.jobs.iter().find(|j| j.id == id).map(|j| j.stage) {
-            Some(Stage::Made) => {
-                let paid = self.jobs.iter().filter(|j| j.stage == Stage::Paid).count();
-                if paid >= PAID_KEPT && let Some(oldest) = self.jobs.iter().position(|j| j.stage == Stage::Paid) {
-                    self.jobs.remove(oldest);
-                }
-                self.set(id, Stage::Paid)
-            }
+            Some(Stage::Made) => self.set(id, Stage::Paid),
             Some(Stage::Failed) => self.remove(id),
             _ => Ok(()),
         }
+    }
+
+    /// What one job is now. Its clip may have been renamed since it began.
+    pub fn job(&self, id: &str) -> Option<Job> {
+        self.jobs.iter().find(|j| j.id == id).cloned()
+    }
+
+    /// A paid clip got a new name. The payment stays with the clip, or changing it again would cost a second credit.
+    pub fn rename(&mut self, folder: &str, from: &str, to: &str) -> Result<()> {
+        for job in self.jobs.iter_mut().filter(|j| j.folder == folder && j.clip == from && j.stage != Stage::Failed) {
+            job.clip = to.into();
+        }
+        self.save()
+    }
+
+    /// A paid clip that is gone from its project does not need to be remembered. One that is still there always is.
+    pub fn forget_gone(&mut self, folder: &str, clips: &[String]) -> Result<()> {
+        let before = self.jobs.len();
+        self.jobs.retain(|j| !(j.stage == Stage::Paid && j.folder == folder && !clips.contains(&j.clip)));
+        if self.jobs.len() < before { self.save() } else { Ok(()) }
     }
 
     pub fn known(&self) -> Known {
@@ -141,5 +154,29 @@ impl Store {
             known.entry(j.folder.clone()).or_default().push(j.clip.clone());
         }
         known
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paid_clips_are_remembered_as_long_as_they_exist() {
+        let home = std::env::temp_dir().join(format!("edbridge/store-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut store = Store::open(&home).unwrap();
+        let names: Vec<String> = (0..30).map(|i| format!("clip {i}")).collect();
+        for job in store.add("folder", &names).unwrap() {
+            store.set(&job.id, Stage::Made).unwrap();
+            store.settled(&job.id).unwrap();
+        }
+        assert_eq!(store.known()["folder"].len(), 30);
+        // Only when the clip is gone from the project is its payment forgotten.
+        store.rename("folder", "clip 0", "first").unwrap();
+        store.forget_gone("folder", &names[..29].iter().cloned().chain(["first".to_string()]).collect::<Vec<_>>()).unwrap();
+        let known = &store.known()["folder"];
+        assert_eq!(known.len(), 29);
+        assert!(known.contains(&"first".to_string()) && !known.contains(&"clip 29".to_string()));
     }
 }

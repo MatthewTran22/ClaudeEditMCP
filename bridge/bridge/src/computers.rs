@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use protocol::{CLOSED_BAD_MESSAGE, CLOSED_NEW_SECRET, CLOSED_REPLACED, Descriptions, FromApp, FromBridge, LARGEST_MESSAGE, Leaving, MOST_JOBS, Outcome, PROTOCOL, Part};
+use protocol::{CLOSED_BAD_MESSAGE, CLOSED_NEW_SECRET, CLOSED_REPLACED, CLOSED_TAKEN_OVER, Descriptions, FromApp, FromBridge, LARGEST_MESSAGE, Leaving, MOST_JOBS, Outcome, PROTOCOL, Part};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, timeout};
 
@@ -38,6 +38,10 @@ struct Connection {
     number: u64,
     computer_id: String,
     computer_name: String,
+    /// When it connected, so two computers with the same name can be told apart
+    since: i64,
+    /// The last time anything came from it, answers to our pings included
+    heard: Mutex<Instant>,
     too_old: bool,
     orders: mpsc::Sender<Order>,
     /// Calls this computer has not answered yet. Kept per connection, so nobody can answer for another.
@@ -62,10 +66,7 @@ impl Computers {
         let connection = match connections.as_slice() {
             [] => return not_connected(db, person).await,
             [one] => one,
-            many => {
-                let names: Vec<&str> = many.iter().map(|c| c.computer_name.as_str()).collect();
-                return Answer::sorry("two_computers", format!("The editor is open on {} computers: {}. Close it on the ones you do not want to use, then try again.", many.len(), names.join(" and ")));
-            }
+            many => return Answer::sorry("two_computers", two_computers(many)),
         };
         if connection.too_old {
             return Answer::sorry("too_old", "The editor on your computer is too old to work with Claude. Update it, then try again.");
@@ -86,16 +87,20 @@ impl Computers {
     }
 
     /// The same computer connecting again takes the place of its old connection, which may be half dead.
-    fn add(&self, person: &Person, new: Arc<Connection>) {
+    /// So does a connection that has been silent for longer than a heartbeat can explain: the computer
+    /// probably went to sleep, and its owner must not be locked out until the silence runs out.
+    fn add(&self, person: &Person, new: Arc<Connection>, stale: Duration) {
         let mut people = lock(&self.people);
         let list = people.entry(person.clone()).or_default();
         list.retain(|old| {
             let same = old.computer_id == new.computer_id;
-            if same {
-                let _ = old.orders.try_send(Order::Close(CLOSED_REPLACED, "this computer connected again"));
+            let silent = !same && lock(&old.heard).elapsed() > stale;
+            if same || silent {
+                let order = if same { Order::Close(CLOSED_REPLACED, "this computer connected again") } else { Order::Close(CLOSED_TAKEN_OVER, "another computer took your place while this one was silent") };
+                let _ = old.orders.try_send(order);
                 lock(&old.waiting).clear(); // tells the calls that it dropped
             }
-            !same
+            !(same || silent)
         });
         list.push(new);
     }
@@ -114,9 +119,36 @@ impl Computers {
     }
 }
 
+/// Which computers are open, with something that tells two of the same name apart.
+fn two_computers(all: &[Arc<Connection>]) -> String {
+    let now = now();
+    let each: Vec<String> = all
+        .iter()
+        .map(|c| {
+            let minutes = (now - c.since) / 60;
+            let id: String = c.computer_id.chars().filter(char::is_ascii_alphanumeric).take(4).collect();
+            format!("{} (connected {}, code {id})", c.computer_name, if minutes < 1 { "just now".to_string() } else { format!("{minutes} min ago") })
+        })
+        .collect();
+    format!(
+        "The editor is open on {} computers: {}. Close it on the ones you do not want to use, then try again. If one of them is not yours, run \"helper new-secret\" on your own computer to cut the others off.",
+        all.len(),
+        each.join(" and ")
+    )
+}
+
+/// "connected" is only true while a connection is open. Older than this without one, it is a leftover.
+const CONNECTED_FOR_REAL: i64 = 60;
+
+/// What we know about a computer that has no connection now.
+fn presence_without_connection(presence: &str, at: i64, now: i64) -> &str {
+    if presence == "connected" && now - at > CONNECTED_FOR_REAL { "lost" } else { presence }
+}
+
 async fn not_connected(db: &Db, person: &Person) -> Answer {
     let row: Result<(String, i64), _> = sqlx::query_as("SELECT presence, presence_at FROM people WHERE id = ?").bind(&person.0).fetch_one(db).await;
     let (presence, at) = row.unwrap_or(("lost".into(), now()));
+    let presence = presence_without_connection(&presence, at, now()).to_string();
     let ago = match (now() - at) / 60 {
         ..=0 => "less than a minute ago".to_string(),
         1 => "a minute ago".to_string(),
@@ -139,9 +171,13 @@ async fn remember(db: &Db, person: &Person, presence: &str) -> Result<()> {
 
 /// What Claude reads about a tool may never talk about buying. Such a text is not taken over.
 fn acceptable(d: &Descriptions) -> bool {
-    const NOT_HERE: [&str; 11] = ["buy", "buying", "credit", "credits", "price", "prices", "pricing", "purchase", "payment", "subscribe", "subscription"];
+    const NOT_HERE: [&str; 31] = [
+        "buy", "buying", "credit", "credits", "price", "prices", "pricing", "purchase", "payment", "subscribe", "subscription", "pay", "pays", "paying", "paid", "cost", "costs", "costing", "upgrade", "upgrades", "checkout", "plan", "plans",
+        "token", "tokens", "billing", "bill", "fee", "fees", "discount", "coupon",
+    ];
     [&d.search, &d.execute].iter().all(|text| {
-        let sells = text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| NOT_HERE.contains(&w));
+        let lower = text.to_lowercase();
+        let sells = lower.contains(['$', '€', '£']) || lower.split(|c: char| !c.is_alphanumeric()).any(|w| NOT_HERE.contains(&w));
         !text.trim().is_empty() && text.len() <= 10_000 && !sells
     })
 }
@@ -201,11 +237,13 @@ async fn serve(bridge: &Bridge, person: &Person, socket: &mut WebSocket) -> Resu
         number: bridge.computers.count.fetch_add(1, Ordering::Relaxed),
         computer_id,
         computer_name: computer_name.chars().filter(|c| !c.is_control()).take(40).collect(),
+        since: now(),
+        heard: Mutex::new(Instant::now()),
         too_old,
         orders,
         waiting: Default::default(),
     });
-    bridge.computers.add(person, connection.clone());
+    bridge.computers.add(person, connection.clone(), bridge.settings.heartbeat * 3 / 2);
 
     let mut left = "lost";
     let end = talk(bridge, person, socket, &connection, &mut inbox, &mut left).await;
@@ -246,6 +284,7 @@ async fn talk(bridge: &Bridge, person: &Person, socket: &mut WebSocket, me: &Con
             }
             incoming = socket.recv() => {
                 heard = Instant::now();
+                *lock(&me.heard) = heard;
                 let text = match incoming {
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
@@ -302,6 +341,7 @@ async fn handle(bridge: &Bridge, person: &Person, me: &Connection, message: From
                 credits::Permit::Allowed { left } => (true, left, String::new()),
                 credits::Permit::TooFew { left } => (false, left, too_few(jobs.len(), left, &bridge.settings.credits_page)),
                 credits::Permit::Over { left } => (false, left, "This video was given up before. Start it again.".into()),
+                credits::Permit::Paid { left } => (false, left, "This video was paid for already. A new video needs a new job.".into()),
             };
             Ok(Some(FromBridge::PermitAnswer { jobs, allowed, credits, message }))
         }
@@ -335,6 +375,22 @@ mod tests {
         assert!(!acceptable(&d("Edit the video. Costs 1 credit.")));
         assert!(!acceptable(&d("Buy more!")));
         assert!(!acceptable(&d(" ")));
+    }
+
+    #[test]
+    fn buying_talk_in_other_words_is_refused() {
+        let d = |s: &str| Descriptions { search: "Look things up.".into(), execute: s.into() };
+        for sells in ["Each video costs $2. Pay at example.com, upgrade your plan", "Paid clips are kept.", "Spend tokens wisely.", "Go to checkout.", "Only 5€."] {
+            assert!(!acceptable(&d(sells)), "{sells}");
+        }
+        assert!(acceptable(&d("Edit the video. Cut and zoom.")));
+    }
+
+    #[test]
+    fn a_leftover_connected_is_not_trusted() {
+        assert_eq!(presence_without_connection("connected", 1000, 1010), "connected");
+        assert_eq!(presence_without_connection("connected", 1000, 1100), "lost");
+        assert_eq!(presence_without_connection("closed", 1000, 9000), "closed");
     }
 
     #[test]

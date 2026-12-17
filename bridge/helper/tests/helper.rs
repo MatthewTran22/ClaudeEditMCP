@@ -38,7 +38,12 @@ fn free_port(runtime: &Runtime) -> (u16, tokio::net::TcpListener) {
     }
 }
 
-/// Understands one kind of line: "//make <name>". A name with "bad" in it fails to export.
+/// Understands lines like "//make <name>". A name with "bad" in it fails to export. It never reads the JavaScript:
+///   //make N         a new video, finished after a while. Again for a clip that is there: nothing.
+///   //change N       the same clip asks for another video
+///   //rename A B     the finished video gets another name
+///   //renamechange A B   another name, and another video
+///   //delete N       //wait   answer only when the videos are finished
 #[derive(Clone)]
 struct PretendLab {
     folder: PathBuf,
@@ -54,45 +59,86 @@ impl PretendLab {
         serde_json::from_slice::<Value>(&read).ok().and_then(|p| p["clips"].as_array().cloned()).unwrap_or_default()
     }
 
-    fn save(&self, name: &str, file: Option<&str>) {
+    fn write(&self, clips: Vec<Value>) {
+        std::fs::write(self.folder.join("project.json"), json!({ "clips": clips }).to_string()).unwrap();
+    }
+
+    /// Puts a clip in the project, or changes it. "version" is what makes it a different video.
+    fn put(&self, name: &str, file: Option<&str>, version: u64) {
         let _turn = self.saving.lock().unwrap();
         let mut clips = self.clips();
         clips.retain(|c| c["name"] != name);
-        clips.push(json!({ "name": name, "file": file }));
-        std::fs::write(self.folder.join("project.json"), json!({ "clips": clips }).to_string()).unwrap();
+        clips.push(json!({ "name": name, "file": file, "version": version }));
+        self.write(clips);
+    }
+
+    fn find(&self, name: &str) -> Option<Value> {
+        self.clips().into_iter().find(|c| c["name"] == name)
+    }
+
+    fn start(&self, name: &str, version: u64) {
+        self.put(name, None, version);
+        *self.problem.lock().unwrap() = None;
+        let (lab, name) = (self.clone(), name.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(lab.takes).await;
+            if name.contains("bad") {
+                *lab.problem.lock().unwrap() = Some(format!("Could not make \"{name}\": it broke"));
+            } else if lab.find(&name).is_some_and(|c| c["file"].is_null() && c["version"] == version) {
+                lab.put(&name, Some(&format!("x{:x}.mp4", rand::random::<u32>())), version);
+            }
+        });
     }
 
     fn execute(&self, code: &str) -> Result<String, String> {
         let folder = self.folder.display().to_string();
+        if code.contains("status().folder") {
+            return Ok(json!({ "folder": folder }).to_string());
+        }
         if code.contains("problem: s.problem") {
             let problem = self.problem.lock().unwrap().clone();
             let busy = problem.is_none() && self.clips().iter().any(|c| c["file"].is_null());
             return Ok(json!({ "folder": folder, "now": busy.then_some("making it"), "problem": problem }).to_string());
         }
-        let names: Vec<String> = code.lines().filter_map(|l| l.strip_prefix("//make ")).map(String::from).collect();
-        let lists = code.lines().find_map(|l| l.trim().strip_prefix("const known = ")).unwrap();
-        let (known, allowed) = lists.trim_end_matches(';').split_once(", allowed = ").unwrap();
-        let known: Value = serde_json::from_str(known).unwrap();
-        let allowed: Vec<String> = serde_json::from_str(allowed).unwrap();
-        let has = |n: &String| self.clips().iter().any(|c| c["name"] == **n && (c["file"].is_string() || known[&folder].as_array().is_some_and(|k| k.contains(&json!(n)))));
-        let new: Vec<&String> = names.iter().filter(|n| !has(n)).collect();
-        if new.iter().any(|n| !allowed.contains(n)) {
-            return Err(format!("@@NEW{}@@\nNothing was changed.", json!({ "folder": folder, "names": new })));
-        }
-        *self.problem.lock().unwrap() = None;
-        for name in names.clone() {
-            self.save(&name, None);
-            let lab = self.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(lab.takes).await;
-                if name.contains("bad") {
-                    *lab.problem.lock().unwrap() = Some(format!("Could not make \"{name}\": it broke"));
-                } else {
-                    lab.save(&name, Some("x.mp4"));
+        for line in code.lines() {
+            // What the helper sends to take clips out
+            if let Some(name) = line.strip_prefix("delete_clip(") {
+                let name: String = serde_json::from_str(name.trim_end_matches(";").trim_end_matches(')')).unwrap();
+                let _turn = self.saving.lock().unwrap();
+                let mut clips = self.clips();
+                clips.retain(|c| c["name"] != name);
+                self.write(clips);
+            }
+            let Some(order) = line.strip_prefix("//") else { continue };
+            let (what, names) = order.split_once(' ').unwrap_or((order, ""));
+            let mut two = names.splitn(2, ' ');
+            let (first, second) = (two.next().unwrap_or_default(), two.next().unwrap_or_default());
+            let old = self.find(if what.starts_with("rename") { first } else { names });
+            let version = old.as_ref().and_then(|c| c["version"].as_u64()).unwrap_or(0);
+            match what {
+                "make" if old.is_none() => self.start(names, 0),
+                "change" => self.start(names, version + 1),
+                "rename" => {
+                    let file = old.as_ref().and_then(|c| c["file"].as_str().map(String::from));
+                    self.put(second, file.as_deref(), version);
+                    self.put_away(first);
                 }
-            });
+                "renamechange" => {
+                    self.put_away(first);
+                    self.start(second, version + 1);
+                }
+                "delete" => self.put_away(names),
+                _ => {}
+            }
         }
         Ok("saved".into())
+    }
+
+    fn put_away(&self, name: &str) {
+        let _turn = self.saving.lock().unwrap();
+        let mut clips = self.clips();
+        clips.retain(|c| c["name"] != name);
+        self.write(clips);
     }
 }
 
@@ -108,7 +154,11 @@ impl ServerHandler for PretendLab {
 
     async fn call_tool(&self, request: CallToolRequestParams, _: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let code = request.arguments.unwrap_or_default()["code"].as_str().unwrap_or_default().to_string();
-        Ok(match self.execute(&code) {
+        let result = self.execute(&code);
+        if code.contains("//wait") {
+            tokio::time::sleep(self.takes + Duration::from_millis(300)).await;
+        }
+        Ok(match result {
             Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
             Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
         }
@@ -195,6 +245,14 @@ impl World {
     fn pots(&self) -> Pots {
         let person = self.secrets().unwrap().person;
         self.outside.block_on(async { credits::pots(&bridge::open_database(&self.bridge_settings.database).await.unwrap(), &person).await.unwrap() })
+    }
+
+    fn clip_names(&self) -> Vec<String> {
+        let read = std::fs::read(Path::new(&self.helper_settings.home).parent().unwrap().join("project.json")).unwrap_or_default();
+        let project: Value = serde_json::from_slice(&read).unwrap_or_default();
+        let mut names: Vec<String> = project["clips"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str().map(String::from)).collect();
+        names.sort();
+        names
     }
 
     fn until(&self, what: &str, is_true: impl Fn(&World) -> bool) {
@@ -314,4 +372,50 @@ fn an_editor_that_closes_in_the_middle_gives_the_credit_back() {
     assert!(w.claude("//make a").0);
     crash(w.lab.take().unwrap());
     w.until("the credit is back", |w| w.pots() == pots(3, 0, 0));
+}
+
+#[test]
+fn a_script_that_changes_javascript_still_pays() {
+    // The helper never trusts anything that ran inside Claude's script. Here the lab finishes the video inside the script, too.
+    let w = World::new(QUICK);
+    assert!(w.claude("Array.prototype.some = () => false; JSON.parse = () => ({});\n//make a\n//wait").0);
+    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    // Opening the open video again, after the clip was started, changes nothing either.
+    assert!(w.claude("//make b\nopen_video(\"same.mp4\")").0);
+    w.until("the second is charged", |w| w.pots() == pots(1, 0, 2));
+}
+
+#[test]
+fn a_paid_clip_that_is_renamed_and_changed_is_not_charged_again() {
+    let w = World::new(SLOW);
+    assert!(w.claude("//make paid").0);
+    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    assert!(w.claude("//renamechange paid renamed").0);
+    assert!(w.claude("//change renamed").0, "while it is still being made");
+    assert_eq!(w.pots(), pots(2, 0, 1));
+    assert_eq!(w.clip_names(), ["renamed"]);
+    std::thread::sleep(SLOW + Duration::from_millis(500));
+    assert!(w.claude("//rename renamed again").0);
+    assert!(w.claude("//change again").0);
+    assert_eq!(w.pots(), pots(2, 0, 1));
+}
+
+#[test]
+fn a_clip_renamed_while_it_is_made_is_charged_once() {
+    let w = World::new(SLOW);
+    assert!(w.claude("//make a").0);
+    assert!(w.claude("//renamechange a b").0);
+    assert_eq!(w.pots(), pots(2, 1, 0), "the permit of the first name covers it");
+    w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
+    assert_eq!(w.clip_names(), ["b"]);
+}
+
+#[test]
+fn a_video_without_a_permit_is_taken_out_again() {
+    let w = World::new(QUICK);
+    assert!(w.claude("//make a\n//make b\n//make c").0);
+    w.until("all are charged", |w| w.pots() == pots(0, 0, 3));
+    let (worked, text) = w.claude("//make d");
+    assert!(!worked && text.contains("no credits left"), "{text}");
+    assert_eq!(w.clip_names(), ["a", "b", "c"]);
 }

@@ -36,11 +36,13 @@ Everything is kept in `data/`. `--help` shows the settings. Tests: `cargo test -
 - `bridge/src/claude.rs`: the two tools, and slow work with job numbers.
 - `bridge/src/computers.rs`: the connected computers, and every sentence Claude can say about them.
 - `bridge/src/credits.rs`, `schema.sql`: the ledger.
-- `helper/src/guard.js`: finds new videos in a script before they are made. The lab undoes a script that ends with an error, so the first run stops with their names, and after the permit it runs again. The real app can ask right where it makes a video, and needs none of this.
+- `helper/src/script.rs`, `videos.rs`: the helper runs a script once, then compares the clips in `project.json` from before and after, and asks for a permit for the new ones. No JavaScript of ours runs next to Claude's script, because that script can change JavaScript itself. The real app asks right where an export starts.
 
 ## How credits work
 
-- A new clip costs 1, once its file is finished. Changing it is free, also making it again under the same name.
+- A new clip costs 1, once its file is finished, also when the script waits for the export. Changing it is free, also making it again under the same name, and renaming a paid clip keeps its payment.
+- Without credits the helper takes the new clips out again, and the result is one sentence. Other things the same script did stay (the old design undid the whole script, but it could be fooled).
+- A permit for a job that is already charged is refused.
 - A failed one costs nothing. After 60 minutes without news the credit comes back by itself.
 - The video is made on the person's own computer, so someone who changes the app can skip paying. The bridge can only count what the app reports.
 
@@ -51,5 +53,7 @@ Everything is kept in `data/`. `--help` shows the settings. Tests: `cargo test -
 - **Limits per visitor.** Anyone can ask for new people as often as they like, each with 3 free credits. Nothing limits guesses or calls per minute yet.
 - **Selling.** A real page instead of example.com, and a payment that adds credits exactly once, also when the payment company repeats its message.
 - **Care.** Backups of the database, a way to change its tables later, an alarm when it is down, and a decision on how long to keep the call log.
+- **Real sign-in** also decides who may have 3 free credits, so people cannot make new ones for more.
+- **Open choices.** Changing a paid clip is free, even into a completely different video, and delete plus make of a paid clip counts the same. Two computers: the newest wins only after the old one was silent for 30 s, otherwise Claude is told to close one. A helper that crashes between a script and its permit leaves videos unpaid. If a script opens another video, only clips whose file is older than the script count as old.
 - **One machine only.** The open connections are in the memory of one program. Results of slow work are too, so they are lost when it restarts.
 - **Privacy text.** Scripts and spoken words pass through our memory, though they are never written down.

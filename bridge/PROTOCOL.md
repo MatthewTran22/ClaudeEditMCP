@@ -27,7 +27,7 @@ Wrong secret: status 401. Real sign-in will later replace `/people` and what goe
 
 1. Send `hello` within 10 seconds.
 2. The bridge answers `welcome`, or `update_needed`.
-3. The bridge sends a WebSocket ping every 20 seconds. Answer with a pong (most libraries do, as long as you keep reading). It hangs up after 50 seconds of silence. Hear nothing for 50 seconds yourself? Then connect again.
+3. The bridge sends a WebSocket ping every 20 seconds. Answer with a pong (most libraries do, as long as you keep reading). It hangs up after 50 seconds of silence. Hear nothing for 50 seconds yourself? Then connect again. A second computer of the same person may take over the place of one that has been silent for 30 seconds.
 4. After a lost connection: wait 1 second, then 2, 4 and so on up to 30, each times a random 0.5 to 1.5. Start at 1 again after a `welcome`.
 
 | Close code | Meaning | Do |
@@ -35,6 +35,7 @@ Wrong secret: status 401. Real sign-in will later replace `/people` and what goe
 | 4000 | The same `computer_id` connected again | Stop. Do not reconnect |
 | 4001 | A message was not understood | A bug. Reconnect slowly |
 | 4002 | The secret was replaced | Reconnect only with the new secret |
+| 4003 | Another computer of the same person connected while this one was silent for over 30 seconds | Reconnect slowly. If both are alive, Claude is told there are two computers |
 | other | | Reconnect |
 
 Status 401 when connecting: do not retry with the same secret.
@@ -88,7 +89,15 @@ One job is one new video is one credit. Searching, looking and changing need no 
 
 After a crash: look at each job that is still open on disk. Is the video there, send `finished`, else `failed`. Give up on a video well before the 60 minutes.
 
-A job that ended cannot be used again. Use a new id for a new try.
+A job that ended cannot be used again. Use a new id for a new try. A `permit` for a job that is already `charged` is refused too (`allowed: false`, "paid for already"), so one charge can never cover a second video.
+
+### Where the permit is asked
+
+Do not count videos with code that runs after Claude's script in the same JavaScript world: the script can change that world (`Array.prototype.some = ...`) and make videos look free. Ask in native code, where an export starts. A stand-in that cannot do that, like `helper` here, compares the clips in the project file before and after the script and asks for the clips that are new.
+
+- A paid clip that is renamed keeps its payment: store the new name under the same job, or key paid clips by an id that a rename does not change. Do not forget a paid clip while it still exists.
+- Waiting for an export inside a script does not make the video free: a clip with a new file counts as new.
+- Without a permit the new clips must be taken out again. No answer at all is a no.
 
 ## Limits
 

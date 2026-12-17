@@ -91,6 +91,8 @@ pub async fn open_database(path: &std::path::Path) -> Result<Db> {
 /// Runs until the program stops.
 pub async fn serve(settings: Settings, listener: tokio::net::TcpListener) -> Result<()> {
     let db = open_database(&settings.database).await?;
+    // No computer is connected to a bridge that has just started. A crash would have left "connected" behind.
+    sqlx::query("UPDATE people SET presence = 'lost' WHERE presence = 'connected'").execute(&db).await?;
     let bridge = Arc::new(Bridge { settings, db, computers: Default::default(), jobs: Default::default() });
     let sweeper = tokio::spawn(sweep(bridge.clone()));
     let app = Router::new()

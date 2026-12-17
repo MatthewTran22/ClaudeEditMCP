@@ -1,73 +1,152 @@
-//! Finds out which new videos a script makes, before any is made.
-//! The lab undoes a script that ends with an error. So the first run of a script that makes new videos
-//! ends with an error that names them, and only the second run, with a permit, is for real.
+//! Finds out which new videos a script made, by comparing the project file from before and after it ran.
+//! A check written in JavaScript would run in the same world as Claude's script, and a script can change
+//! that world. The project file is written by the editor itself, so it cannot be changed from there.
 //! The real app can ask for the permit inside the program instead, right where a video is made.
-use std::collections::HashMap;
+use std::path::Path;
+use std::time::SystemTime;
 
-use protocol::MOST_JOBS;
-use serde::Deserialize;
-use serde_json::json;
+use serde_json::Value;
 
-const GUARD: &str = include_str!("guard.js");
-
-/// Names of paid clips, by project folder
-pub type Known = HashMap<String, Vec<String>>;
-
-#[derive(Debug, PartialEq, Deserialize)]
-pub struct NewVideos {
-    pub folder: String,
-    pub names: Vec<String>,
+/// One clip as the project file has it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub name: String,
+    /// The finished video, empty while it is being made
+    pub file: Option<String>,
+    /// Everything else about the clip, so a change to it can be told from no change
+    pub rest: Value,
 }
 
-pub fn guarded(code: &str, known: &Known, allowed: &[String]) -> String {
-    // The names go in last, so a clip called "MOST" cannot confuse this.
-    let guard = GUARD.replace("MOST", &MOST_JOBS.to_string()).replace("LINES", &GUARD.lines().count().to_string());
-    let (before, rest) = guard.split_once("KNOWN").unwrap_or_default();
-    let (between, after) = rest.split_once("ALLOWED").unwrap_or_default();
-    let guard = format!("{before}{}{between}{}{after}", json!(known), json!(allowed));
-    // Some write the whole script as one function. The lab would run that, so we do too.
-    let whole = code.trim().trim_end_matches(';');
-    let is_function = ["async () =>", "async ()=>", "async()=>", "() =>", "()=>", "async function"].iter().any(|s| whole.starts_with(s)) && whole.ends_with('}');
-    let call = if is_function { format!("(\n{whole}\n)") } else { format!("(async () => {{\n{code}\n}})") };
-    format!("{guard}const __answer = await {call}();\n__end();\nreturn __answer;")
+/// None when the file cannot be read right now. A project with no file yet has no clips.
+pub fn clips(folder: &str) -> Option<Vec<Seen>> {
+    let bytes = match std::fs::read(Path::new(folder).join("project.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let project: Value = serde_json::from_slice(&bytes).ok()?;
+    let seen = project["clips"].as_array()?.iter().map(|clip| {
+        let mut rest = clip.clone();
+        let file = rest.as_object_mut().and_then(|o| o.remove("file")).and_then(|f| f.as_str().map(String::from));
+        Seen { name: clip["name"].as_str().unwrap_or_default().into(), file, rest }
+    });
+    Some(seen.collect())
 }
 
-/// The new videos, when a script was stopped because it has no permit for them.
-pub fn new_videos(error: &str) -> Option<NewVideos> {
-    let after = &error[error.rfind("@@NEW")? + 5..];
-    serde_json::from_str(&after[..after.find("@@")?]).ok()
+/// The finished clips that were already there before a script began, when nothing else is known of the project.
+pub fn older_than(folder: &str, clips: &[Seen], began: SystemTime) -> Vec<Seen> {
+    let is_older = |clip: &&Seen| {
+        let Some(file) = &clip.file else { return false };
+        std::fs::metadata(Path::new(folder).join(file)).and_then(|m| m.modified()).is_ok_and(|made| made < began)
+    };
+    clips.iter().filter(is_older).cloned().collect()
 }
 
-/// "Line 40" of the guarded script is "Line 11" of what Claude wrote.
-pub fn fix_line_number(error: &str) -> String {
-    let before = GUARD.lines().count() + 1;
-    let mut lines: Vec<String> = error.lines().map(String::from).collect();
-    for line in lines.iter_mut().rev() {
-        let Some((number, text)) = line.strip_prefix("Line ").and_then(|l| l.split_once(": ")) else { continue };
-        if let Some(number) = number.parse::<usize>().ok().filter(|n| *n > before) {
-            *line = format!("Line {}: {text}", number - before);
+#[derive(Debug, Default, PartialEq)]
+pub struct Found {
+    /// Videos that need a permit
+    pub new: Vec<String>,
+    /// Paid clips that got another name: (old, new). Their payment goes with them.
+    pub renamed: Vec<(String, String)>,
+}
+
+/// "paid" are the names of clips that have a permit. Changing those, and clips that were finished before, is free.
+pub fn find(before: &[Seen], after: &[Seen], paid: &[String]) -> Found {
+    let after_has = |name: &str| after.iter().any(|a| a.name == name);
+    // Clips that are not under their old name any more: deleted or renamed.
+    let mut gone: Vec<&Seen> = before.iter().filter(|b| !after_has(&b.name)).collect();
+    let mut found = Found::default();
+    for clip in after {
+        let was = before.iter().find(|b| b.name == clip.name);
+        if was.is_some_and(|b| b.rest == clip.rest) {
+            continue; // not touched
         }
-        break;
+        // The same video file under a new name is a rename, and no video was made.
+        let same_file = clip.file.as_ref().and_then(|f| gone.iter().position(|g| g.file.as_ref() == Some(f)));
+        if let Some(at) = same_file {
+            found.renamed.push((gone.remove(at).name.clone(), clip.name.clone()));
+            continue;
+        }
+        if clip.file.is_some() && before.iter().any(|b| b.file == clip.file) {
+            continue; // a video that was there before
+        }
+        if paid.contains(&clip.name) || was.is_some_and(|b| b.file.is_some()) {
+            continue; // changing is free
+        }
+        // A paid clip that was renamed and changed together: its payment goes on to the new name.
+        match gone.iter().position(|g| paid.contains(&g.name)) {
+            Some(at) => found.renamed.push((gone.remove(at).name.clone(), clip.name.clone())),
+            None => found.new.push(clip.name.clone()),
+        }
     }
-    lines.join("\n")
+    found
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::time::Duration;
 
-    #[test]
-    fn reads_the_new_videos_out_of_the_error() {
-        let error = "some note\n@@NEW{\"folder\":\"C:\\\\x\",\"names\":[\"a \\\"b\\\"\"]}@@\nNothing was changed.";
-        assert_eq!(new_videos(error), Some(NewVideos { folder: "C:\\x".into(), names: vec!["a \"b\"".into()] }));
-        assert_eq!(new_videos("Line 1: oops"), None);
-        assert_eq!(new_videos("@@NEW{\"folder\":\"cut off"), None);
+    use super::*;
+    use serde_json::json;
+
+    fn clip(name: &str, file: Option<&str>, pieces: u32) -> Seen {
+        Seen { name: name.into(), file: file.map(String::from), rest: json!({ "name": name, "pieces": pieces }) }
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|n| n.to_string()).collect()
     }
 
     #[test]
-    fn line_numbers_are_those_of_claude() {
-        let code = guarded("first()\nsecond()", &Known::new(), &[]);
-        let line = code.lines().position(|l| l == "second()").unwrap() + 1;
-        assert_eq!(fix_line_number(&format!("Line {line}: second()\nsecond is not defined")), "Line 2: second()\nsecond is not defined");
+    fn a_video_that_was_opened_keeps_its_old_clips_free() {
+        let folder = std::env::temp_dir().join(format!("edbridge/older-{:x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("old.mp4"), "x").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let began = SystemTime::now();
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(folder.join("new.mp4"), "x").unwrap();
+        let after = [clip("old", Some("old.mp4"), 1), clip("new", Some("new.mp4"), 1), clip("making", None, 1)];
+        let before = older_than(&folder.display().to_string(), &after, began);
+        assert_eq!(before.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["old"]);
+        assert_eq!(find(&before, &after, &[]).new, names(&["new", "making"]));
+    }
+
+    #[test]
+    fn a_new_clip_needs_a_permit_finished_or_not() {
+        // A script that waits for the export has a finished clip at the end, which must not be free.
+        let found = find(&[], &[clip("a", None, 1), clip("b", Some("b.mp4"), 1)], &[]);
+        assert_eq!(found.new, names(&["a", "b"]));
+    }
+
+    #[test]
+    fn changing_and_untouched_clips_are_free() {
+        let before = [clip("a", Some("a.mp4"), 1), clip("b", None, 1), clip("c", None, 1)];
+        let after = [clip("a", None, 2), clip("b", None, 1), clip("c", None, 2)];
+        // "a" was finished, "c" is paid, "b" was not touched.
+        assert_eq!(find(&before, &after, &names(&["c"])), Found::default());
+    }
+
+    #[test]
+    fn a_paid_clip_keeps_its_payment_when_renamed_and_changed() {
+        let before = [clip("paid", None, 1)];
+        let found = find(&before, &[clip("renamed", None, 2)], &names(&["paid"]));
+        assert_eq!(found, Found { new: vec![], renamed: vec![("paid".into(), "renamed".into())] });
+        // Renamed with the video unchanged
+        let found = find(&[clip("paid", Some("p.mp4"), 1)], &[clip("renamed", Some("p.mp4"), 1)], &names(&["paid"]));
+        assert_eq!(found.renamed, vec![("paid".to_string(), "renamed".to_string())]);
+        assert!(found.new.is_empty());
+    }
+
+    #[test]
+    fn one_payment_covers_one_video() {
+        let found = find(&[clip("paid", None, 1)], &[clip("x", None, 2), clip("y", None, 2)], &names(&["paid"]));
+        assert_eq!(found.new, names(&["y"]));
+    }
+
+    #[test]
+    fn a_clip_that_is_not_paid_cannot_pass_its_payment_on() {
+        let found = find(&[clip("old", Some("o.mp4"), 1)], &[clip("new", None, 2)], &[]);
+        assert_eq!(found.new, names(&["new"]));
     }
 }

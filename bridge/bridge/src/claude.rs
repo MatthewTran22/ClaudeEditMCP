@@ -24,6 +24,8 @@ use crate::{Bridge, calls, who, who::Person};
 const LARGEST_INPUT: usize = 100_000;
 const LARGEST_REQUEST: usize = 250_000;
 const MOST_CALLS_AT_ONCE: usize = 4;
+/// Questions about a job number that wait at the same time, per person
+const MOST_JOB_WAITS: usize = 4;
 /// Results that were never picked up, per person
 const MOST_RESULTS_KEPT: usize = 10;
 const KEEP_RESULTS: Duration = Duration::from_secs(60 * 60);
@@ -51,6 +53,26 @@ impl Job {
 #[derive(Default)]
 pub struct Jobs {
     people: Mutex<HashMap<Person, HashMap<i64, Job>>>,
+    /// Questions about a job number that are waiting right now
+    waits: Mutex<HashMap<Person, usize>>,
+}
+
+/// One waiting question about a job. Gives its place back when dropped.
+struct JobWait<'a> {
+    jobs: &'a Jobs,
+    person: Person,
+}
+
+impl Drop for JobWait<'_> {
+    fn drop(&mut self) {
+        let mut waits = lock(&self.jobs.waits);
+        if let Some(n) = waits.get_mut(&self.person) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                waits.remove(&self.person);
+            }
+        }
+    }
 }
 
 impl Jobs {
@@ -74,6 +96,17 @@ impl Jobs {
         }
         jobs.insert(id, Job { began: Instant::now(), ending });
         true
+    }
+
+    /// None when this person has too many questions waiting already.
+    fn start_waiting(&self, person: &Person) -> Option<JobWait<'_>> {
+        let mut waits = lock(&self.waits);
+        let n = waits.entry(person.clone()).or_default();
+        if *n >= MOST_JOB_WAITS {
+            return None;
+        }
+        *n += 1;
+        Some(JobWait { jobs: self, person: person.clone() })
     }
 
     fn find(&self, person: &Person, id: i64) -> Option<watch::Receiver<Ending>> {
@@ -199,6 +232,10 @@ impl Bridge {
             }
         };
         if let Some(job) = asks_about {
+            // Waiting for a job holds a request open, so it counts like any other call.
+            let Some(_place) = self.jobs.start_waiting(&person) else {
+                return self.refuse(id, began, "busy", format!("{MOST_JOB_WAITS} questions about jobs are waiting already. This one was not started. Try again in a moment.")).await;
+            };
             let answer = match self.jobs.find(&person, job) {
                 Some(ending) => self.wait(ending, job).await,
                 None => Arc::new(Answer::sorry("unknown_job", format!("There is no result for job {job} any more. Check the state of the project with status()."))),

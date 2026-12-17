@@ -9,6 +9,8 @@ pub const PROTOCOL: u32 = 1;
 pub const CLOSED_REPLACED: u16 = 4000;
 pub const CLOSED_BAD_MESSAGE: u16 = 4001;
 pub const CLOSED_NEW_SECRET: u16 = 4002;
+/// Another computer of the same person connected while this one was silent. Reconnecting is fine.
+pub const CLOSED_TAKEN_OVER: u16 = 4003;
 
 /// Biggest answer to one call, as JSON. The app must check this before sending.
 pub const LARGEST_ANSWER: usize = 3 * 1024 * 1024;
