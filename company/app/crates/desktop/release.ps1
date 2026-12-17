@@ -1,7 +1,8 @@
 # Makes the release folder: the program and everything it finds beside itself. No installer.
 #   ./crates/desktop/release.ps1 -Out C:\somewhere\editor-release
 # By default the program has Claude built in (editor-claude, copied as editor.exe, with editor-do.exe beside
-# it). Add -WithoutClaude for the open source one, which is the editor alone.
+# it, and editor-dev-claude.exe: the same without a window, for tests with their own home and ports).
+# Add -WithoutClaude for the open source one, which is the editor alone.
 # Needs: trunk and wasm-bindgen (see build-page.ps1), and the default (gnu) Rust toolchain.
 param(
     [switch]$WithoutClaude,
@@ -28,7 +29,7 @@ try {
         cargo build -p editor-desktop --release --features custom-protocol
     } else {
         # The page is served from inside the program only with custom-protocol, which belongs to editor-desktop.
-        cargo build -p editor-claude --release --features editor-desktop/custom-protocol --bin editor-claude --bin editor-do
+        cargo build -p editor-claude --release --features editor-desktop/custom-protocol --bin editor-claude --bin editor-do --bin editor-dev-claude
     }
     if ($LASTEXITCODE -ne 0) { throw "the program did not build" }
 } finally { Pop-Location }
@@ -39,6 +40,7 @@ if ($WithoutClaude) {
 } else {
     Copy-Item "$built/editor-claude.exe" "$Out/editor.exe" -Force
     Copy-Item "$built/editor-do.exe" $Out -Force
+    Copy-Item "$built/editor-dev-claude.exe" $Out -Force
 }
 # Windows needs this beside the program to open its window.
 Copy-Item "$built/WebView2Loader.dll" $Out -Force
