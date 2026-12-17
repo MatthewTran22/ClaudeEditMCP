@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "office",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "office/server.mjs"
+      ],
+      "port": 4317
+    },
+    {
+      "name": "editor",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "Set-Location editor; .\\editor.exe"
+      ],
+      "port": 4318
+    }
+  ]
+}

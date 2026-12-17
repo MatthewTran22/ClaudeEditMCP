@@ -1,0 +1,8 @@
+tools/
+library/
+target/
+dist/
+*.exe
+*.mp4
+*.wav
+company/design/photos/

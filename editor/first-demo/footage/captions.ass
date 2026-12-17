@@ -1,0 +1,20 @@
+[Script Info]
+PlayResX: 720
+PlayResY: 1280
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
+Style: Main,Arial Black,58,&H00FFFFFF,&H00000000,&H00000000,-1,1,6,0,2,60,60,170
+
+[Events]
+Format: Start, End, Style, Text
+Dialogue: 0:00:00.00,0:00:03.02,Main,3 ways to make coffee at home taste better
+Dialogue: 0:00:03.02,0:00:03.84,Main,Number one
+Dialogue: 0:00:03.84,0:00:05.20,Main,Use water that is hot
+Dialogue: 0:00:05.20,0:00:06.21,Main,but not boiling
+Dialogue: 0:00:06.21,0:00:06.98,Main,Number two
+Dialogue: 0:00:06.98,0:00:09.49,Main,Grind your beans right before you brew the coffee
+Dialogue: 0:00:09.49,0:00:10.35,Main,Number three
+Dialogue: 0:00:10.35,0:00:12.34,Main,Clean your machine every single week
+Dialogue: 0:00:12.34,0:00:15.34,Main,Try it tomorrow morning and tell me how it tastes
