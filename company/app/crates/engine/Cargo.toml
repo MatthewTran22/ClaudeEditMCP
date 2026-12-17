@@ -1,0 +1,24 @@
+[package]
+name = "editor-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+default-run = "editor-dev"
+description = "Puts the parts together, and serves the page. The window and the development server both use it."
+
+[dependencies]
+editor-core.workspace = true
+editor-messages.workspace = true
+editor-desk.workspace = true
+editor-playback.workspace = true
+editor-media.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+[[bin]]
+name = "editor-dev"
+path = "src/bin/editor-dev.rs"

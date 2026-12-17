@@ -1,0 +1,11 @@
+[package]
+name = "editor-playback"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Finished sound and drawn words, the same for the preview and the export."
+
+[dependencies]
+editor-core.workspace = true
+editor-messages.workspace = true
+png = "0.18"

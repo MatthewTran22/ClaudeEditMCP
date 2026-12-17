@@ -1,0 +1,145 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use editor_core::{Author, Facts, MediaId, Project, Ticks, TimelineId};
+use serde::{Deserialize, Serialize};
+
+/// Everything the page needs to draw itself, apart from words, pictures and sound.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// Goes up by one with every `Event::Changed`. A gap means the page missed one and must ask again.
+    pub version: u64,
+    pub project: Arc<Project>,
+    pub folder: String,
+    pub history: History,
+    pub facts: HashMap<MediaId, Facts>,
+    pub media: Vec<MediaStatus>,
+    pub jobs: Vec<Job>,
+    pub saved: SaveState,
+    /// None when the app was built without Claude. The slot and the Changes tab then stay away.
+    pub assistant: Option<AssistantStatus>,
+    /// The app ended badly last time. Says what, if anything, was lost.
+    pub reopened: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct History {
+    /// Oldest first. Those after `now` were undone, and can be redone.
+    pub steps: Vec<HistoryStep>,
+    /// The step in force. 0 is the beginning.
+    pub now: u64,
+    /// "Keep all" was last pressed at this step.
+    pub kept: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HistoryStep {
+    pub number: u64,
+    pub by: Author,
+    pub title: String,
+    /// Seconds since 1970.
+    pub time: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MediaStatus {
+    pub id: MediaId,
+    pub missing: bool,
+    pub plays: PlayFrom,
+    /// Percent of the small pictures, waves and pieces that are made. 100 means ready.
+    pub ready: u8,
+    pub words: WordsStatus,
+}
+
+/// Which file the players should use.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum PlayFrom {
+    /// Not tried yet. Try the original and send `Request::OriginalPlays`.
+    #[default]
+    Unknown,
+    Original,
+    /// Pieces of `PIECE_SECONDS`. These numbers are ready. For the others use the original, if it plays.
+    Pieces { ready: Vec<u32>, original_plays: bool },
+}
+
+/// How long one piece of a preview copy is.
+pub const PIECE_SECONDS: i64 = 10;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum WordsStatus {
+    #[default]
+    NotStarted,
+    Working { percent: u8 },
+    Done,
+    NoSpeech,
+    Failed { message: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct JobId(pub u32);
+
+/// Work in the background that a person would want to know about.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: JobId,
+    pub kind: JobKind,
+    /// "Writing down words"
+    pub title: String,
+    pub percent: u8,
+    pub seconds_left: Option<u32>,
+    pub state: JobState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobKind {
+    GettingReady { media: MediaId },
+    Words { media: MediaId },
+    Export { timeline: TimelineId },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum JobState {
+    Waiting,
+    Running,
+    Paused,
+    Done { file: Option<String>, length: Option<Ticks> },
+    Cancelled,
+    Failed { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SaveState {
+    Saved,
+    Saving,
+    Failed { message: String },
+}
+
+/// The Claude slot in the top bar.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AssistantStatus {
+    pub state: AssistantState,
+    /// What to paste into Claude as a connector.
+    pub address: String,
+    /// Changes since "Keep all".
+    pub changes: usize,
+    /// "8:04 is now 2:10", or "5 new edits"
+    pub result: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum AssistantState {
+    NotConnected,
+    Connected,
+    /// "searching words"
+    Working { doing: String },
+    Paused,
+    /// The last script did not work, and changed nothing.
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecentProject {
+    pub name: String,
+    pub folder: String,
+    pub opened: u64,
+}

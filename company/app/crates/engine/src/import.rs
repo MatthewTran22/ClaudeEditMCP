@@ -1,0 +1,137 @@
+//! Bringing files into the project, and putting them where they were dropped, as one step.
+
+use std::path::{Path, PathBuf};
+
+use editor_core::apply::By;
+use editor_core::*;
+use editor_desk::{Draft, add};
+use editor_messages::{ImportTo, Reply};
+
+use crate::Engine;
+
+const IMAGE_SECONDS: f64 = 4.0;
+/// Sounds shorter than this go to Sound effects, longer ones to Music.
+const SHORT_SOUND: f64 = 10.0;
+
+impl Engine {
+    pub(crate) fn import(&self, paths: &[PathBuf], to: &ImportTo) -> Result<Reply, Refused> {
+        let open = self.open();
+        let mut sorted = paths.to_vec();
+        sorted.sort();
+        let (mut found, mut problems) = (Vec::new(), Vec::new());
+        for path in &sorted {
+            match open.media.probe(path) {
+                Ok(media) => found.push(media),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        if found.is_empty() {
+            return Err(problems.into_iter().next().unwrap_or_else(|| refused("nothing_chosen", "No file was chosen.")));
+        }
+        let title = if found.len() == 1 { format!("Add {}", found[0].name) } else { format!("Add {} files", found.len()) };
+        let mut made = open.desk.edit_with(&title, |draft| add_files(draft, &found, to))?.made;
+        made.notes.extend(problems.into_iter().map(|p| p.message));
+        open.media.new_files(&made.media);
+        Ok(Reply::Made(made))
+    }
+
+    /// Save a pasted picture inside the project.
+    pub(crate) fn keep_picture(&self, png: &[u8]) -> Result<PathBuf, Refused> {
+        let path = self.free_pasted_name("Pasted image", "png")?;
+        std::fs::write(&path, png).map_err(|e| refused("cannot_write", format!("Can't save the picture: {e}")))?;
+        Ok(path)
+    }
+
+    pub(crate) fn free_pasted_name(&self, name: &str, ending: &str) -> Result<PathBuf, Refused> {
+        let folder = self.open().desk.folder().join("pasted");
+        std::fs::create_dir_all(&folder).map_err(|e| refused("cannot_write", format!("Can't use {}: {e}", folder.display())))?;
+        let name = Path::new(name).file_name().map_or("file".into(), |n| n.to_string_lossy().to_string());
+        let free = (1..).map(|n| folder.join(format!("{name} {n}.{ending}"))).find(|p| !p.exists());
+        free.ok_or_else(|| refused("cannot_write", "Can't find a free name."))
+    }
+}
+
+fn add_files(draft: &mut Draft, files: &[Media], to: &ImportTo) -> Result<Made, Refused> {
+    let mut all = Made::default();
+    let project_was_empty = draft.project.timelines.iter().all(|t| t.main.is_empty() && t.items.is_empty());
+    let mut after = Frames::ZERO;
+    for file in files {
+        // The same file twice is one entry in the list, but can be placed again.
+        let known = draft.project.media.iter().find(|m| m.path == file.path && m.fingerprint == file.fingerprint).map(|m| m.id);
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let made = run(draft, &Command::AddMedia { media: file.clone() })?;
+                let id = made.media.first().copied().unwrap_or_default();
+                add(&mut all, made);
+                id
+            }
+        };
+        if let Some((command, length)) = place(draft, id, &file.kind, to, after, project_was_empty) {
+            let made = run(draft, &command)?;
+            add(&mut all, made);
+            after = after + length;
+        }
+    }
+    Ok(all)
+}
+
+fn run(draft: &mut Draft, command: &Command) -> Result<Made, Refused> {
+    apply(&mut draft.project, &draft.library, By::PERSON, command)
+}
+
+/// The command that puts one file in its place, and how long it lasts. `after` is the length of the
+/// files before it: several files go one after another.
+fn place(draft: &Draft, id: MediaId, kind: &MediaKind, to: &ImportTo, after: Frames, project_was_empty: bool) -> Option<(Command, Frames)> {
+    let (timeline, lane, at, middle) = match to {
+        ImportTo::List => return None,
+        ImportTo::Smart { timeline } => {
+            let goes_on_main = project_was_empty && matches!(kind, MediaKind::Video { .. });
+            return goes_on_main.then(|| (insert(*timeline, id, kind, InsertAt::End), Frames::ZERO));
+        }
+        ImportTo::Main { timeline, at } if kind.size().is_some() => {
+            let rate = draft.project.timeline(*timeline)?.rate;
+            let at = match at {
+                InsertAt::Frame(frame) => InsertAt::Frame(*frame + after),
+                // Each goes after the one before, so the first stays first.
+                InsertAt::Start if after > Frames::ZERO => InsertAt::Frame(after),
+                other => *other,
+            };
+            return Some((insert(*timeline, id, kind, at), rate.frames(length_of(kind), 100)));
+        }
+        ImportTo::Main { timeline, at } => (*timeline, LaneKind::Music, if let InsertAt::Frame(f) = at { *f } else { Frames::ZERO }, None),
+        ImportTo::Lane { timeline, lane, at } => (*timeline, *lane, *at, None),
+        ImportTo::Preview { timeline, at, x, y } => (*timeline, LaneKind::Overlay, *at, Some((*x, *y))),
+    };
+    let t = draft.project.timeline(timeline)?;
+    let length = t.rate.frames(length_of(kind), 100).max(Frames(1));
+    let (lane, what) = match kind {
+        MediaKind::Sound { length } => {
+            let short = length.seconds() < SHORT_SOUND;
+            let kind_lane = if short { LaneKind::SoundEffects } else { LaneKind::Music };
+            let lane = if matches!(lane, LaneKind::Music | LaneKind::SoundEffects) { lane } else { kind_lane };
+            (lane, What::Sound { media: id, from: Ticks::ZERO, volume: 100, fade_in: Frames::ZERO, fade_out: Frames::ZERO, talk_percent: 100, under_talk_percent: 100 })
+        }
+        _ => {
+            let (width, height) = kind.size()?;
+            let mut place = Place::default();
+            // Half the frame wide, but never taller than the frame.
+            let tall = place.width * t.shape.ratio() * height as f32 / width.max(1) as f32;
+            place.width /= tall.max(1.0);
+            (place.x, place.y) = middle.unwrap_or((0.5, 0.5));
+            (LaneKind::Overlay, What::Picture { media: id, from: Ticks::ZERO, place, crop: Crop::default(), volume: 100, enter: Motion::default(), leave: Motion::default() })
+        }
+    };
+    let start = lay_out(t).anchor_at(t, at + after, lane);
+    let item = Item { id: ItemId(0), lane, row: 0, start, end: End::After(length), what, by_hand: Vec::new() };
+    Some((Command::AddItem { timeline, item }, length))
+}
+
+fn insert(timeline: TimelineId, id: MediaId, kind: &MediaKind, at: InsertAt) -> Command {
+    let span = Span { from: Ticks::ZERO, to: length_of(kind) };
+    Command::Insert { timeline, pieces: vec![NewPiece { source: Source::Media(id), span }], at }
+}
+
+fn length_of(kind: &MediaKind) -> Ticks {
+    kind.length().unwrap_or(Ticks::from_seconds(IMAGE_SECONDS))
+}

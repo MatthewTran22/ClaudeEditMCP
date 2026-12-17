@@ -1,0 +1,111 @@
+/* Lifted from design/mock/index.html, the approved look. Change values only when DESIGN.md does. */
+/* ------------------------------------------------------------------ tokens */
+:root {
+  /* Four neutral grays, no tint. */
+  --window: #161616;      /* outside the picture, behind everything */
+  --panel: #212121;       /* side panels, top bar, tool rows */
+  --lane: #2a2a2a;        /* timeline lanes, menus, rows under the mouse */
+  --control: #3b3b3b;     /* buttons, sliders, chosen rows */
+
+  --line: #0d0d0d;        /* 1 px between panels */
+  --rule: #343434;        /* 1 px inside a panel */
+
+  --text: #ebebeb;
+  --text-2: #bdbdbd;      /* labels */
+  --text-3: #9d9d9d;      /* times, dimmed and disabled; over 4.5:1 on panel and lane */
+
+  /* Kinds of clip. Muted, and apart in lightness as well as hue. */
+  --video: #45606c;       --video-ink: #f0f4f5;   --video-strip: #2e434d;  --video-wave: #a9c2cc;
+  --image: #a1622f;       --image-ink: #ffffff;
+  --words: #bcb5a4;       --words-ink: #151411;   --words-quiet: #989283;
+  --sound: #2f6d56;       --sound-ink: #f0f6f3;   --sound-wave: #8fc4ad;
+  --effect: #87404d;      --effect-ink: #ffffff;  --effect-ramp: #c98792;
+
+  /* Used for one thing each, and nowhere else. */
+  --claude: #ffd21f;      --claude-ink: #1c1700;  /* what Claude changed: a highlighter pen */
+  --playhead: #45e3a8;
+  --error: #f0736b;
+  --select: #f6f6f6;
+
+  --ui: "Segoe UI Variable Small", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --num: "Bahnschrift", "Segoe UI Variable Small", "Segoe UI", sans-serif; /* times and lengths */
+  --size: 12px;           /* controls and lists */
+  --size-s: 11px;         /* ruler and clip names only */
+  --size-l: 13px;         /* panel tabs, words, time now */
+
+  --corner: 2px;
+  --float: 0 6px 20px rgba(0,0,0,.5), 0 0 0 1px #050505;   /* menus and windows only */
+
+  /* Layout, 1440 x 900 */
+  --topbar: 40px;
+  --left: 300px;          --right: 280px;
+  --upper-base: 495px;    --base-height: 900px;
+  --controls: 40px;
+  --slot: 440px;
+  --names: 96px;
+  --edits: 28px; --tools: 32px; --overview: 36px; --ruler: 24px;
+  --lane-captions: 22px; --lane-text: 26px; --lane-overlay: 40px; --lane-effects: 18px;
+  --lane-main: 72px; --lane-music: 32px; --lane-sfx: 26px;
+  --strip: 15px;          /* name strip on a clip */
+  --wave: 21px;           /* sound wave inside a Main clip */
+  --shot: 84px;           /* one of the two pictures that meet at a cut */
+  --ink-line: #161616;    /* 1 px edge that keeps yellow off light clips */
+}
+@media (max-width: 1279px), (max-height: 819px) {
+  :root {
+    --left: 240px; --right: 240px;
+    --upper-base: 355px; --base-height: 700px;
+    --controls: 36px; --slot: 300px; --names: 76px; --overview: 26px; --shot: 66px;
+    --lane-captions: 20px; --lane-text: 22px; --lane-overlay: 30px; --lane-effects: 16px;
+    --lane-main: 51px; --lane-music: 26px; --lane-sfx: 22px;
+    --strip: 14px; --wave: 15px;
+  }
+}
+
+/* -------------------------------------------------------------------- base */
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--window); color: var(--text);
+  font: 400 var(--size)/16px var(--ui);
+  overflow: hidden; user-select: none; cursor: default;
+}
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: default; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: square; stroke-linejoin: miter; }
+svg.i .f { fill: currentColor; stroke: none; }
+:focus { outline: none; }
+:focus-visible { outline: 1px solid var(--select); outline-offset: -1px; }
+/* Bahnschrift sits 1 px higher than Segoe, so numbers beside words drop 1 px */
+.num { font-family: var(--num); font-variant-numeric: tabular-nums; position: relative; top: 1px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #4a4a4a; border: 3px solid var(--panel); }
+::-webkit-scrollbar-thumb:hover { background: #6a6a6a; }
+::-webkit-scrollbar-corner, ::-webkit-scrollbar-track { background: transparent; }
+::placeholder { color: var(--text-3); opacity: 1; }
+[hidden] { display: none !important; }
+:root.empty { --overview: 0px; }
+.empty #overview { display: none; }
+
+#app {
+  height: 100vh; min-width: 1100px; min-height: 700px; display: grid;
+  --upper: calc(var(--upper-base) + (max(100vh, var(--base-height)) - var(--base-height)) / 2 - var(--nudge, 0px));
+  grid-template-rows: var(--topbar) var(--upper) 1px minmax(0, 1fr);
+  grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
+  grid-template-areas: "top top top" "left preview right" "split split split" "time time time";
+}
+
+/* Buttons: .b is quiet, .b.box has a face, .b.main is Export and nothing else. */
+.b { height: 24px; padding: 0 7px; display: inline-flex; align-items: center; gap: 5px; border-radius: var(--corner); white-space: nowrap; color: var(--text); }
+.b:hover { background: var(--control); }
+.b.icon { width: 26px; padding: 0; justify-content: center; }
+.b.box { background: var(--control); padding: 0 10px; }
+.b.box:hover { background: #4a4a4a; }
+.b.main { background: #e4e4e4; color: #141414; padding: 0 14px; font-weight: 600; }
+.b.main:hover { background: #fff; }
+.b.link { height: 20px; padding: 0 6px; margin-left: -6px; text-decoration: underline; text-decoration-color: #777; text-underline-offset: 3px; }
+.b.link:hover { text-decoration-color: currentColor; }
+.b[aria-pressed=true] { background: var(--control); }
+.b[disabled] { color: var(--text-3); background: none; pointer-events: none; }
+.b.main[disabled] { background: var(--lane); }
+

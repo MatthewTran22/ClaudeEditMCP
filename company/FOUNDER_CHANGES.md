@@ -115,3 +115,11 @@ Sounds: the app comes with a small library of sounds that are free to use, searc
 - Most people will use Claude on the web, not the desktop app. Claude on the web cannot reach a computer, so a small server of ours sits between them: Claude calls the server, and the app keeps an outgoing connection open to it. That server is built separately. In this build, keep the Claude crate's way of receiving a script separate from running it, so the same code can take scripts from the local address now and from that outgoing connection later.
 - Assets are added in the app, not in the chat: files attached to a Claude chat do not reach us. Claude sees them in the media list by name, kind, length and a small picture.
 - Each call from the web must answer within 240 seconds, so slow work runs in the background and a script can wait for it in a later call.
+
+## MCP first (decided 17 December)
+What people buy is videos edited through their own Claude. The app is the free helper that does the work on their computer, and the place to look and fix things by hand.
+- Everything in the app that Claude needs comes before polish: project, media, `search` and `execute`, export, correct word times. If time runs short, cut hand editing extras first, never Claude's side.
+- The app must do Claude's work with its window closed, from the tray, and open the window when the person asks. Claude can tell whether the window is open.
+- If no project is open, Claude can start one and is told plainly when there are no files in it yet.
+- The bridge between Claude and the app is being built separately in the folder `bridge`. Its PROTOCOL.md, once it exists, is how the app will connect. Do not build that connection yet, only leave the clean place for it.
+- Later: a small preview of the finished video inside the Claude chat. So export must be able to make a small, short preview file quickly.

@@ -1,0 +1,10 @@
+[package]
+name = "editor-messages"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Everything the page and the engine say to each other. Types only."
+
+[dependencies]
+editor-core.workspace = true
+serde.workspace = true
