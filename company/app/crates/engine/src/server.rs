@@ -115,22 +115,38 @@ async fn events(State(s): State<Serving>, upgrade: WebSocketUpgrade) -> Response
 }
 
 async fn send_events(mut socket: WebSocket, mut events: tokio::sync::broadcast::Receiver<Event>) {
+    let mut first = true;
     loop {
-        let event = tokio::select! {
-            event = events.recv() => match event {
-                Ok(event) => event,
-                // The page fell behind and missed some: it must ask for everything again.
-                Err(RecvError::Lagged(_)) => Event::Reopened,
-                Err(RecvError::Closed) => return,
-            },
-            message = socket.recv() => match message {
-                Some(Ok(_)) => continue,
-                _ => return,
-            },
+        let event = if first {
+            // Tells the page to load everything, now that no change can be missed any more.
+            Event::Reopened
+        } else {
+            let Some(event) = next_event(&mut socket, &mut events).await else { return };
+            event
         };
+        first = false;
         let Ok(text) = serde_json::to_string(&event) else { continue };
         if socket.send(Message::Text(text.into())).await.is_err() {
             return;
+        }
+    }
+}
+
+/// None when the page is gone.
+async fn next_event(socket: &mut WebSocket, events: &mut tokio::sync::broadcast::Receiver<Event>) -> Option<Event> {
+    loop {
+        tokio::select! {
+            event = events.recv() => return match event {
+                Ok(event) => Some(event),
+                // The page fell behind and missed some: it must ask for everything again.
+                Err(RecvError::Lagged(_)) => Some(Event::Reopened),
+                Err(RecvError::Closed) => None,
+            },
+            // Pages send nothing here; this only notices that one closed.
+            message = socket.recv() => match message {
+                Some(Ok(_)) => {}
+                _ => return None,
+            },
         }
     }
 }

@@ -123,3 +123,9 @@ What people buy is videos edited through their own Claude. The app is the free h
 - If no project is open, Claude can start one and is told plainly when there are no files in it yet.
 - The bridge between Claude and the app is being built separately in the folder `bridge`. Its PROTOCOL.md, once it exists, is how the app will connect. Do not build that connection yet, only leave the clean place for it.
 - Later: a small preview of the finished video inside the Claude chat. So export must be able to make a small, short preview file quickly.
+
+## If a link leaks (17 December)
+- A link alone is never enough. The first time a new Claude connection uses a link, the app asks the person: "A new Claude wants to use your editor. Allow?" Nothing runs until they say yes on the computer. They can see what is connected, remove it, and get a new link in one click.
+- Whatever happens, Claude's side can only run the editor's own commands on media the person added. It can never open other files, run programs, read the clipboard or see the screen. No command may take a file path.
+- The app shows when Claude is working, and has a Stop button.
+- Launch needs real sign-in, with one address for everybody and no secret in it.
