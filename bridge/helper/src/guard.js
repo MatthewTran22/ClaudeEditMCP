@@ -10,10 +10,17 @@ const __end = (() => {
     const paid = known[s.folder] || [];
     for (const c of s.clips || []) if (c.file !== "being made" || paid.includes(c.name)) done.add(c.name);
   };
-  globalThis.open_video = (...a) => { const r = open_video(...a); done.clear(); touched.clear(); start(); return r; };
-  globalThis.make_clip = (...a) => { const r = make_clip(...a); touched.add(r.name); return r; };
-  globalThis.change_clip = (...a) => { const r = change_clip(...a); touched.add(r.name); if (done.has(name(a[0]))) done.add(r.name); return r; };
-  globalThis.delete_clip = (...a) => { const r = delete_clip(...a); done.delete(name(a[0])); touched.delete(name(a[0])); return r; };
+  // The lab shows the line where an error came from. That must be Claude's line, not one of ours.
+  const run = (command, args) => {
+    try { return command(...args); } catch (e) {
+      e.stack = String(e.stack).split("\n").filter((l) => !(Number(/script:(\d+)/.exec(l)?.[1]) <= LINES)).join("\n");
+      throw e;
+    }
+  };
+  globalThis.open_video = (...a) => { const r = run(open_video, a); done.clear(); touched.clear(); start(); return r; };
+  globalThis.make_clip = (...a) => { const r = run(make_clip, a); touched.add(r.name); return r; };
+  globalThis.change_clip = (...a) => { const r = run(change_clip, a); touched.add(r.name); if (done.has(name(a[0]))) done.add(r.name); return r; };
+  globalThis.delete_clip = (...a) => { const r = run(delete_clip, a); done.delete(name(a[0])); touched.delete(name(a[0])); return r; };
   start();
   return () => {
     if (!touched.size) return;

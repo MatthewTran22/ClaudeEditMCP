@@ -21,7 +21,7 @@ pub struct NewVideos {
 
 pub fn guarded(code: &str, known: &Known, allowed: &[String]) -> String {
     // The names go in last, so a clip called "MOST" cannot confuse this.
-    let guard = GUARD.replace("MOST", &MOST_JOBS.to_string());
+    let guard = GUARD.replace("MOST", &MOST_JOBS.to_string()).replace("LINES", &GUARD.lines().count().to_string());
     let (before, rest) = guard.split_once("KNOWN").unwrap_or_default();
     let (between, after) = rest.split_once("ALLOWED").unwrap_or_default();
     let guard = format!("{before}{}{between}{}{after}", json!(known), json!(allowed));

@@ -23,7 +23,8 @@ const SPEC = `WHAT IT DOES
 8. PROTOCOL.md: the messages between bridge and app, exactly enough for other engineers to build the app's side. README.md: how to run and try it, and what it would need before going online.
 `
 phase('Build')
-const built = await agent(`${BASE}${SPEC}\nROLE: Engineer. Build it. Prove it with automated tests and one real run: an MCP client calls the personal link, the script runs in the lab copy through the helper, a clip is made and one credit is charged. Also try: helper off, helper dropping in the middle, credits used up, a failed job. Return under 300 words: what works and how you know, what does not, and what is not decided.`,
+// Once it exists, pass built: true to go straight to attacking it.
+const built = args.built ? `Read ${dir}\\BUILDER_REPORT.md.` : await agent(`${BASE}${SPEC}\nROLE: Engineer. Build it. Prove it with automated tests and one real run: an MCP client calls the personal link, the script runs in the lab copy through the helper, a clip is made and one credit is charged. Also try: helper off, helper dropping in the middle, credits used up, a failed job. Return under 300 words: what works and how you know, what does not, and what is not decided.`,
   { label: 'bridge:builder', phase: 'Build' })
 if (!built) throw new Error('The builder returned nothing')
 
