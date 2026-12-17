@@ -1,0 +1,31 @@
+[package]
+name = "editor-claude"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+default-run = "editor-dev-claude"
+description = "Claude's way in: search, execute and the local MCP address. Private: the editor builds without this folder."
+
+[dependencies]
+editor-core.workspace = true
+editor-messages.workspace = true
+editor-desk.workspace = true
+editor-media.workspace = true
+editor-engine.workspace = true
+editor-desktop.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+axum = "0.8"
+rmcp = { version = "3.15", features = ["server", "macros", "transport-streamable-http-server"] }
+rquickjs = "0.15"
+
+# The app with Claude in it.
+[[bin]]
+name = "editor-claude"
+path = "src/bin/editor-claude.rs"
+
+# The development server with Claude in it.
+[[bin]]
+name = "editor-dev-claude"
+path = "src/bin/editor-dev-claude.rs"

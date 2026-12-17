@@ -1,0 +1,7 @@
+[build]
+target-dir = "C:/Users/yourl/AppData/Local/Temp/edbridge"
+jobs = 4
+
+[env]
+# The tests share the few ports we may use, so only some run at once.
+RUST_TEST_THREADS = "4"

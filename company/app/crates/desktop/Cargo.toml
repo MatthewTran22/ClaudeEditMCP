@@ -1,0 +1,22 @@
+[package]
+name = "editor-desktop"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+default-run = "editor"
+description = "The Windows app: a window around the engine and the page."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+editor-core.workspace = true
+editor-messages.workspace = true
+editor-engine.workspace = true
+editor-media.workspace = true
+tokio.workspace = true
+tauri = { version = "2", features = [] }
+
+[[bin]]
+name = "editor"
+path = "src/bin/editor.rs"

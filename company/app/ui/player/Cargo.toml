@@ -1,0 +1,16 @@
+[package]
+name = "editor-ui-player"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The picture itself: players, pictures and words on top, and sound."
+
+[dependencies]
+editor-core.workspace = true
+editor-messages.workspace = true
+editor-ui-kit.workspace = true
+editor-ui-state.workspace = true
+leptos.workspace = true
+gloo-net = { version = "0.6", features = ["http"] }
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlVideoElement", "HtmlMediaElement", "HtmlImageElement", "AudioContext", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "BaseAudioContext", "GainNode", "AudioParam", "AudioNode", "AudioScheduledSourceNode", "Performance"] }

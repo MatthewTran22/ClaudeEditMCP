@@ -1,0 +1,13 @@
+[package]
+name = "editor-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The page: puts the parts side by side. Built with Trunk."
+
+[dependencies]
+editor-ui-state.workspace = true
+editor-ui-timeline.workspace = true
+editor-ui-panels.workspace = true
+leptos.workspace = true
+console_error_panic_hook = "0.1"

@@ -1,0 +1,10 @@
+[package]
+name = "editor-ui-kit"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Buttons, icons, times and base.css: what every part of the interface shares."
+
+[dependencies]
+editor-core.workspace = true
+leptos.workspace = true

@@ -1,0 +1,8 @@
+{
+  "productName": "Editor",
+  "version": "0.1.0",
+  "identifier": "local.editor.app",
+  "build": {},
+  "app": { "windows": [], "security": { "csp": null, "capabilities": [] } },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
