@@ -9,11 +9,23 @@ pub mod times;
 mod window;
 
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 pub use fields::{Choice, Dropdown, Live, Row, Slider, SliderRow, TickBox, ValueField};
 pub use icons::{Icon, Picture};
 pub use menu::{Entry, MenuLayer, Menus, step as menu_step};
 pub use window::Window;
+
+/// Whether a key goes to a field the person types in. Then letters and Space are theirs, not the
+/// editor's.
+pub fn typing(ev: &web_sys::KeyboardEvent) -> bool {
+    ev.target()
+        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
+        .is_some_and(|el| {
+            matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                || el.is_content_editable()
+        })
+}
 
 /// A small button with only a picture. It always says its name and key when the mouse rests on it.
 #[component]

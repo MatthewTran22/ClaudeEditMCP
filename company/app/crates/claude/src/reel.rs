@@ -290,10 +290,10 @@ pub fn show(
     timeline: TimelineId,
     slice: SliceId,
 ) -> String {
-    if !claude.engine.window().is_open() {
+    if !claude.engine.is_seen() {
         claude.engine.window().show();
     }
-    let window_open = claude.engine.window().is_open();
+    let window_open = claude.engine.is_seen();
     let project = open.desk.now().project;
     let what = project
         .timeline(timeline)

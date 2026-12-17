@@ -137,6 +137,9 @@ fn ease(o: &Value) -> Res<Ease> {
 
 /// A piece shorter than this feels like a stutter, so a pause is kept rather than leave one.
 const SHORTEST_PIECE: f64 = 2.0;
+/// A moment longer than this whose end was given by words gets a warning: the end may be a later
+/// "maybe" than the one meant.
+const FARTHEST_END: f64 = 120.0;
 
 impl Session {
     pub fn timeline_call(&mut self, method: &str, tid: TimelineId, args: &[Value]) -> Res<Value> {
@@ -654,6 +657,16 @@ impl Session {
             .first()
             .ok_or_else(|| refused("not_made", "Nothing was added."))?;
         let mut warn = self.start_end_warnings(m, span)?;
+        // A common word for the end is found again minutes later when the one meant is written another way.
+        let to_by_words = matches!(o.get("to"), Some(Value::String(to)) if !looks_like_time(to));
+        if to_by_words && own_span.is_none() && span.length().seconds() > FARTHEST_END {
+            warn.push(format!(
+                "is {} long: \"{}\" is first said after the start at {}. If you meant an earlier end, t.remove this clip and add it again with to as a time.",
+                clock(span.length()),
+                o.get("to").and_then(Value::as_str).unwrap_or_default(),
+                clock(span.to)
+            ));
+        }
         if let Some(speech) = self.speech(m) {
             let (start_loud, end_loud) = loud_edges(&speech, span);
             if start_loud {
@@ -676,14 +689,20 @@ impl Session {
             ));
         }
         // Leave out words.
+        let mut left_out = Vec::new();
         for what in o
             .get("leave_out")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
         {
-            let found = self.span_of_words(m, what, span)?;
-            self.cut_in_file(tid, m, found, "left out")?;
+            left_out.push(self.span_of_words(m, what, span)?);
+        }
+        if !left_out.is_empty() {
+            let words = self.all_words(m)?;
+            for cut in join_left_out(left_out, span, &words) {
+                self.cut_in_file(tid, m, cut, "left out")?;
+            }
         }
         // Shorten the pauses with the rule the window uses, on the pieces made here.
         if let Some(how) = o.get("pauses") {
@@ -2282,5 +2301,75 @@ fn describe(what: &What) -> String {
         What::Black { .. } => "black".into(),
         What::Grey => "grey".into(),
         What::Cover { .. } => "cover".into(),
+    }
+}
+
+/// The stretches `leave_out` cuts from a moment, in order. Lines with nothing said between them, or
+/// between them and an edge of the moment, are cut as one: else slivers of pause would stay as pieces.
+fn join_left_out(mut cuts: Vec<Span>, moment: Span, words: &[ShownWord]) -> Vec<Span> {
+    let said_between = |from: Ticks, to: Ticks| {
+        words
+            .iter()
+            .any(|w| w.start >= from && w.end <= to && w.end > w.start)
+    };
+    cuts.sort_by_key(|c| c.from);
+    let mut joined: Vec<Span> = Vec::new();
+    for cut in cuts {
+        match joined.last_mut() {
+            Some(last) if cut.from <= last.to || !said_between(last.to, cut.from) => {
+                last.to = last.to.max(cut.to);
+            }
+            _ => joined.push(cut),
+        }
+    }
+    if let Some(first) = joined.first_mut()
+        && !said_between(moment.from, first.from)
+    {
+        first.from = moment.from;
+    }
+    if let Some(last) = joined.last_mut()
+        && !said_between(last.to, moment.to)
+    {
+        last.to = moment.to;
+    }
+    joined
+}
+
+#[cfg(test)]
+mod left_out_tests {
+    use super::*;
+
+    fn word(key: u32, from: f64, to: f64) -> ShownWord {
+        ShownWord {
+            key: editor_core::WordKey(key),
+            start: Ticks::from_seconds(from),
+            end: Ticks::from_seconds(to),
+            text: "word".into(),
+            fixed: false,
+        }
+    }
+
+    fn span(from: f64, to: f64) -> Span {
+        Span {
+            from: Ticks::from_seconds(from),
+            to: Ticks::from_seconds(to),
+        }
+    }
+
+    #[test]
+    fn lines_left_out_side_by_side_are_cut_as_one() {
+        // Said: 0-1, 2-3 (left out), 3.2-4 (left out), 5-6, 7-8 (left out), then nothing to the end.
+        let words = [
+            word(1, 0.0, 1.0),
+            word(2, 2.0, 3.0),
+            word(3, 3.2, 4.0),
+            word(4, 5.0, 6.0),
+            word(5, 7.0, 8.0),
+        ];
+        let cuts = vec![span(6.8, 8.1), span(1.8, 3.1), span(3.1, 4.2)];
+        assert_eq!(
+            join_left_out(cuts, span(0.0, 9.0), &words),
+            vec![span(1.8, 4.2), span(6.8, 9.0)]
+        );
     }
 }

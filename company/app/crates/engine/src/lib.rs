@@ -12,6 +12,7 @@ mod server;
 mod window;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -47,6 +48,17 @@ pub struct Engine {
     settings_lock: Mutex<()>,
     /// What the person watches now, as the page last said. Only in memory: it means nothing later.
     watching: Mutex<Option<Watching>>,
+    /// Pages that listen to the events now.
+    pages: AtomicUsize,
+}
+
+/// See `Engine::page_listens`.
+pub struct PageListens(Arc<Engine>);
+
+impl Drop for PageListens {
+    fn drop(&mut self) {
+        self.0.pages.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// The open project: the edit, and the files behind it.
@@ -83,6 +95,8 @@ impl Engine {
         let folder = project
             .or_else(last)
             .unwrap_or_else(|| free_folder(&home, "My project"));
+        // A folder given from the command line may be relative; the person and Claude see it whole.
+        let folder = std::path::absolute(&folder).unwrap_or(folder);
         let started = std::time::Instant::now();
         let open = open_folder(&folder, &tools, &events)?;
         log.write(
@@ -101,6 +115,7 @@ impl Engine {
             log,
             settings_lock: Mutex::new(()),
             watching: Mutex::default(),
+            pages: AtomicUsize::new(0),
         };
         engine.remember_project(&folder);
         let engine = Arc::new(engine);
@@ -152,6 +167,22 @@ impl Engine {
 
     pub fn window(&self) -> &dyn Window {
         self.window.as_ref()
+    }
+
+    /// Whether the person can see the editor now. In the app that is its window, whose page also listens
+    /// while it is hidden in the tray; without one, any page open in a browser.
+    pub fn is_seen(&self) -> bool {
+        if self.window.is_real() {
+            self.window.is_open()
+        } else {
+            self.pages.load(Ordering::Relaxed) > 0
+        }
+    }
+
+    /// Counts a page while it listens to the events. Dropping the guard counts it out.
+    pub fn page_listens(self: &Arc<Self>) -> PageListens {
+        self.pages.fetch_add(1, Ordering::Relaxed);
+        PageListens(self.clone())
     }
 
     /// Called once, by the Claude crate.

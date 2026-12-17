@@ -265,7 +265,10 @@ fn item_block(
     };
     let label = match &item.what {
         What::Text { text, .. } => text.clone(),
-        what => editor_core::review::name_of(project, what),
+        What::Picture { .. } | What::Sound { .. } => {
+            editor_core::review::name_of(project, &item.what)
+        }
+        effect => editor_ui_state::placing::effect_name(effect),
     };
     Block {
         from: from.0 as f64,

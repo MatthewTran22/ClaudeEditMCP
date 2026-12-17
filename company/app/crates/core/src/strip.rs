@@ -144,14 +144,25 @@ impl Strip {
         (per_frame, squeeze.max(1.0))
     }
 
-    /// The squeeze at a zoom. At Fit it is Fit's; zooming in loosens it twice as fast as the reel
-    /// grows, so that well zoomed in both are at the same scale.
+    /// The squeeze at a zoom: Fit's at Fit, and none closer in, where both are at the same scale
+    /// (REEL.md). So a zoom the person chose shows as many seconds whatever the reel's length.
     pub fn squeeze_at(&self, width: f64, pixels_per_frame: f64) -> f64 {
         let (fit_per_frame, fit_squeeze) = self.fit(width);
-        if pixels_per_frame <= 0.0 {
-            return fit_squeeze;
+        if pixels_per_frame <= fit_per_frame * (1.0 + 1e-9) {
+            fit_squeeze
+        } else {
+            1.0
         }
-        (fit_squeeze * fit_per_frame / pixels_per_frame).max(1.0)
+    }
+
+    /// Where a place lies at another squeeze: the reel stays, the raw footage stretches from its start.
+    pub fn place_at_squeeze(&self, place: f64, squeeze: f64) -> f64 {
+        let reel = self.reel_end.0 as f64;
+        if place <= reel {
+            place
+        } else {
+            reel + (place - reel) * self.squeeze / squeeze.max(1.0)
+        }
     }
 }
 
@@ -286,12 +297,21 @@ mod tests {
     }
 
     #[test]
-    fn zooming_in_ends_at_one_scale() {
+    fn zoomed_in_the_raw_footage_is_at_the_reels_scale() {
         let s = strip(&stream(), REEL, 1.0);
         let (per_frame, squeeze) = s.fit(1000.0);
         assert!(squeeze > 1.0);
         assert_eq!(s.squeeze_at(1000.0, per_frame), squeeze);
-        assert!(s.squeeze_at(1000.0, per_frame * 2.0) < squeeze);
-        assert_eq!(s.squeeze_at(1000.0, per_frame * squeeze * 2.0), 1.0);
+        assert_eq!(s.squeeze_at(1000.0, per_frame * 1.2), 1.0);
+    }
+
+    #[test]
+    fn a_moment_of_raw_footage_keeps_its_time_at_another_squeeze() {
+        let squeezed = strip(&stream(), REEL, 4.0);
+        let loose = strip(&stream(), REEL, 1.0);
+        let place = squeezed.raw[0].from + 1000.0;
+        let moved = squeezed.place_at_squeeze(place, 1.0);
+        assert_eq!(squeezed.at(place), loose.at(moved));
+        assert_eq!(squeezed.place_at_squeeze(10.0, 1.0), 10.0);
     }
 }

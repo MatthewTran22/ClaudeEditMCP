@@ -208,6 +208,17 @@ pub fn raw_warning(raw_left_seconds: f64) -> Option<String> {
     })
 }
 
+/// The foot of the export window: "2:19:19 long", or "3 videos, 4:10 long" for all edits. The size is
+/// left out: the encoder picks its own rate, so any number would be a guess.
+pub fn export_summary(lengths: &[f64]) -> String {
+    let total: f64 = lengths.iter().sum();
+    match lengths.len() {
+        0 => "Nothing chosen".to_string(),
+        1 => format!("{} long", clock_seconds(total)),
+        n => format!("{n} videos, {} long", clock_seconds(total)),
+    }
+}
+
 /// "Kitchen fire" becomes a name that is safe for a file.
 pub fn file_name(name: &str) -> String {
     let clean: String = name
@@ -333,6 +344,12 @@ mod tests {
             neighbour_joins(&starts, Frames(300)),
             (Some(Frames(250)), None)
         );
+    }
+
+    #[test]
+    fn the_export_window_says_how_long() {
+        assert_eq!(export_summary(&[8359.4]), "2:19:19 long");
+        assert_eq!(export_summary(&[60.0, 30.0]), "2 videos, 1:30 long");
     }
 
     #[test]

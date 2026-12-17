@@ -235,13 +235,15 @@ impl View {
         }
     }
 
-    /// Another zoom, keeping the place under pixel `x` where it is. The raw footage loosens with it.
+    /// Another zoom, keeping the moment under pixel `x` where it is. Closer than Fit the raw footage
+    /// is at the reel's scale, so its places move.
     pub fn zoomed(&self, strip: &Strip, pixels_per_frame: f64, x: f64) -> View {
-        let place = self.place(x);
+        let squeeze = strip.squeeze_at(self.width, pixels_per_frame);
+        let place = strip.place_at_squeeze(self.place(x), squeeze);
         View {
             from: place - x / pixels_per_frame,
             pixels_per_frame,
-            squeeze: strip.squeeze_at(self.width, pixels_per_frame),
+            squeeze,
             ..*self
         }
     }
@@ -778,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn zooming_keeps_the_place_under_the_mouse_and_loosens_the_raw_footage() {
+    fn zooming_keeps_the_moment_under_the_mouse_and_loosens_the_raw_footage() {
         let strip = strip(&stream(), Frames(5400), 1.0);
         let fit = View {
             from: 30.0,
@@ -790,8 +792,9 @@ mod tests {
         assert_eq!(fit.from, 0.0);
         assert!(fit.squeeze > 1.0);
         let zoomed = fit.zoomed(&strip, fit.pixels_per_frame * 4.0, 700.0);
-        assert!((zoomed.place(700.0) - fit.place(700.0)).abs() < 1e-9);
-        assert!(zoomed.squeeze < fit.squeeze);
+        let loose = editor_core::strip(&stream(), Frames(5400), zoomed.squeeze);
+        assert_eq!(zoomed.squeeze, 1.0);
+        assert_eq!(strip.at(fit.place(700.0)), loose.at(zoomed.place(700.0)));
         assert!((zoomed.x_of(zoomed.place(123.0)) - 123.0).abs() < 1e-9);
     }
 

@@ -178,7 +178,8 @@ fn FileRow(media: Arc<Media>, renaming: RwSignal<Option<MediaId>>) -> impl IntoV
     let has_sound = media.kind.has_sound();
     let status = move || e.media.with(|all| all.get(&id).cloned());
     let ready = move || status().map_or(100, |s| s.ready);
-    let state = move || status().and_then(|s| say::state_of(&s, has_sound));
+    let music = matches!(media.kind, editor_core::MediaKind::Sound { .. });
+    let state = move || status().and_then(|s| say::state_of(&s, has_sound, music));
     let used = move || say::used(&e.timeline.read(), id);
     let is_used = move || used() > 0;
     let name = media.name.clone();

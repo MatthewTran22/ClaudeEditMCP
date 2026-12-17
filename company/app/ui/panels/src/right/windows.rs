@@ -427,7 +427,22 @@ fn ExportWindow() -> impl IntoView {
             })
             .collect::<Vec<_>>()
     };
-    let chosen = RwSignal::new(vec![open]);
+    let all_names = move || {
+        edits()
+            .into_iter()
+            .map(|(_, name, length)| format!("{name} {length}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    // "This edit" or "All edits", as in the mock.
+    let all = RwSignal::new(false);
+    let chosen = Memo::new(move |_| {
+        if all.get() {
+            edits().into_iter().map(|(id, ..)| id).collect()
+        } else {
+            vec![open]
+        }
+    });
     let name = RwSignal::new(say::file_name(&e.timeline.get_untracked().name));
     let folder = RwSignal::new(format!("{}/exports", e.folder.get_untracked()));
     let size = RwSignal::new(ExportSize::P1080);
@@ -437,6 +452,21 @@ fn ExportWindow() -> impl IntoView {
             .with(|all| all.values().filter(|m| m.missing && !m.app_sound).count())
     });
     let raw = Memo::new(move |_| say::raw_warning(e.timeline.read().raw_left().seconds()));
+    let summary = move || {
+        let lengths: Vec<f64> = e.project.with(|p| {
+            chosen
+                .get()
+                .iter()
+                .filter_map(|id| p.timeline(*id))
+                .map(|t| lay_out(t).length.seconds(t.rate))
+                .collect()
+        });
+        let line = say::export_summary(&lengths);
+        match raw.get() {
+            Some(raw) => format!("{line}. {raw}"),
+            None => line,
+        }
+    };
     let count = move || chosen.read().len();
     let several = move || count() > 1;
     let go = move || {
@@ -454,7 +484,7 @@ fn ExportWindow() -> impl IntoView {
                 stretch: None,
             },
         });
-        close();
+        // The window stays: it shows how far the export is, and the file when it is ready.
     };
     let running = move || {
         e.jobs
@@ -489,18 +519,13 @@ fn ExportWindow() -> impl IntoView {
                         }
                     }
                 </For>
-                <div class="list">
-                    <For each=edits key=|x| x.0 let((id, n, length))>
-                        <label>
-                            <input type="checkbox" class="check" prop:checked=move || chosen.read().contains(&id)
-                                on:change=move |ev| {
-                                    let on = event_target_checked(&ev);
-                                    chosen.update(|all| { all.retain(|x| *x != id); if on { all.push(id); } });
-                                }/>
-                            <span>{n}</span><span class="num">{length}</span>
-                        </label>
-                    </For>
-                </div>
+                <div class="ask"><span>"Which"</span>
+                    <div class="choice">
+                        <button aria-pressed=move || (!all.get()).to_string() on:click=move |_| all.set(false)>"This edit"</button>
+                        <button aria-pressed=move || all.get().to_string() disabled=move || edits().len() < 2
+                            title=all_names
+                            on:click=move |_| all.set(true)>"All edits"</button>
+                    </div></div>
                 <div class="ask"><span>"Name"</span>
                     <input class="value left" aria-label="Name" prop:value=move || name.get() disabled=several
                         on:input=move |ev| name.set(event_target_value(&ev))/></div>
@@ -523,7 +548,7 @@ fn ExportWindow() -> impl IntoView {
                 </Show>
             </div>
             <footer>
-                <span>{move || raw.get()}</span>
+                <span>{summary}</span>
                 <button class="b" on:click=move |_| close()>"Cancel"</button>
                 <button class="b main" disabled=move || count() == 0 || (missing.get() != 0 && !black.get()) on:click=move |_| go()>
                     {move || if several() { format!("Export {} videos", count()) } else { "Export".to_string() }}

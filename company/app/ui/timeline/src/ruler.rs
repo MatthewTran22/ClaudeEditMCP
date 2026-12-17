@@ -37,9 +37,14 @@ pub fn ticks(strip: &Strip, view: &View) -> Vec<Tick> {
     let last = view.place(view.width);
     let mut out = Vec::new();
 
-    // The reel: the video's time is the place itself.
+    // The reel: the video's time is the place itself. With no raw footage after it, the ruler goes on
+    // counting, as over an empty edit in the mock.
     let step = step_for(per_second, frame_seconds);
-    let reel_end = (strip.reel_end.0 as f64).min(last);
+    let reel_end = if strip.raw.is_empty() {
+        last
+    } else {
+        (strip.reel_end.0 as f64).min(last)
+    };
     let mut n = (view.from.max(0.0) * frame_seconds / step).ceil();
     loop {
         let seconds = n * step;
@@ -115,8 +120,10 @@ pub fn label(seconds: f64, step: f64, frame_seconds: f64) -> String {
 }
 
 /// "1:02:03" or "2:03", as in `editor_ui_kit::times::clock`, for a time that is not a frame of the reel.
+/// Whole seconds are cut off, not rounded, as everywhere else: a recording of 2:31:09.6 ends at
+/// "2:31:09". The tiny addition keeps a mark at 20 s that was counted as 19.9999 at "0:20".
 pub fn clock_seconds(seconds: f64) -> String {
-    let s = seconds.max(0.0).round() as i64;
+    let s = (seconds.max(0.0) + 1e-6) as i64;
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
     } else {
@@ -238,6 +245,28 @@ mod tests {
             span: like.raw[0].span,
         });
         strip(&t, like.reel_end, squeeze)
+    }
+
+    #[test]
+    fn an_empty_edit_has_a_ruler_across() {
+        let t = Timeline::new(TimelineId(1), "Edit 1");
+        let empty = editor_core::strip(&t, Frames::ZERO, 1.0);
+        let view = View {
+            from: 0.0,
+            pixels_per_frame: 1.0,
+            width: 1000.0,
+            squeeze: 1.0,
+        }
+        .fit(&empty);
+        let marks = ticks(&empty, &view);
+        assert!(marks.len() > 5, "{marks:?}");
+        assert!(marks.iter().any(|t| t.text == "0:30"));
+    }
+
+    #[test]
+    fn a_time_is_cut_to_the_whole_second() {
+        assert_eq!(clock_seconds(9069.6), "2:31:09");
+        assert_eq!(clock_seconds(19.999_999_9), "0:20");
     }
 
     #[test]

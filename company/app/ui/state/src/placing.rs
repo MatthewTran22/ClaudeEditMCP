@@ -323,6 +323,37 @@ impl EffectSample {
     }
 }
 
+/// The name of an effect as its tile says it, with its amount for a zoom: "Slow push in 1.3x". For the
+/// Effects lane and Details.
+pub fn effect_name(what: &What) -> String {
+    match what {
+        What::Zoom {
+            amount,
+            arrive,
+            leave,
+            ..
+        } => {
+            let kind = if *arrive == Frames::ZERO {
+                EffectSample::SnapZoom
+            } else if *leave == Frames::ZERO {
+                EffectSample::SlowPushIn
+            } else {
+                EffectSample::ZoomAndHold
+            };
+            // "1.25x" and "1.4x", as in the mock.
+            let amount = format!("{amount:.2}");
+            let amount = amount.trim_end_matches('0').trim_end_matches('.');
+            format!("{} {amount}x", kind.name())
+        }
+        What::Flash { .. } => EffectSample::Flash.name().into(),
+        What::Shake { .. } => EffectSample::Shake.name().into(),
+        What::Black { .. } => EffectSample::Black.name().into(),
+        What::Grey => EffectSample::BlackAndWhite.name().into(),
+        What::Cover { .. } => EffectSample::BlurBox.name().into(),
+        What::Picture { .. } | What::Text { .. } | What::Sound { .. } => String::new(),
+    }
+}
+
 /// "Freeze frame": hold the picture under the playhead for a second. None where there is no footage.
 pub fn freeze_at(t: &Timeline, at: Frames) -> Option<Command> {
     let (clip, moment) = lay_out(t).footage_at(t, at)?;
@@ -443,5 +474,15 @@ mod tests {
             };
             assert_eq!(item.lane, lane);
         }
+    }
+
+    #[test]
+    fn effects_are_named_as_their_tiles() {
+        let t = Timeline::new(TimelineId(1), "Edit 1");
+        let named = |s: EffectSample| effect_name(&s.what(&t).0);
+        assert_eq!(named(EffectSample::SlowPushIn), "Slow push in 1.25x");
+        assert_eq!(named(EffectSample::SnapZoom), "Snap zoom 1.5x");
+        assert_eq!(named(EffectSample::ZoomAndHold), "Zoom and hold 1.4x");
+        assert_eq!(named(EffectSample::BlurBox), "Blur box");
     }
 }

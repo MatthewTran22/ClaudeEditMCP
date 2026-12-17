@@ -446,6 +446,13 @@ return t"#,
     id
 }
 
+#[test]
+fn good_keeps_what_claude_did_so_its_marks_go() {
+    let lab = lab("good keeps");
+    a_good_slice(&lab);
+    assert!(lab.engine.open().desk.review().is_empty());
+}
+
 fn main_of(lab: &Lab) -> Vec<editor_core::Clip> {
     let now = lab.engine.open().desk.now();
     now.project

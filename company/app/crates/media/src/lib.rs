@@ -207,7 +207,11 @@ impl MediaRoom {
         if path.exists() {
             return Some(path);
         }
-        self.shared.want(Work::Thumbs(media));
+        // After a whole pass a missing sheet lies past the file's pictures. Asking again would only make
+        // all of them anew, with the sheets gone and the file "getting ready" meanwhile.
+        if !self.shared.thumbs_done(&file) {
+            self.shared.want(Work::Thumbs(media));
+        }
         None
     }
 

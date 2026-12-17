@@ -234,24 +234,128 @@ fn ItemDetails(item: editor_core::ItemId) -> impl IntoView {
         Some(What::Sound { volume, .. } | What::Picture { volume, .. }) => volume as f64,
         _ => 100.0,
     });
-    let sound = move || {
-        matches!(
-            current().map(|i| i.what),
-            Some(What::Sound { .. } | What::Picture { .. })
-        )
+    // A still picture has no sound; a gif or a second video on top may.
+    let sound = move || match current().map(|i| i.what) {
+        Some(What::Sound { .. }) => true,
+        Some(What::Picture { media, .. }) => e
+            .project
+            .read()
+            .media(media)
+            .is_some_and(|m| m.kind.has_sound()),
+        _ => false,
+    };
+    // Where a picture or a text sits, as in the mock's Picture section.
+    let place = move || match current().map(|i| i.what) {
+        Some(What::Picture { place, .. } | What::Text { place, .. }) => Some(place),
+        _ => None,
+    };
+    let change_place = move |f: fn(&mut editor_core::Place, f32), v: f64| {
+        change(Box::new(move |i: &mut editor_core::Item| {
+            if let What::Picture { place, .. } | What::Text { place, .. } = &mut i.what {
+                f(place, v as f32);
+            }
+        }))
+    };
+    let placed = move |get: fn(&editor_core::Place) -> f32, otherwise: f64| {
+        Signal::derive(move || place().map_or(otherwise, |p| get(&p) as f64))
     };
     let words = move || match current().map(|i| i.what) {
         Some(What::Text { text, .. }) => Some(text),
         _ => None,
     };
     let title = move || match current().map(|i| i.what) {
-        Some(What::Text { .. }) => "Text",
-        Some(What::Sound { .. }) => "Sound",
-        Some(What::Picture { .. }) => "Picture",
-        _ => "Effect",
+        Some(What::Text { .. }) => "Text".to_string(),
+        Some(What::Sound { .. }) => "Sound".to_string(),
+        Some(What::Picture { .. }) => "Picture".to_string(),
+        Some(what) => editor_ui_state::placing::effect_name(&what),
+        None => String::new(),
+    };
+    let seconds = move |frames: Frames| frames.seconds(e.timeline.read().rate);
+    let frames = move |s: f64| Frames::from_seconds(s, e.timeline.read().rate);
+    let length = move || {
+        let t = e.timeline.read();
+        editor_core::lay_out(&t)
+            .item(item)
+            .map(|placed| say::clock_seconds((placed.to - placed.from).seconds(t.rate)))
+            .unwrap_or_default()
+    };
+    // A zoom: how far, and how long it takes to come and to go.
+    let zoom = move || match current().map(|i| i.what) {
+        Some(What::Zoom {
+            amount,
+            arrive,
+            leave,
+            ..
+        }) => Some((amount as f64, seconds(arrive), seconds(leave))),
+        _ => None,
+    };
+    // Which of the three a slider changes: 0 how far, 1 coming in, 2 going out.
+    let change_zoom = move |part: u8, v: f64| {
+        change(Box::new(move |i: &mut editor_core::Item| {
+            if let What::Zoom {
+                amount,
+                arrive,
+                leave,
+                ..
+            } = &mut i.what
+            {
+                match part {
+                    0 => *amount = v as f32,
+                    1 => *arrive = frames(v),
+                    _ => *leave = frames(v),
+                }
+            }
+        }))
+    };
+    let strength = move || match current().map(|i| i.what) {
+        Some(What::Flash { strength } | What::Shake { strength }) => Some(strength as f64 * 100.0),
+        _ => None,
     };
     view! {
-        <div class="thing"><i class="kind" style="background: var(--text-2)"></i><div><div class="name">{title}</div></div></div>
+        <div class="thing"><i class="kind" style="background: var(--text-2)"></i><div><div class="name">{title}</div>
+            <div class="meta">{length}</div></div></div>
+        <Show when=move || place().is_some()>
+            <Section heading="Picture">
+                <Slide label="Size" min=5.0 max=100.0 step=1.0 unit="%" default=50.0
+                    value=placed(|p| p.width * 100.0, 50.0)
+                    make=move |v| change_place(|p, v| p.width = v / 100.0, v)/>
+                <Slide label="Across" min=0.0 max=100.0 step=1.0 unit="%" default=50.0
+                    value=placed(|p| p.x * 100.0, 50.0)
+                    make=move |v| change_place(|p, v| p.x = v / 100.0, v)/>
+                <Slide label="Down" min=0.0 max=100.0 step=1.0 unit="%" default=50.0
+                    value=placed(|p| p.y * 100.0, 50.0)
+                    make=move |v| change_place(|p, v| p.y = v / 100.0, v)/>
+                <Slide label="Turn" min=-180.0 max=180.0 step=1.0 unit="°" default=0.0
+                    value=placed(|p| p.turn, 0.0)
+                    make=move |v| change_place(|p, v| p.turn = v, v)/>
+                <Slide label="See-through" min=0.0 max=100.0 step=1.0 unit="%" default=0.0
+                    value=placed(|p| (1.0 - p.opacity) * 100.0, 0.0)
+                    make=move |v| change_place(|p, v| p.opacity = 1.0 - v / 100.0, v)/>
+            </Section>
+        </Show>
+        <Show when=move || zoom().is_some()>
+            <Section heading="Zoom">
+                <Slide label="Amount" min=1.0 max=3.0 step=0.05 unit="x" default=1.5
+                    value=Signal::derive(move || zoom().map_or(1.5, |z| z.0))
+                    make=move |v| change_zoom(0, v)/>
+                <Slide label="Comes in" min=0.0 max=5.0 step=0.1 unit=" s" default=0.0
+                    value=Signal::derive(move || zoom().map_or(0.0, |z| z.1))
+                    make=move |v| change_zoom(1, v)/>
+                <Slide label="Goes out" min=0.0 max=5.0 step=0.1 unit=" s" default=0.0
+                    value=Signal::derive(move || zoom().map_or(0.0, |z| z.2))
+                    make=move |v| change_zoom(2, v)/>
+            </Section>
+        </Show>
+        <Show when=move || strength().is_some()>
+            <Section heading="Effect">
+                <Slide label="Strength" min=0.0 max=100.0 step=1.0 unit="%" default=80.0
+                    value=Signal::derive(move || strength().unwrap_or(80.0))
+                    make=move |v| change(Box::new(move |i: &mut editor_core::Item| match &mut i.what {
+                        What::Flash { strength } | What::Shake { strength } => *strength = (v / 100.0) as f32,
+                        _ => {}
+                    }))/>
+            </Section>
+        </Show>
         {move || words().map(|text| view! {
             <Section><textarea aria-label="Words" prop:value=text
                 on:change=move |ev| {
