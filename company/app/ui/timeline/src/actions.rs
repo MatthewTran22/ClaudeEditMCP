@@ -126,6 +126,9 @@ pub fn select_all() {
     e.choose(Selection {
         clips: layout.clips.iter().map(|c| c.id).collect(),
         items: t.items.iter().map(|i| i.id).collect(),
+        // The captions are chosen too, so Delete after Ctrl+A leaves nothing drawn.
+        whole: (t.captions.on && !e.captions.read_untracked().is_empty())
+            .then_some(editor_ui_state::Whole::Lane(editor_core::LaneKind::Captions)),
         ..Selection::default()
     });
 }
