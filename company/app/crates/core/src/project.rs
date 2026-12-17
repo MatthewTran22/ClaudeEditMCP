@@ -35,7 +35,17 @@ pub struct Project {
     pub media: Vec<Arc<Media>>,
     /// Each one is a finished video: the long edit, or one of five short clips. On screen: "edits".
     pub timelines: Vec<Arc<Timeline>>,
+    /// Deleted timelines, oldest first. Only the person can empty it.
+    pub bin: Vec<Binned>,
     pub next_id: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Binned {
+    pub timeline: Arc<Timeline>,
+    pub by: Author,
+    /// Seconds since 1970. After 30 days it may go for good.
+    pub time: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -276,6 +286,8 @@ pub enum What {
     Zoom { amount: f32, x: f32, y: f32, arrive: Frames, leave: Frames, ease: Ease },
     Flash { strength: f32 },
     Shake { strength: f32 },
+    /// Goes to black and back, while sound and words go on.
+    Black { arrive: Frames, leave: Frames },
     /// Black and white.
     Grey,
     /// Blurs a box of the main picture, for words already on the video. `height` is a part of the frame.
@@ -382,7 +394,7 @@ impl Default for TextLook {
 impl Project {
     pub fn new(name: &str) -> Project {
         let first = Timeline::new(TimelineId(1), "Edit 1");
-        Project { format: 1, name: name.into(), media: Vec::new(), timelines: vec![Arc::new(first)], next_id: 2 }
+        Project { format: 1, name: name.into(), media: Vec::new(), timelines: vec![Arc::new(first)], bin: Vec::new(), next_id: 2 }
     }
 
     pub fn media(&self, id: MediaId) -> Option<&Media> {
@@ -531,7 +543,7 @@ impl What {
             What::Picture { .. } => lane == LaneKind::Overlay,
             What::Text { .. } => lane == LaneKind::Text,
             What::Sound { .. } => matches!(lane, LaneKind::Music | LaneKind::SoundEffects),
-            What::Zoom { .. } | What::Flash { .. } | What::Shake { .. } | What::Grey | What::Cover { .. } => lane == LaneKind::Effects,
+            What::Zoom { .. } | What::Flash { .. } | What::Shake { .. } | What::Black { .. } | What::Grey | What::Cover { .. } => lane == LaneKind::Effects,
         }
     }
 

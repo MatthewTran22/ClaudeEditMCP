@@ -23,7 +23,9 @@ pub struct Answer {
 /// 2. Run the script in `rquickjs` with 64 MB and 5 s. Its edits are `editor_core::apply` on the draft,
 ///    with `By::CLAUDE`.
 /// 3. `desk.commit`. On `moved_on`, go to 1. Then `desk.wait_until_saved()`.
-/// 4. Pictures and exports start after that, from the saved project. Wait for them here.
+/// 4. Pictures and exports start after that, from the saved project. Wait for them here, but answer
+///    within 200 seconds: a call from the web must be over in 240. Slow work goes on in the background,
+///    and the answer names the job, so that a later script can wait for it.
 /// 5. Write the receipt, also when it failed.
 pub fn run_script(_claude: &Claude, script: &str) -> Answer {
     let problem = refused("not_built", "Scripts are not built yet.");

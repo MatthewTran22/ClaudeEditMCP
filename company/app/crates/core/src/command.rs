@@ -14,6 +14,8 @@ pub enum Command {
     // ---- Media. Claude may not add, move or remove files. ----
     /// The id in `media` is ignored; a new one is given.
     AddMedia { media: Media },
+    /// One of the sounds that come with the app, by name. Claude may do this: no path is involved.
+    AddLibrarySound { name: String },
     RenameMedia { media: MediaId, name: String },
     /// The file was moved, or another one takes its place.
     RelinkMedia { media: MediaId, path: String, fingerprint: String, kind: MediaKind },
@@ -29,7 +31,11 @@ pub enum Command {
     NewTimeline { name: String, shape: Option<Shape> },
     CopyTimeline { timeline: TimelineId, name: String },
     RenameTimeline { timeline: TimelineId, name: String },
+    /// Moves it to the bin.
     DeleteTimeline { timeline: TimelineId },
+    RestoreTimeline { timeline: TimelineId },
+    /// Only the person may do this.
+    EmptyBin,
     /// Puts it in this place in the row of edits.
     MoveTimeline { timeline: TimelineId, to: usize },
     ChangeTimeline { timeline: TimelineId, to: TimelineChange },

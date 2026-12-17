@@ -97,6 +97,7 @@ impl Engine {
             }
             Request::RecentProjects => return Ok(Reply::Recent(read_recent(&self.home))),
 
+            Request::Sounds => return Ok(Reply::Sounds(desk.now().library.sounds.to_vec())),
             Request::LookingAt(what) => open.media.looking_at(what),
             Request::OriginalPlays { media, how } => open.media.original_plays(media, how),
             Request::WriteDownWords { media } => open.media.write_down_words(media)?,

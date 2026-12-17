@@ -169,7 +169,7 @@ mod tests {
     use crate::who;
 
     async fn start(name: &str) -> (Db, Person) {
-        let path = std::env::temp_dir().join(format!("edbridge-test-{name}-{:x}.db", rand::random::<u64>()));
+        let path = std::env::temp_dir().join(format!("edbridge/test-{name}-{:x}.db", rand::random::<u64>()));
         let db = crate::open_database(&path).await.unwrap();
         let person = Person(who::new_person(&db).await.unwrap().id);
         (db, person)

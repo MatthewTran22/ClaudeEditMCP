@@ -12,11 +12,13 @@ use std::time::Duration;
 use editor_core::{Facts, MediaId, Refused, Speech, refused};
 use editor_messages::{Event, SaveState};
 
-use crate::Events;
+use crate::{Events, seconds_now};
 use crate::files::{FACTS, LOG, Line, LogLine, PROJECT, Saved, words_file};
 
-/// Steps kept in the log when it is shortened, so undo survives closing the app.
-const KEEP_STEPS: usize = 200;
+/// What stays in the log when it is shortened: at least this many lines, and everything from the last 30
+/// days. So undo survives closing the app, and whatever Claude did can be taken back for a month.
+const KEEP_LINES: usize = 200;
+const KEEP_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 enum Job {
     Line(LogLine),
@@ -153,9 +155,16 @@ impl Writer {
     fn shorten_log(&self) -> Result<()> {
         let path = self.folder.join(LOG);
         let Ok(text) = std::fs::read_to_string(&path) else { return Ok(()) };
-        let lines: Vec<&str> = text.lines().filter(|l| serde_json::from_str::<Line>(l).is_ok()).collect();
-        let keep = lines.len().saturating_sub(KEEP_STEPS);
-        replace(&path, lines[keep..].iter().flat_map(|l| [l, "\n"]).collect::<String>().as_bytes())
+        let read = |text| serde_json::from_str::<Line>(text).ok().map(|line| (text, line.what));
+        let lines: Vec<(&str, LogLine)> = text.lines().map_while(read).collect();
+        let since = seconds_now().saturating_sub(KEEP_SECONDS);
+        let recent = |(_, what): &(&str, LogLine)| matches!(what, LogLine::Step(step) if step.time >= since);
+        let first_recent = lines.iter().position(recent).unwrap_or(lines.len());
+        let keep = first_recent.min(lines.len().saturating_sub(KEEP_LINES));
+        if keep == 0 {
+            return Ok(());
+        }
+        replace(&path, lines[keep..].iter().flat_map(|(line, _)| [line, "\n"]).collect::<String>().as_bytes())
     }
 }
 

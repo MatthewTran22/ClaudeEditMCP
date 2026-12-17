@@ -5,13 +5,30 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::{MediaId, WordKey};
+use crate::project::{Media, MediaId, WordKey};
 use crate::time::{TICKS_PER_SECOND, Ticks};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub speech: HashMap<MediaId, Arc<Speech>>,
     pub facts: HashMap<MediaId, Facts>,
+    /// The sounds that come with the app. The same for every project, so never saved with one.
+    #[serde(skip)]
+    pub sounds: Arc<Vec<LibrarySound>>,
+}
+
+/// A sound that comes with the app, free to use.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LibrarySound {
+    /// "record_scratch"
+    pub name: String,
+    /// What it is good for, to search in: "a sudden stop, an awkward moment".
+    pub good_for: String,
+    pub credit: String,
+    /// How long after its start the hit comes, so that it can be put exactly on a word.
+    pub hit: Ticks,
+    /// Ready to be added to a project. Its id means nothing.
+    pub media: Media,
 }
 
 /// A stretch of a file.

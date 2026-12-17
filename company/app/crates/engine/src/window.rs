@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use editor_core::{Refused, refused};
 
 pub trait Window: Send + Sync {
+    /// The app also works with its window closed, from the tray.
+    fn is_open(&self) -> bool;
+    /// Open the window, or bring it to the front.
+    fn show(&self);
     /// The Windows file window. None when the person closes it.
     fn pick_files(&self) -> Result<Option<Vec<PathBuf>>, Refused>;
     fn pick_file(&self, title: &str) -> Result<Option<PathBuf>, Refused>;
@@ -34,6 +38,10 @@ fn no_window<T>() -> Result<T, Refused> {
 }
 
 impl Window for NoWindow {
+    fn is_open(&self) -> bool {
+        false
+    }
+    fn show(&self) {}
     fn pick_files(&self) -> Result<Option<Vec<PathBuf>>, Refused> {
         no_window()
     }

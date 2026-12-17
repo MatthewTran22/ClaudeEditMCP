@@ -169,6 +169,10 @@ fn effect(item: &Item, placed: &PlacedItem, frame: Frames, rate: Rate, layers: &
             let opacity = strength.clamp(0.0, 1.0) * (1.0 - gone).powi(2);
             layers.push(Layer { opacity, ..layer(LayerKey::Item(item.id), Paint::Colour { colour: "#ffffff".into() }) });
         }
+        What::Black { arrive, leave } => {
+            let opacity = eased(fade(since, *arrive).min(fade(left, *leave)), Ease::Soft);
+            layers.push(Layer { opacity, ..layer(LayerKey::Item(item.id), Paint::Colour { colour: "#000000".into() }) });
+        }
         What::Grey => layers.iter_mut().for_each(|l| l.grey = true),
         What::Cover { place, height } => layers.push(Layer {
             x: place.x,

@@ -1,0 +1,9 @@
+{
+  "core": ["crates/core", "crates/desk"],
+  "media": ["crates/media"],
+  "playback": ["crates/playback", "ui/player"],
+  "claude": ["crates/claude"],
+  "timeline": ["ui/timeline"],
+  "panels": ["ui/kit", "ui/panels", "ui/shell"],
+  "desktop": ["crates/messages", "crates/engine", "crates/desktop", "ui/state", "Cargo.toml", "Cargo.lock", ".cargo", ".gitignore", "build-page.sh", "build-page.ps1"]
+}
