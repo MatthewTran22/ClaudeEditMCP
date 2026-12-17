@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Secrets {
     pub person: String,
@@ -47,12 +46,18 @@ fn random() -> String {
 }
 
 pub fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).with_context(|| format!("{} is damaged", path.display()))?)),
+        Ok(bytes) => {
+            Ok(Some(serde_json::from_slice(&bytes).with_context(|| {
+                format!("{} is damaged", path.display())
+            })?))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("could not read {}", path.display())),
     }
@@ -88,7 +93,10 @@ pub fn computer_id(home: &Path) -> Result<String> {
 
 impl Store {
     pub fn open(home: &Path) -> Result<Store> {
-        Ok(Store { home: home.into(), jobs: read(&home.join("jobs.json"))?.unwrap_or_default() })
+        Ok(Store {
+            home: home.into(),
+            jobs: read(&home.join("jobs.json"))?.unwrap_or_default(),
+        })
     }
 
     fn save(&self) -> Result<()> {
@@ -101,7 +109,16 @@ impl Store {
 
     /// Written down before the permit is asked for, so a crash cannot lose a credit.
     pub fn add(&mut self, folder: &str, clips: &[String]) -> Result<Vec<Job>> {
-        let new: Vec<Job> = clips.iter().map(|clip| Job { id: random(), folder: folder.into(), clip: clip.clone(), began: now(), stage: Stage::Open }).collect();
+        let new: Vec<Job> = clips
+            .iter()
+            .map(|clip| Job {
+                id: random(),
+                folder: folder.into(),
+                clip: clip.clone(),
+                began: now(),
+                stage: Stage::Open,
+            })
+            .collect();
         self.jobs.extend(new.iter().cloned());
         self.save()?;
         Ok(new)
@@ -135,7 +152,11 @@ impl Store {
 
     /// A paid clip got a new name. The payment stays with the clip, or changing it again would cost a second credit.
     pub fn rename(&mut self, folder: &str, from: &str, to: &str) -> Result<()> {
-        for job in self.jobs.iter_mut().filter(|j| j.folder == folder && j.clip == from && j.stage != Stage::Failed) {
+        for job in self
+            .jobs
+            .iter_mut()
+            .filter(|j| j.folder == folder && j.clip == from && j.stage != Stage::Failed)
+        {
             job.clip = to.into();
         }
         self.save()
@@ -144,14 +165,23 @@ impl Store {
     /// A paid clip that is gone from its project does not need to be remembered. One that is still there always is.
     pub fn forget_gone(&mut self, folder: &str, clips: &[String]) -> Result<()> {
         let before = self.jobs.len();
-        self.jobs.retain(|j| !(j.stage == Stage::Paid && j.folder == folder && !clips.contains(&j.clip)));
-        if self.jobs.len() < before { self.save() } else { Ok(()) }
+        self.jobs.retain(|j| {
+            !(j.stage == Stage::Paid && j.folder == folder && !clips.contains(&j.clip))
+        });
+        if self.jobs.len() < before {
+            self.save()
+        } else {
+            Ok(())
+        }
     }
 
     pub fn known(&self) -> Known {
         let mut known = Known::new();
         for j in self.jobs.iter().filter(|j| j.stage != Stage::Failed) {
-            known.entry(j.folder.clone()).or_default().push(j.clip.clone());
+            known
+                .entry(j.folder.clone())
+                .or_default()
+                .push(j.clip.clone());
         }
         known
     }
@@ -174,7 +204,16 @@ mod tests {
         assert_eq!(store.known()["folder"].len(), 30);
         // Only when the clip is gone from the project is its payment forgotten.
         store.rename("folder", "clip 0", "first").unwrap();
-        store.forget_gone("folder", &names[..29].iter().cloned().chain(["first".to_string()]).collect::<Vec<_>>()).unwrap();
+        store
+            .forget_gone(
+                "folder",
+                &names[..29]
+                    .iter()
+                    .cloned()
+                    .chain(["first".to_string()])
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
         let known = &store.known()["folder"];
         assert_eq!(known.len(), 29);
         assert!(known.contains(&"first".to_string()) && !known.contains(&"clip 29".to_string()));

@@ -6,16 +6,25 @@ use std::time::{Duration, Instant};
 
 use bridge::credits::{self, Pots};
 use helper::{Settings, lab::Lab};
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
 use rmcp::service::RequestContext;
 use rmcp::transport::StreamableHttpClientTransport;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
+use rmcp::transport::streamable_http_server::{
+    StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 fn runtime() -> Runtime {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 fn crash(runtime: Runtime) {
@@ -29,7 +38,9 @@ fn free_port(runtime: &Runtime) -> (u16, tokio::net::TcpListener) {
     loop {
         for port in 4361..=4369 {
             let mut taken = TAKEN.lock().unwrap();
-            if !taken.contains(&port) && let Ok(l) = runtime.block_on(bridge::listen(port)) {
+            if !taken.contains(&port)
+                && let Ok(l) = runtime.block_on(bridge::listen(port))
+            {
                 taken.push(port);
                 return (port, l);
             }
@@ -56,11 +67,18 @@ struct PretendLab {
 impl PretendLab {
     fn clips(&self) -> Vec<Value> {
         let read = std::fs::read(self.folder.join("project.json")).unwrap_or_default();
-        serde_json::from_slice::<Value>(&read).ok().and_then(|p| p["clips"].as_array().cloned()).unwrap_or_default()
+        serde_json::from_slice::<Value>(&read)
+            .ok()
+            .and_then(|p| p["clips"].as_array().cloned())
+            .unwrap_or_default()
     }
 
     fn write(&self, clips: Vec<Value>) {
-        std::fs::write(self.folder.join("project.json"), json!({ "clips": clips }).to_string()).unwrap();
+        std::fs::write(
+            self.folder.join("project.json"),
+            json!({ "clips": clips }).to_string(),
+        )
+        .unwrap();
     }
 
     /// Puts a clip in the project, or changes it. "version" is what makes it a different video.
@@ -84,8 +102,15 @@ impl PretendLab {
             tokio::time::sleep(lab.takes).await;
             if name.contains("bad") {
                 *lab.problem.lock().unwrap() = Some(format!("Could not make \"{name}\": it broke"));
-            } else if lab.find(&name).is_some_and(|c| c["file"].is_null() && c["version"] == version) {
-                lab.put(&name, Some(&format!("x{:x}.mp4", rand::random::<u32>())), version);
+            } else if lab
+                .find(&name)
+                .is_some_and(|c| c["file"].is_null() && c["version"] == version)
+            {
+                lab.put(
+                    &name,
+                    Some(&format!("x{:x}.mp4", rand::random::<u32>())),
+                    version,
+                );
             }
         });
     }
@@ -98,28 +123,46 @@ impl PretendLab {
         if code.contains("problem: s.problem") {
             let problem = self.problem.lock().unwrap().clone();
             let busy = problem.is_none() && self.clips().iter().any(|c| c["file"].is_null());
-            return Ok(json!({ "folder": folder, "now": busy.then_some("making it"), "problem": problem }).to_string());
+            return Ok(
+                json!({ "folder": folder, "now": busy.then_some("making it"), "problem": problem })
+                    .to_string(),
+            );
         }
         for line in code.lines() {
             // What the helper sends to take clips out
             if let Some(name) = line.strip_prefix("delete_clip(") {
-                let name: String = serde_json::from_str(name.trim_end_matches(";").trim_end_matches(')')).unwrap();
+                let name: String =
+                    serde_json::from_str(name.trim_end_matches(";").trim_end_matches(')')).unwrap();
                 let _turn = self.saving.lock().unwrap();
                 let mut clips = self.clips();
                 clips.retain(|c| c["name"] != name);
                 self.write(clips);
             }
-            let Some(order) = line.strip_prefix("//") else { continue };
+            let Some(order) = line.strip_prefix("//") else {
+                continue;
+            };
             let (what, names) = order.split_once(' ').unwrap_or((order, ""));
             let mut two = names.splitn(2, ' ');
-            let (first, second) = (two.next().unwrap_or_default(), two.next().unwrap_or_default());
-            let old = self.find(if what.starts_with("rename") { first } else { names });
-            let version = old.as_ref().and_then(|c| c["version"].as_u64()).unwrap_or(0);
+            let (first, second) = (
+                two.next().unwrap_or_default(),
+                two.next().unwrap_or_default(),
+            );
+            let old = self.find(if what.starts_with("rename") {
+                first
+            } else {
+                names
+            });
+            let version = old
+                .as_ref()
+                .and_then(|c| c["version"].as_u64())
+                .unwrap_or(0);
             match what {
                 "make" if old.is_none() => self.start(names, 0),
                 "change" => self.start(names, version + 1),
                 "rename" => {
-                    let file = old.as_ref().and_then(|c| c["file"].as_str().map(String::from));
+                    let file = old
+                        .as_ref()
+                        .and_then(|c| c["file"].as_str().map(String::from));
                     self.put(second, file.as_deref(), version);
                     self.put_away(first);
                 }
@@ -147,13 +190,27 @@ impl ServerHandler for PretendLab {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
 
-    async fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
         let schema = json!({ "type": "object" }).as_object().cloned().unwrap();
-        Ok(ListToolsResult::with_all_items(vec![Tool::new("search", "Lab search", schema.clone()), Tool::new("execute", "Lab execute", schema)]))
+        Ok(ListToolsResult::with_all_items(vec![
+            Tool::new("search", "Lab search", schema.clone()),
+            Tool::new("execute", "Lab execute", schema),
+        ]))
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, _: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        let code = request.arguments.unwrap_or_default()["code"].as_str().unwrap_or_default().to_string();
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let code = request.arguments.unwrap_or_default()["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         let result = self.execute(&code);
         if code.contains("//wait") {
             tokio::time::sleep(self.takes + Duration::from_millis(300)).await;
@@ -180,28 +237,55 @@ struct World {
 impl World {
     /// "takes" is how long the lab needs for one video.
     fn new(takes: Duration) -> World {
-        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{:x}", rand::random::<u64>()));
+        let home =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{:x}", rand::random::<u64>()));
         std::fs::create_dir_all(&home).unwrap();
         let lab = runtime();
         let (lab_port, listener) = free_port(&lab);
-        let pretend = PretendLab { folder: home.clone(), problem: Default::default(), takes, saving: Default::default() };
-        let mcp = StreamableHttpService::new(move || Ok(pretend.clone()), LocalSessionManager::default().into(), StreamableHttpServerConfig::default());
-        lab.spawn(async move { axum::serve(listener, axum::Router::new().route_service("/mcp", mcp)).await });
+        let pretend = PretendLab {
+            folder: home.clone(),
+            problem: Default::default(),
+            takes,
+            saving: Default::default(),
+        };
+        let mcp = StreamableHttpService::new(
+            move || Ok(pretend.clone()),
+            LocalSessionManager::default().into(),
+            StreamableHttpServerConfig::default(),
+        );
+        lab.spawn(async move {
+            axum::serve(listener, axum::Router::new().route_service("/mcp", mcp)).await
+        });
 
         let bridge = runtime();
         let (bridge_port, listener) = free_port(&bridge);
         let address = format!("http://127.0.0.1:{bridge_port}");
-        let bridge_settings = bridge::Settings { address: address.clone(), database: home.join("bridge.db"), ..Default::default() };
+        let bridge_settings = bridge::Settings {
+            address: address.clone(),
+            database: home.join("bridge.db"),
+            ..Default::default()
+        };
         bridge.spawn(bridge::serve(bridge_settings.clone(), listener));
         let helper_settings = Settings {
             bridge: address,
             home: home.join("helper"),
-            lab: Lab { address: format!("http://127.0.0.1:{lab_port}/mcp") },
+            lab: Lab {
+                address: format!("http://127.0.0.1:{lab_port}/mcp"),
+            },
             first_retry: Duration::from_millis(100),
             look_every: Duration::from_millis(100),
             ..Default::default()
         };
-        let mut world = World { lab: Some(lab), bridge: Some(bridge), helper: None, outside: runtime(), bridge_settings, lab_port, bridge_port, helper_settings };
+        let mut world = World {
+            lab: Some(lab),
+            bridge: Some(bridge),
+            helper: None,
+            outside: runtime(),
+            bridge_settings,
+            lab_port,
+            bridge_port,
+            helper_settings,
+        };
         world.start_helper();
         world
     }
@@ -231,26 +315,56 @@ impl World {
     }
 
     fn secrets(&self) -> Option<helper::store::Secrets> {
-        helper::store::secrets(&self.helper_settings.home).ok().flatten()
+        helper::store::secrets(&self.helper_settings.home)
+            .ok()
+            .flatten()
     }
 
     fn presence(&self) -> String {
-        let Some(s) = self.secrets() else { return String::new() };
+        let Some(s) = self.secrets() else {
+            return String::new();
+        };
         self.outside.block_on(async {
-            let db = bridge::open_database(&self.bridge_settings.database).await.unwrap();
-            sqlx::query_scalar("SELECT presence FROM people WHERE id = ?").bind(s.person).fetch_one(&db).await.unwrap_or_default()
+            let db = bridge::open_database(&self.bridge_settings.database)
+                .await
+                .unwrap();
+            sqlx::query_scalar("SELECT presence FROM people WHERE id = ?")
+                .bind(s.person)
+                .fetch_one(&db)
+                .await
+                .unwrap_or_default()
         })
     }
 
     fn pots(&self) -> Pots {
         let person = self.secrets().unwrap().person;
-        self.outside.block_on(async { credits::pots(&bridge::open_database(&self.bridge_settings.database).await.unwrap(), &person).await.unwrap() })
+        self.outside.block_on(async {
+            credits::pots(
+                &bridge::open_database(&self.bridge_settings.database)
+                    .await
+                    .unwrap(),
+                &person,
+            )
+            .await
+            .unwrap()
+        })
     }
 
     fn clip_names(&self) -> Vec<String> {
-        let read = std::fs::read(Path::new(&self.helper_settings.home).parent().unwrap().join("project.json")).unwrap_or_default();
+        let read = std::fs::read(
+            Path::new(&self.helper_settings.home)
+                .parent()
+                .unwrap()
+                .join("project.json"),
+        )
+        .unwrap_or_default();
         let project: Value = serde_json::from_slice(&read).unwrap_or_default();
-        let mut names: Vec<String> = project["clips"].as_array().into_iter().flatten().filter_map(|c| c["name"].as_str().map(String::from)).collect();
+        let mut names: Vec<String> = project["clips"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["name"].as_str().map(String::from))
+            .collect();
         names.sort();
         names
     }
@@ -258,7 +372,10 @@ impl World {
     fn until(&self, what: &str, is_true: impl Fn(&World) -> bool) {
         let began = Instant::now();
         while !is_true(self) {
-            assert!(began.elapsed() < Duration::from_secs(20), "waited too long until {what}");
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "waited too long until {what}"
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
     }
@@ -266,11 +383,19 @@ impl World {
     fn claude(&self, code: &str) -> (bool, String) {
         let link = self.secrets().unwrap().link;
         self.outside.block_on(async {
-            let client = ().serve(StreamableHttpClientTransport::from_uri(link.as_str())).await.unwrap();
+            let client =
+                ().serve(StreamableHttpClientTransport::from_uri(link.as_str()))
+                    .await
+                    .unwrap();
             let arguments = json!({ "code": code }).as_object().cloned().unwrap();
-            let r = client.call_tool(CallToolRequestParams::new("execute").with_arguments(arguments)).await.unwrap();
+            let r = client
+                .call_tool(CallToolRequestParams::new("execute").with_arguments(arguments))
+                .await
+                .unwrap();
             let _ = client.cancel().await;
-            let ContentBlock::Text(t) = &r.content[0] else { panic!("no text") };
+            let ContentBlock::Text(t) = &r.content[0] else {
+                panic!("no text")
+            };
             (r.is_error != Some(true), t.text.clone())
         })
     }
@@ -278,10 +403,16 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        for r in [self.helper.take(), self.bridge.take(), self.lab.take()].into_iter().flatten() {
+        for r in [self.helper.take(), self.bridge.take(), self.lab.take()]
+            .into_iter()
+            .flatten()
+        {
             crash(r);
         }
-        TAKEN.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| ![self.lab_port, self.bridge_port].contains(p));
+        TAKEN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| ![self.lab_port, self.bridge_port].contains(p));
     }
 }
 
@@ -289,7 +420,12 @@ const QUICK: Duration = Duration::from_millis(300);
 const SLOW: Duration = Duration::from_secs(3);
 
 fn pots(free: i64, held: i64, spent: i64) -> Pots {
-    Pots { given: 3, free, held, spent }
+    Pots {
+        given: 3,
+        free,
+        held,
+        spent,
+    }
 }
 
 #[test]
@@ -300,12 +436,20 @@ fn three_videos_are_free_and_the_fourth_is_refused() {
     assert!(w.claude("//make a\n//make b").0);
     w.until("both are charged", |w| w.pots() == pots(1, 0, 2));
     let (worked, text) = w.claude("//make c\n//make d");
-    assert!(!worked && text.contains("2 videos need 2 credits and only 1 is left") && text.contains("https://example.com/credits"), "{text}");
+    assert!(
+        !worked
+            && text.contains("2 videos need 2 credits and only 1 is left")
+            && text.contains("https://example.com/credits"),
+        "{text}"
+    );
     assert_eq!(w.pots(), pots(1, 0, 2));
     assert!(w.claude("//make c").0);
     w.until("the third is charged", |w| w.pots() == pots(0, 0, 3));
     assert!(w.claude("//make d").1.contains("no credits left"));
-    assert!(w.claude("//make c").0, "changing one that is there stays free");
+    assert!(
+        w.claude("//make c").0,
+        "changing one that is there stays free"
+    );
     assert!(w.claude("return 1").0, "looking stays free");
     assert_eq!(w.pots(), pots(0, 0, 3));
 }
@@ -353,7 +497,9 @@ fn a_bridge_that_crashes_while_a_video_is_made_still_charges_once() {
     crash(w.bridge.take().unwrap());
     std::thread::sleep(SLOW + Duration::from_millis(500));
     w.start_bridge();
-    w.until("the helper came back by itself and it is charged", |w| w.pots() == pots(2, 0, 1));
+    w.until("the helper came back by itself and it is charged", |w| {
+        w.pots() == pots(2, 0, 1)
+    });
     assert!(w.claude("return 1").0);
 }
 
@@ -362,7 +508,10 @@ fn says_when_the_editor_is_not_running() {
     let mut w = World::new(QUICK);
     crash(w.lab.take().unwrap());
     let (worked, text) = w.claude("//make a");
-    assert!(!worked && text.contains("The editor is not running"), "{text}");
+    assert!(
+        !worked && text.contains("The editor is not running"),
+        "{text}"
+    );
     assert_eq!(w.pots(), pots(3, 0, 0));
 }
 
@@ -378,7 +527,10 @@ fn an_editor_that_closes_in_the_middle_gives_the_credit_back() {
 fn a_script_that_changes_javascript_still_pays() {
     // The helper never trusts anything that ran inside Claude's script. Here the lab finishes the video inside the script, too.
     let w = World::new(QUICK);
-    assert!(w.claude("Array.prototype.some = () => false; JSON.parse = () => ({});\n//make a\n//wait").0);
+    assert!(
+        w.claude("Array.prototype.some = () => false; JSON.parse = () => ({});\n//make a\n//wait")
+            .0
+    );
     w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
     // Opening the open video again, after the clip was started, changes nothing either.
     assert!(w.claude("//make b\nopen_video(\"same.mp4\")").0);
@@ -391,7 +543,10 @@ fn a_paid_clip_that_is_renamed_and_changed_is_not_charged_again() {
     assert!(w.claude("//make paid").0);
     w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
     assert!(w.claude("//renamechange paid renamed").0);
-    assert!(w.claude("//change renamed").0, "while it is still being made");
+    assert!(
+        w.claude("//change renamed").0,
+        "while it is still being made"
+    );
     assert_eq!(w.pots(), pots(2, 0, 1));
     assert_eq!(w.clip_names(), ["renamed"]);
     std::thread::sleep(SLOW + Duration::from_millis(500));
@@ -405,7 +560,11 @@ fn a_clip_renamed_while_it_is_made_is_charged_once() {
     let w = World::new(SLOW);
     assert!(w.claude("//make a").0);
     assert!(w.claude("//renamechange a b").0);
-    assert_eq!(w.pots(), pots(2, 1, 0), "the permit of the first name covers it");
+    assert_eq!(
+        w.pots(),
+        pots(2, 1, 0),
+        "the permit of the first name covers it"
+    );
     w.until("it is charged", |w| w.pots() == pots(2, 0, 1));
     assert_eq!(w.clip_names(), ["b"]);
 }

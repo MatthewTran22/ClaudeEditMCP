@@ -29,9 +29,14 @@ pub struct Descriptions {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Part {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// "data" is base64, "kind" is like image/jpeg
-    Picture { data: String, kind: String },
+    Picture {
+        data: String,
+        kind: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,22 +85,55 @@ pub enum FromApp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tools: Option<Descriptions>,
     },
-    Tools { tools: Descriptions },
-    Result { id: i64, outcome: Outcome, parts: Vec<Part> },
-    Permit { jobs: Vec<String> },
-    Finished { job: String },
-    Failed { job: String },
-    Bye { reason: Leaving },
+    Tools {
+        tools: Descriptions,
+    },
+    Result {
+        id: i64,
+        outcome: Outcome,
+        parts: Vec<Part>,
+    },
+    Permit {
+        jobs: Vec<String>,
+    },
+    Finished {
+        job: String,
+    },
+    Failed {
+        job: String,
+    },
+    Bye {
+        reason: Leaving,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FromBridge {
-    Welcome { person: String, credits: i64 },
-    UpdateNeeded { at_least: String, message: String },
-    Call { id: i64, tool: String, input: String },
-    PermitAnswer { jobs: Vec<String>, allowed: bool, credits: i64, message: String },
-    Settled { job: String, state: JobState, credits: i64 },
+    Welcome {
+        person: String,
+        credits: i64,
+    },
+    UpdateNeeded {
+        at_least: String,
+        message: String,
+    },
+    Call {
+        id: i64,
+        tool: String,
+        input: String,
+    },
+    PermitAnswer {
+        jobs: Vec<String>,
+        allowed: bool,
+        credits: i64,
+        message: String,
+    },
+    Settled {
+        job: String,
+        state: JobState,
+        credits: i64,
+    },
 }
 
 /// What the bridge answers when an app asks for a new person.
@@ -136,6 +174,9 @@ mod tests {
                 bridge += 1;
             }
         }
-        assert!(app >= 7 && bridge >= 5, "{app} from the app, {bridge} from the bridge");
+        assert!(
+            app >= 7 && bridge >= 5,
+            "{app} from the app, {bridge} from the bridge"
+        );
     }
 }

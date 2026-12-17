@@ -68,7 +68,9 @@ pub struct Bridge {
 }
 
 pub fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs() as i64)
 }
 
 pub async fn open_database(path: &std::path::Path) -> Result<Db> {
@@ -83,8 +85,14 @@ pub async fn open_database(path: &std::path::Path) -> Result<Db> {
         // Credits must survive a power cut, so every write waits for the disk.
         .synchronous(SqliteSynchronous::Full)
         .busy_timeout(Duration::from_secs(10));
-    let db = SqlitePoolOptions::new().max_connections(8).connect_with(options).await.context("could not open the database")?;
-    sqlx::raw_sql(include_str!("schema.sql")).execute(&db).await?;
+    let db = SqlitePoolOptions::new()
+        .max_connections(8)
+        .connect_with(options)
+        .await
+        .context("could not open the database")?;
+    sqlx::raw_sql(include_str!("schema.sql"))
+        .execute(&db)
+        .await?;
     Ok(db)
 }
 
@@ -92,8 +100,15 @@ pub async fn open_database(path: &std::path::Path) -> Result<Db> {
 pub async fn serve(settings: Settings, listener: tokio::net::TcpListener) -> Result<()> {
     let db = open_database(&settings.database).await?;
     // No computer is connected to a bridge that has just started. A crash would have left "connected" behind.
-    sqlx::query("UPDATE people SET presence = 'lost' WHERE presence = 'connected'").execute(&db).await?;
-    let bridge = Arc::new(Bridge { settings, db, computers: Default::default(), jobs: Default::default() });
+    sqlx::query("UPDATE people SET presence = 'lost' WHERE presence = 'connected'")
+        .execute(&db)
+        .await?;
+    let bridge = Arc::new(Bridge {
+        settings,
+        db,
+        computers: Default::default(),
+        jobs: Default::default(),
+    });
     let sweeper = tokio::spawn(sweep(bridge.clone()));
     let app = Router::new()
         .route("/people", post(new_person))
@@ -110,12 +125,19 @@ pub async fn serve(settings: Settings, listener: tokio::net::TcpListener) -> Res
 /// Only this computer can reach the bridge for now.
 pub async fn listen(port: u16) -> Result<tokio::net::TcpListener> {
     let address = SocketAddr::from(([127, 0, 0, 1], port));
-    tokio::net::TcpListener::bind(address).await.with_context(|| format!("could not listen on {address}"))
+    tokio::net::TcpListener::bind(address)
+        .await
+        .with_context(|| format!("could not listen on {address}"))
 }
 
 async fn sweep(bridge: Arc<Bridge>) {
     loop {
-        if let Err(e) = credits::expire(&bridge.db, now() - bridge.settings.longest_hold.as_secs() as i64).await {
+        if let Err(e) = credits::expire(
+            &bridge.db,
+            now() - bridge.settings.longest_hold.as_secs() as i64,
+        )
+        .await
+        {
             eprintln!("Could not give back old holds: {e}");
         }
         bridge.jobs.forget_old();
@@ -127,7 +149,10 @@ type Reply<T> = Result<Json<T>, (StatusCode, &'static str)>;
 
 fn broken(e: anyhow::Error) -> (StatusCode, &'static str) {
     eprintln!("Error: {e:#}");
-    (StatusCode::INTERNAL_SERVER_ERROR, "The bridge had a problem. Try again.")
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "The bridge had a problem. Try again.",
+    )
 }
 
 fn personal_link(bridge: &Bridge, secret: &str) -> String {
@@ -136,18 +161,28 @@ fn personal_link(bridge: &Bridge, secret: &str) -> String {
 
 async fn new_person(State(bridge): State<Arc<Bridge>>) -> Reply<NewPerson> {
     let new = who::new_person(&bridge.db).await.map_err(broken)?;
-    Ok(Json(NewPerson { link: personal_link(&bridge, &new.link_secret), person: new.id, helper_secret: new.helper_secret }))
+    Ok(Json(NewPerson {
+        link: personal_link(&bridge, &new.link_secret),
+        person: new.id,
+        helper_secret: new.helper_secret,
+    }))
 }
 
 async fn new_link(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Reply<NewLink> {
     let person = who::from_app(&bridge.db, &headers).await?;
-    let secret = who::replace_link(&bridge.db, &person).await.map_err(broken)?;
-    Ok(Json(NewLink { link: personal_link(&bridge, &secret) }))
+    let secret = who::replace_link(&bridge.db, &person)
+        .await
+        .map_err(broken)?;
+    Ok(Json(NewLink {
+        link: personal_link(&bridge, &secret),
+    }))
 }
 
 async fn new_secret(State(bridge): State<Arc<Bridge>>, headers: HeaderMap) -> Reply<NewSecret> {
     let person = who::from_app(&bridge.db, &headers).await?;
-    let helper_secret = who::replace_helper_secret(&bridge.db, &person).await.map_err(broken)?;
+    let helper_secret = who::replace_helper_secret(&bridge.db, &person)
+        .await
+        .map_err(broken)?;
     // Whoever is connected with the old secret may be the reason it was replaced.
     bridge.computers.close_all(&person);
     Ok(Json(NewSecret { helper_secret }))

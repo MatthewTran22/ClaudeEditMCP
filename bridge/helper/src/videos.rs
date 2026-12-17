@@ -18,16 +18,25 @@ pub struct Done {
 }
 
 pub fn say(outcome: Outcome, text: impl Into<String>) -> Done {
-    Done { outcome, parts: vec![Part::Text { text: text.into() }] }
+    Done {
+        outcome,
+        parts: vec![Part::Text { text: text.into() }],
+    }
 }
 
 impl From<Result<Reply, Trouble>> for Done {
     fn from(result: Result<Reply, Trouble>) -> Done {
         match result {
-            Ok(reply) if reply.worked => Done { outcome: Outcome::Worked, parts: reply.parts },
+            Ok(reply) if reply.worked => Done {
+                outcome: Outcome::Worked,
+                parts: reply.parts,
+            },
             Ok(reply) => say(Outcome::Failed, reply.text()),
             Err(Trouble::Off) => say(Outcome::EditorOff, ""),
-            Err(Trouble::Broke) => say(Outcome::Failed, "The editor stopped in the middle. Open it again and check the state of the project with status()."),
+            Err(Trouble::Broke) => say(
+                Outcome::Failed,
+                "The editor stopped in the middle. Open it again and check the state of the project with status().",
+            ),
         }
     }
 }
@@ -57,7 +66,12 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
     if let Some(folder) = &folder_before {
         match look(folder).await {
             Some(clips) => before = clips,
-            None => return say(Outcome::Failed, "Nothing was run, because the project file could not be read just now. Try again."),
+            None => {
+                return say(
+                    Outcome::Failed,
+                    "Nothing was run, because the project file could not be read just now. Try again.",
+                );
+            }
         }
     }
     let began = SystemTime::now();
@@ -72,10 +86,21 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
         return run.into();
     }
     // The script may have opened another video.
-    let folder_after = helper.lab.folder().await.ok().flatten().or(folder_before.clone());
-    let Some(folder) = folder_after else { return run.into() };
+    let folder_after = helper
+        .lab
+        .folder()
+        .await
+        .ok()
+        .flatten()
+        .or(folder_before.clone());
+    let Some(folder) = folder_after else {
+        return run.into();
+    };
     let Some(after) = look(&folder).await else {
-        return say(Outcome::Failed, "The script ran, but the project file could not be read afterwards, so the helper cannot tell which videos it made. Check with status().");
+        return say(
+            Outcome::Failed,
+            "The script ran, but the project file could not be read afterwards, so the helper cannot tell which videos it made. Check with status().",
+        );
     };
     if folder_before.as_ref() != Some(&folder) {
         // The script opened this video, so there is no file from before. The finished videos that are older than the script were there.
@@ -101,22 +126,37 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
     }
     if found.new.len() > MOST_JOBS {
         undo(helper, &found.new).await;
-        return say(Outcome::Failed, format!("One script can make at most {MOST_JOBS} new videos, and this one made {}. None of the new ones were kept. Make them in several scripts.", found.new.len()));
+        return say(
+            Outcome::Failed,
+            format!(
+                "One script can make at most {MOST_JOBS} new videos, and this one made {}. None of the new ones were kept. Make them in several scripts.",
+                found.new.len()
+            ),
+        );
     }
     let added = lock(&helper.store).add(&folder, &found.new);
     let jobs = match added {
         Ok(jobs) => jobs,
         Err(e) => {
             undo(helper, &found.new).await;
-            return say(Outcome::Failed, format!("Nothing was made, because the disk could not be written: {e}"));
+            return say(
+                Outcome::Failed,
+                format!("Nothing was made, because the disk could not be written: {e}"),
+            );
         }
     };
-    match helper.ask_permit(jobs.iter().map(|j| j.id.clone()).collect()).await {
+    match helper
+        .ask_permit(jobs.iter().map(|j| j.id.clone()).collect())
+        .await
+    {
         None => {
             // It may have been given just before the connection dropped, so say that it is not used.
             jobs.iter().for_each(|j| end(helper, j, Stage::Failed));
             undo(helper, &found.new).await;
-            return say(Outcome::Failed, "Nothing was made, because the connection dropped just before. Try again.");
+            return say(
+                Outcome::Failed,
+                "Nothing was made, because the connection dropped just before. Try again.",
+            );
         }
         Some((false, message)) => {
             for j in &jobs {
@@ -138,7 +178,10 @@ pub async fn execute(helper: &Arc<Helper>, code: &str) -> Done {
 /// Takes videos out that have no permit.
 async fn undo(helper: &Helper, names: &[String]) {
     if !helper.lab.delete_clips(names).await {
-        eprintln!("Could not take {} videos without a permit out of the project.", names.len());
+        eprintln!(
+            "Could not take {} videos without a permit out of the project.",
+            names.len()
+        );
     }
 }
 
@@ -152,7 +195,11 @@ fn end(helper: &Helper, job: &Job, stage: Stage) {
 
 pub fn news(id: &str, stage: Stage) -> FromApp {
     let job = id.to_string();
-    if stage == Stage::Made { FromApp::Finished { job } } else { FromApp::Failed { job } }
+    if stage == Stage::Made {
+        FromApp::Finished { job }
+    } else {
+        FromApp::Failed { job }
+    }
 }
 
 /// Follows one video until it is finished or has failed. Also used after a restart.
@@ -175,10 +222,22 @@ pub async fn watch(helper: Arc<Helper>, first: Job) {
         let too_late = now().saturating_sub(job.began) > helper.settings.longest_video.as_secs();
         if problem.contains(&format!("\"{}\"", job.clip)) || quiet >= QUIET_LOOKS || too_late {
             // It may have been finished between the two looks.
-            break if matches!(lab::clip(&job.folder, &job.clip), Clip::Finished) { Stage::Made } else { Stage::Failed };
+            break if matches!(lab::clip(&job.folder, &job.clip), Clip::Finished) {
+                Stage::Made
+            } else {
+                Stage::Failed
+            };
         }
         tokio::time::sleep(helper.settings.look_every).await;
     };
-    println!("\"{}\" {}", job.clip, if stage == Stage::Made { "is finished" } else { "was not made, so it costs nothing" });
+    println!(
+        "\"{}\" {}",
+        job.clip,
+        if stage == Stage::Made {
+            "is finished"
+        } else {
+            "was not made, so it costs nothing"
+        }
+    );
     end(&helper, &job, stage);
 }

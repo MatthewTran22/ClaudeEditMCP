@@ -13,7 +13,9 @@ Settings (environment): BRIDGE_PORT, BRIDGE_DATABASE, BRIDGE_ADDRESS, BRIDGE_CRE
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let port = setting("BRIDGE_PORT").map_or(Ok(4360), |p| p.parse()).context("BRIDGE_PORT is not a port")?;
+    let port = setting("BRIDGE_PORT")
+        .map_or(Ok(4360), |p| p.parse())
+        .context("BRIDGE_PORT is not a port")?;
     let settings = settings(port)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -21,8 +23,16 @@ async fn main() -> Result<()> {
         [] => start(settings, port).await,
         ["people"] => people(&settings.database).await,
         ["add-credits", person, number] => {
-            let number = number.parse().context("the number of credits must be a whole number")?;
-            let left = credits::add(&open_database(&settings.database).await?, person, number, "added by hand").await?;
+            let number = number
+                .parse()
+                .context("the number of credits must be a whole number")?;
+            let left = credits::add(
+                &open_database(&settings.database).await?,
+                person,
+                number,
+                "added by hand",
+            )
+            .await?;
             println!("Added {number}. {person} has {left} credits now.");
             Ok(())
         }
@@ -40,7 +50,10 @@ fn setting(name: &str) -> Option<String> {
 }
 
 fn settings(port: u16) -> Result<Settings> {
-    let mut s = Settings { address: format!("http://127.0.0.1:{port}"), ..Default::default() };
+    let mut s = Settings {
+        address: format!("http://127.0.0.1:{port}"),
+        ..Default::default()
+    };
     if let Some(v) = setting("BRIDGE_DATABASE") {
         s.database = v.into();
     }
@@ -73,15 +86,23 @@ async fn start(settings: Settings, port: u16) -> Result<()> {
 }
 
 async fn ids(db: &bridge::Db) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT id FROM people ORDER BY made_at").fetch_all(db).await?)
+    Ok(sqlx::query_scalar("SELECT id FROM people ORDER BY made_at")
+        .fetch_all(db)
+        .await?)
 }
 
 async fn people(database: &Path) -> Result<()> {
     let db = open_database(database).await?;
     for id in ids(&db).await? {
         let p = credits::pots(&db, &id).await?;
-        let presence: String = sqlx::query_scalar("SELECT presence FROM people WHERE id = ?").bind(&id).fetch_one(&db).await?;
-        println!("{id}  given {}, left {}, put aside {}, spent {}  ({presence})", p.given, p.free, p.held, p.spent);
+        let presence: String = sqlx::query_scalar("SELECT presence FROM people WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&db)
+            .await?;
+        println!(
+            "{id}  given {}, left {}, put aside {}, spent {}  ({presence})",
+            p.given, p.free, p.held, p.spent
+        );
     }
     Ok(())
 }
@@ -98,10 +119,23 @@ async fn check(database: &Path) -> Result<()> {
 
 async fn calls(database: &Path) -> Result<()> {
     let db = open_database(database).await?;
-    type Row = (i64, String, String, i64, Option<i64>, Option<i64>, Option<String>);
+    type Row = (
+        i64,
+        String,
+        String,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+    );
     let rows: Vec<Row> = sqlx::query_as("SELECT id, person, tool, bytes_in, bytes_out, ms, outcome FROM calls ORDER BY id DESC LIMIT 20").fetch_all(&db).await?;
     for (id, person, tool, bytes_in, bytes_out, ms, outcome) in rows.into_iter().rev() {
-        println!("{id}  {person}  {tool}  in {bytes_in}  out {}  {} ms  {}", bytes_out.unwrap_or(0), ms.unwrap_or(0), outcome.as_deref().unwrap_or("not finished"));
+        println!(
+            "{id}  {person}  {tool}  in {bytes_in}  out {}  {} ms  {}",
+            bytes_out.unwrap_or(0),
+            ms.unwrap_or(0),
+            outcome.as_deref().unwrap_or("not finished")
+        );
     }
     Ok(())
 }

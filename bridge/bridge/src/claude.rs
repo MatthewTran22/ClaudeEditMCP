@@ -9,9 +9,15 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Router, routing::any};
 use protocol::{Descriptions, LARGEST_ANSWER, Part};
-use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool, ToolAnnotations};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
+};
 use rmcp::service::RequestContext;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager};
+use rmcp::transport::streamable_http_server::{
+    StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+};
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::json;
 use tokio::sync::watch;
@@ -31,7 +37,8 @@ const MOST_RESULTS_KEPT: usize = 10;
 const KEEP_RESULTS: Duration = Duration::from_secs(60 * 60);
 
 // Used until the person's own editor has told us better.
-const FIRST_SEARCH: &str = "Look up what the video editor can do: a command, an option, or how to do something.";
+const FIRST_SEARCH: &str =
+    "Look up what the video editor can do: a command, an option, or how to do something.";
 const FIRST_EXECUTE: &str = "Edit the video that is open in the editor on the person's computer, by running a short JavaScript script. Do many steps in one script and return only what you need. Use search first to see the commands.";
 
 /// Empty while the work goes on.
@@ -90,11 +97,21 @@ impl Jobs {
         if jobs.values().filter(|j| j.is_running()).count() >= MOST_CALLS_AT_ONCE {
             return false;
         }
-        let oldest_done = jobs.iter().filter(|(_, j)| !j.is_running()).map(|(id, _)| *id).min();
+        let oldest_done = jobs
+            .iter()
+            .filter(|(_, j)| !j.is_running())
+            .map(|(id, _)| *id)
+            .min();
         if let Some(oldest) = oldest_done.filter(|_| jobs.len() >= MOST_RESULTS_KEPT) {
             jobs.remove(&oldest);
         }
-        jobs.insert(id, Job { began: Instant::now(), ending });
+        jobs.insert(
+            id,
+            Job {
+                began: Instant::now(),
+                ending,
+            },
+        );
         true
     }
 
@@ -106,11 +123,17 @@ impl Jobs {
             return None;
         }
         *n += 1;
-        Some(JobWait { jobs: self, person: person.clone() })
+        Some(JobWait {
+            jobs: self,
+            person: person.clone(),
+        })
     }
 
     fn find(&self, person: &Person, id: i64) -> Option<watch::Receiver<Ending>> {
-        lock(&self.people).get(person)?.get(&id).map(|j| j.ending.clone())
+        lock(&self.people)
+            .get(person)?
+            .get(&id)
+            .map(|j| j.ending.clone())
     }
 
     fn remove(&self, person: &Person, id: i64) {
@@ -132,16 +155,34 @@ pub fn routes(bridge: Arc<Bridge>) -> Router {
     if let Some(host) = bridge.settings.address.split("://").nth(1) {
         config.allowed_hosts.push(host.to_string());
     }
-    let tools = Tools { bridge: bridge.clone() };
-    let mcp: McpService = StreamableHttpService::new(move || Ok(tools.clone()), LocalSessionManager::default().into(), config);
-    Router::new().route("/c/{secret}/mcp", any(personal)).with_state((bridge, mcp))
+    let tools = Tools {
+        bridge: bridge.clone(),
+    };
+    let mcp: McpService = StreamableHttpService::new(
+        move || Ok(tools.clone()),
+        LocalSessionManager::default().into(),
+        config,
+    );
+    Router::new()
+        .route("/c/{secret}/mcp", any(personal))
+        .with_state((bridge, mcp))
 }
 
 /// Turns the secret in the link into a person, before anything else looks at the request.
-async fn personal(State((bridge, mcp)): State<(Arc<Bridge>, McpService)>, Path(secret): Path<String>, request: Request) -> Response {
+async fn personal(
+    State((bridge, mcp)): State<(Arc<Bridge>, McpService)>,
+    Path(secret): Path<String>,
+    request: Request,
+) -> Response {
     let person = match who::from_claude(&bridge.db, &secret).await {
         Ok(Some(person)) => person,
-        Ok(None) => return (StatusCode::NOT_FOUND, "This personal link does not work any more. Copy the new one from the editor.").into_response(),
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                "This personal link does not work any more. Copy the new one from the editor.",
+            )
+                .into_response();
+        }
         Err(e) => {
             eprintln!("Error: {e:#}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -152,7 +193,9 @@ async fn personal(State((bridge, mcp)): State<(Arc<Bridge>, McpService)>, Path(s
         return (StatusCode::PAYLOAD_TOO_LARGE, "That request is too big.").into_response();
     };
     parts.extensions.insert(person);
-    mcp.handle(Request::from_parts(parts, Body::from(body))).await.into_response()
+    mcp.handle(Request::from_parts(parts, Body::from(body)))
+        .await
+        .into_response()
 }
 
 #[derive(Clone)]
@@ -162,64 +205,120 @@ struct Tools {
 
 fn person_of(context: &RequestContext<RoleServer>) -> Result<Person, ErrorData> {
     let parts = context.extensions.get::<axum::http::request::Parts>();
-    parts.and_then(|p| p.extensions.get::<Person>()).cloned().ok_or_else(|| ErrorData::internal_error("nobody is signed in", None))
+    parts
+        .and_then(|p| p.extensions.get::<Person>())
+        .cloned()
+        .ok_or_else(|| ErrorData::internal_error("nobody is signed in", None))
 }
 
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("video-editor", env!("CARGO_PKG_VERSION")))
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            Implementation::new("video-editor", env!("CARGO_PKG_VERSION")),
+        )
     }
 
-    async fn list_tools(&self, _: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
         let d = self.bridge.descriptions(&person_of(&context)?).await;
         Ok(ListToolsResult::with_all_items(vec![
-            tool("search", d.search, "query", "A command or a subject").with_annotations(ToolAnnotations::new().read_only(true).open_world(false)),
-            tool("execute", d.execute, "code", "JavaScript. End with return.").with_annotations(ToolAnnotations::new().read_only(false).destructive(true).open_world(false)),
+            tool("search", d.search, "query", "A command or a subject")
+                .with_annotations(ToolAnnotations::new().read_only(true).open_world(false)),
+            tool("execute", d.execute, "code", "JavaScript. End with return.").with_annotations(
+                ToolAnnotations::new()
+                    .read_only(false)
+                    .destructive(true)
+                    .open_world(false),
+            ),
         ]))
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
         let person = person_of(&context)?;
         let (name, field) = match request.name.as_ref() {
             "search" => ("search", "query"),
             "execute" => ("execute", "code"),
-            _ => return Err(ErrorData::invalid_params("There are only two tools: search and execute.", None)),
+            _ => {
+                return Err(ErrorData::invalid_params(
+                    "There are only two tools: search and execute.",
+                    None,
+                ));
+            }
         };
         let arguments = request.arguments.unwrap_or_default();
         let Some(input) = arguments.get(field).and_then(|v| v.as_str()) else {
-            return Err(ErrorData::invalid_params(format!("{name} needs \"{field}\" as text."), None));
+            return Err(ErrorData::invalid_params(
+                format!("{name} needs \"{field}\" as text."),
+                None,
+            ));
         };
-        let answer = self.bridge.clone().answer(person, name, input.to_string()).await;
+        let answer = self
+            .bridge
+            .clone()
+            .answer(person, name, input.to_string())
+            .await;
         let content = answer.parts.iter().map(|part| match part {
             Part::Text { text } => ContentBlock::text(text.clone()),
             Part::Picture { data, kind } => ContentBlock::image(data.clone(), kind.clone()),
         });
         let content = content.collect();
-        Ok(if answer.worked { CallToolResult::success(content) } else { CallToolResult::error(content) }.into())
+        Ok(if answer.worked {
+            CallToolResult::success(content)
+        } else {
+            CallToolResult::error(content)
+        }
+        .into())
     }
 }
 
 fn tool(name: &'static str, description: String, field: &str, about: &str) -> Tool {
     let schema = json!({ "type": "object", "properties": { field: { "type": "string", "description": about } }, "required": [field] });
-    Tool::new(name, description, schema.as_object().cloned().unwrap_or_default())
+    Tool::new(
+        name,
+        description,
+        schema.as_object().cloned().unwrap_or_default(),
+    )
 }
 
 /// "job 17" asks for the result of slow work.
 fn job_number(query: &str) -> Option<i64> {
     let query = query.trim().to_lowercase();
-    query.strip_prefix("job")?.trim_start_matches([' ', '#', ':']).parse().ok()
+    query
+        .strip_prefix("job")?
+        .trim_start_matches([' ', '#', ':'])
+        .parse()
+        .ok()
 }
 
 impl Bridge {
     /// What the person's editor last said about the tools, so Claude never sees an empty list.
     async fn descriptions(&self, person: &Person) -> Descriptions {
         let saved: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT search_text, execute_text FROM people WHERE id = ?").bind(&person.0).fetch_optional(&self.db).await.unwrap_or_default();
+            sqlx::query_as("SELECT search_text, execute_text FROM people WHERE id = ?")
+                .bind(&person.0)
+                .fetch_optional(&self.db)
+                .await
+                .unwrap_or_default();
         let (search, execute) = saved.unwrap_or_default();
-        Descriptions { search: search.unwrap_or(FIRST_SEARCH.into()), execute: execute.unwrap_or(FIRST_EXECUTE.into()) }
+        Descriptions {
+            search: search.unwrap_or(FIRST_SEARCH.into()),
+            execute: execute.unwrap_or(FIRST_EXECUTE.into()),
+        }
     }
 
-    async fn answer(self: Arc<Self>, person: Person, tool: &'static str, input: String) -> Arc<Answer> {
+    async fn answer(
+        self: Arc<Self>,
+        person: Person,
+        tool: &'static str,
+        input: String,
+    ) -> Arc<Answer> {
         let began = Instant::now();
         let asks_about = job_number(&input).filter(|_| tool == "search");
         let row = if asks_about.is_some() { "job" } else { tool };
@@ -228,7 +327,10 @@ impl Bridge {
             Err(e) => {
                 // Without a number the call cannot be followed, so it does not start.
                 eprintln!("Error: {e:#}");
-                return Arc::new(Answer::sorry("bridge_problem", "The bridge had a problem. Nothing was done. Try again."));
+                return Arc::new(Answer::sorry(
+                    "bridge_problem",
+                    "The bridge had a problem. Nothing was done. Try again.",
+                ));
             }
         };
         if let Some(job) = asks_about {
@@ -238,7 +340,12 @@ impl Bridge {
             };
             let answer = match self.jobs.find(&person, job) {
                 Some(ending) => self.wait(ending, job).await,
-                None => Arc::new(Answer::sorry("unknown_job", format!("There is no result for job {job} any more. Check the state of the project with status()."))),
+                None => Arc::new(Answer::sorry(
+                    "unknown_job",
+                    format!(
+                        "There is no result for job {job} any more. Check the state of the project with status()."
+                    ),
+                )),
             };
             self.log(id, began, &answer).await;
             return answer;
@@ -257,7 +364,10 @@ impl Bridge {
             let answer = timeout(bridge.settings.longest_call, work).await;
             let mut answer = answer.unwrap_or_else(|_| Answer::sorry("gave_up", "That took too long and was given up. Check the state of the project with status()."));
             if size(&answer) > LARGEST_ANSWER {
-                answer = Answer::sorry("too_big", "The answer was too big to send. Return less, or fewer pictures.");
+                answer = Answer::sorry(
+                    "too_big",
+                    "The answer was too big to send. Return less, or fewer pictures.",
+                );
             }
             bridge.log(id, began, &answer).await;
             let _ = tell.send(Some(Arc::new(answer)));
@@ -269,30 +379,52 @@ impl Bridge {
         answer
     }
 
-    async fn refuse(&self, id: i64, began: Instant, outcome: &'static str, text: String) -> Arc<Answer> {
+    async fn refuse(
+        &self,
+        id: i64,
+        began: Instant,
+        outcome: &'static str,
+        text: String,
+    ) -> Arc<Answer> {
         let answer = Answer::sorry(outcome, text);
         self.log(id, began, &answer).await;
         Arc::new(answer)
     }
 
     async fn wait(&self, mut ending: watch::Receiver<Ending>, job: i64) -> Arc<Answer> {
-        match timeout(self.settings.answer_within, ending.wait_for(Option::is_some)).await {
+        match timeout(
+            self.settings.answer_within,
+            ending.wait_for(Option::is_some),
+        )
+        .await
+        {
             Ok(Ok(answer)) => answer.clone().unwrap_or_else(|| still_working(job)),
-            Ok(Err(_)) => Arc::new(Answer::sorry("bridge_problem", "The bridge had a problem. Check the state of the project with status().")),
+            Ok(Err(_)) => Arc::new(Answer::sorry(
+                "bridge_problem",
+                "The bridge had a problem. Check the state of the project with status().",
+            )),
             Err(_) => still_working(job),
         }
     }
 
     async fn log(&self, id: i64, began: Instant, answer: &Answer) {
-        if let Err(e) = calls::end(&self.db, id, began.elapsed(), size(answer), answer.outcome).await {
+        if let Err(e) =
+            calls::end(&self.db, id, began.elapsed(), size(answer), answer.outcome).await
+        {
             eprintln!("Could not write down call {id}: {e:#}");
         }
     }
 }
 
 fn still_working(job: i64) -> Arc<Answer> {
-    let text = format!("Still working on it, as job {job}. Do not run it again. Get the result with the search tool: \"job {job}\".");
-    Arc::new(Answer { outcome: "still_working", worked: true, parts: vec![Part::Text { text }] })
+    let text = format!(
+        "Still working on it, as job {job}. Do not run it again. Get the result with the search tool: \"job {job}\"."
+    );
+    Arc::new(Answer {
+        outcome: "still_working",
+        worked: true,
+        parts: vec![Part::Text { text }],
+    })
 }
 
 fn size(answer: &Answer) -> usize {

@@ -27,8 +27,15 @@ pub fn clips(folder: &str) -> Option<Vec<Seen>> {
     let project: Value = serde_json::from_slice(&bytes).ok()?;
     let seen = project["clips"].as_array()?.iter().map(|clip| {
         let mut rest = clip.clone();
-        let file = rest.as_object_mut().and_then(|o| o.remove("file")).and_then(|f| f.as_str().map(String::from));
-        Seen { name: clip["name"].as_str().unwrap_or_default().into(), file, rest }
+        let file = rest
+            .as_object_mut()
+            .and_then(|o| o.remove("file"))
+            .and_then(|f| f.as_str().map(String::from));
+        Seen {
+            name: clip["name"].as_str().unwrap_or_default().into(),
+            file,
+            rest,
+        }
     });
     Some(seen.collect())
 }
@@ -37,7 +44,9 @@ pub fn clips(folder: &str) -> Option<Vec<Seen>> {
 pub fn older_than(folder: &str, clips: &[Seen], began: SystemTime) -> Vec<Seen> {
     let is_older = |clip: &&Seen| {
         let Some(file) = &clip.file else { return false };
-        std::fs::metadata(Path::new(folder).join(file)).and_then(|m| m.modified()).is_ok_and(|made| made < began)
+        std::fs::metadata(Path::new(folder).join(file))
+            .and_then(|m| m.modified())
+            .is_ok_and(|made| made < began)
     };
     clips.iter().filter(is_older).cloned().collect()
 }
@@ -62,9 +71,14 @@ pub fn find(before: &[Seen], after: &[Seen], paid: &[String]) -> Found {
             continue; // not touched
         }
         // The same video file under a new name is a rename, and no video was made.
-        let same_file = clip.file.as_ref().and_then(|f| gone.iter().position(|g| g.file.as_ref() == Some(f)));
+        let same_file = clip
+            .file
+            .as_ref()
+            .and_then(|f| gone.iter().position(|g| g.file.as_ref() == Some(f)));
         if let Some(at) = same_file {
-            found.renamed.push((gone.remove(at).name.clone(), clip.name.clone()));
+            found
+                .renamed
+                .push((gone.remove(at).name.clone(), clip.name.clone()));
             continue;
         }
         if clip.file.is_some() && before.iter().any(|b| b.file == clip.file) {
@@ -75,7 +89,9 @@ pub fn find(before: &[Seen], after: &[Seen], paid: &[String]) -> Found {
         }
         // A paid clip that was renamed and changed together: its payment goes on to the new name.
         match gone.iter().position(|g| paid.contains(&g.name)) {
-            Some(at) => found.renamed.push((gone.remove(at).name.clone(), clip.name.clone())),
+            Some(at) => found
+                .renamed
+                .push((gone.remove(at).name.clone(), clip.name.clone())),
             None => found.new.push(clip.name.clone()),
         }
     }
@@ -90,7 +106,11 @@ mod tests {
     use serde_json::json;
 
     fn clip(name: &str, file: Option<&str>, pieces: u32) -> Seen {
-        Seen { name: name.into(), file: file.map(String::from), rest: json!({ "name": name, "pieces": pieces }) }
+        Seen {
+            name: name.into(),
+            file: file.map(String::from),
+            rest: json!({ "name": name, "pieces": pieces }),
+        }
     }
 
     fn names(list: &[&str]) -> Vec<String> {
@@ -99,16 +119,24 @@ mod tests {
 
     #[test]
     fn a_video_that_was_opened_keeps_its_old_clips_free() {
-        let folder = std::env::temp_dir().join(format!("edbridge/older-{:x}", rand::random::<u64>()));
+        let folder =
+            std::env::temp_dir().join(format!("edbridge/older-{:x}", rand::random::<u64>()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("old.mp4"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(100));
         let began = SystemTime::now();
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(folder.join("new.mp4"), "x").unwrap();
-        let after = [clip("old", Some("old.mp4"), 1), clip("new", Some("new.mp4"), 1), clip("making", None, 1)];
+        let after = [
+            clip("old", Some("old.mp4"), 1),
+            clip("new", Some("new.mp4"), 1),
+            clip("making", None, 1),
+        ];
         let before = older_than(&folder.display().to_string(), &after, began);
-        assert_eq!(before.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["old"]);
+        assert_eq!(
+            before.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["old"]
+        );
         assert_eq!(find(&before, &after, &[]).new, names(&["new", "making"]));
     }
 
@@ -121,7 +149,11 @@ mod tests {
 
     #[test]
     fn changing_and_untouched_clips_are_free() {
-        let before = [clip("a", Some("a.mp4"), 1), clip("b", None, 1), clip("c", None, 1)];
+        let before = [
+            clip("a", Some("a.mp4"), 1),
+            clip("b", None, 1),
+            clip("c", None, 1),
+        ];
         let after = [clip("a", None, 2), clip("b", None, 1), clip("c", None, 2)];
         // "a" was finished, "c" is paid, "b" was not touched.
         assert_eq!(find(&before, &after, &names(&["c"])), Found::default());
@@ -131,22 +163,43 @@ mod tests {
     fn a_paid_clip_keeps_its_payment_when_renamed_and_changed() {
         let before = [clip("paid", None, 1)];
         let found = find(&before, &[clip("renamed", None, 2)], &names(&["paid"]));
-        assert_eq!(found, Found { new: vec![], renamed: vec![("paid".into(), "renamed".into())] });
+        assert_eq!(
+            found,
+            Found {
+                new: vec![],
+                renamed: vec![("paid".into(), "renamed".into())]
+            }
+        );
         // Renamed with the video unchanged
-        let found = find(&[clip("paid", Some("p.mp4"), 1)], &[clip("renamed", Some("p.mp4"), 1)], &names(&["paid"]));
-        assert_eq!(found.renamed, vec![("paid".to_string(), "renamed".to_string())]);
+        let found = find(
+            &[clip("paid", Some("p.mp4"), 1)],
+            &[clip("renamed", Some("p.mp4"), 1)],
+            &names(&["paid"]),
+        );
+        assert_eq!(
+            found.renamed,
+            vec![("paid".to_string(), "renamed".to_string())]
+        );
         assert!(found.new.is_empty());
     }
 
     #[test]
     fn one_payment_covers_one_video() {
-        let found = find(&[clip("paid", None, 1)], &[clip("x", None, 2), clip("y", None, 2)], &names(&["paid"]));
+        let found = find(
+            &[clip("paid", None, 1)],
+            &[clip("x", None, 2), clip("y", None, 2)],
+            &names(&["paid"]),
+        );
         assert_eq!(found.new, names(&["y"]));
     }
 
     #[test]
     fn a_clip_that_is_not_paid_cannot_pass_its_payment_on() {
-        let found = find(&[clip("old", Some("o.mp4"), 1)], &[clip("new", None, 2)], &[]);
+        let found = find(
+            &[clip("old", Some("o.mp4"), 1)],
+            &[clip("new", None, 2)],
+            &[],
+        );
         assert_eq!(found.new, names(&["new"]));
     }
 }

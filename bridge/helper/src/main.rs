@@ -23,7 +23,10 @@ async fn main() -> Result<()> {
     }
     match std::env::args().nth(1).as_deref() {
         None => {
-            println!("Your personal link for Claude, keep it to yourself:\n{}", sign_up(&settings).await?.link);
+            println!(
+                "Your personal link for Claude, keep it to yourself:\n{}",
+                sign_up(&settings).await?.link
+            );
             let (stop, stopped) = tokio::sync::watch::channel(false);
             tokio::spawn(async move {
                 let _ = tokio::signal::ctrl_c().await;
