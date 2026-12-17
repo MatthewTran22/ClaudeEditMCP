@@ -1,23 +1,14 @@
-//! Keys of the timeline, from UX.md 7.4. The player owns Space, J, K and L. Letters do nothing while
-//! someone types.
+//! Keys of the timeline, from UX.md 7.4. The player owns Space, J, K and L, the top bar Ctrl+Z,
+//! Ctrl+Shift+Z and Ctrl+E. Letters do nothing while someone types.
 
 use editor_core::Frames;
+use editor_ui_kit::typing;
 use editor_ui_state::{Selection, editor};
 use leptos::ev;
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
 
 use crate::actions;
 use crate::mouse::{self, Parts};
-
-fn typing(ev: &web_sys::KeyboardEvent) -> bool {
-    ev.target()
-        .and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-        .is_some_and(|el| {
-            matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
-                || el.is_content_editable()
-        })
-}
 
 pub fn install(parts: Parts) {
     // A window listener runs outside the component, where `editor()` finds nothing: go back in.

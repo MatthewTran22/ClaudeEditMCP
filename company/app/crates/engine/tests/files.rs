@@ -264,3 +264,14 @@ fn the_note_about_a_second_copy_is_in_the_announced_change() {
         "no note in the announcement: {notes:?}"
     );
 }
+
+#[test]
+fn without_a_window_the_editor_is_seen_while_a_page_listens() {
+    let home = fresh("seen");
+    let engine = start(&home, None);
+    assert!(!engine.is_seen());
+    let page = engine.page_listens();
+    assert!(engine.is_seen());
+    drop(page);
+    assert!(!engine.is_seen());
+}

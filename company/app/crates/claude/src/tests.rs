@@ -2007,6 +2007,23 @@ fn a_removed_clip_comes_back_with_restore() {
 }
 
 #[test]
+fn a_long_moment_ended_by_words_is_warned_about() {
+    let lab = lab("far-end");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("C"); return t.add("m1", {from:"so the alarm goes off", to:"it was a trap", near:"1:40"}).warn"#,
+    );
+    assert!(
+        answer
+            .text
+            .contains("\"it was a trap\" is first said after the start at 8:2"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
 fn warnings_are_always_a_list_and_the_check_is_short() {
     let lab = lab("shape-of-check");
     video(&lab, "Stream.mp4", 600.0, PLANTS);

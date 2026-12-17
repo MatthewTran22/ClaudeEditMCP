@@ -155,7 +155,9 @@ async fn events(State(s): State<Serving>, upgrade: WebSocketUpgrade) -> Response
     let events = s.engine.events().subscribe();
     let engine = s.engine.clone();
     upgrade.on_upgrade(move |socket| async move {
+        let listening = engine.page_listens();
         send_events(socket, events).await;
+        drop(listening);
         // A page that closed mid-drag can never say it let go, so let go for it now
         // instead of making Claude wait for the drag to expire.
         let _ = away_from_async(move || engine.answer(Request::Dragging { now: false })).await;

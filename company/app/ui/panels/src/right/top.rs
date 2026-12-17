@@ -27,6 +27,27 @@ pub fn TopBar() -> impl IntoView {
         SaveState::Failed { .. } => "Not saved".to_string(),
     };
     let export = Memo::new(move |_| e.jobs.with(|jobs| say::running_export(jobs)));
+    window_event_listener(leptos::ev::keydown, move |k| {
+        if editor_ui_kit::typing(&k) {
+            return;
+        }
+        let ctrl = k.ctrl_key() || k.meta_key();
+        let Some(key) = top_key(ctrl, k.shift_key(), &k.key().to_lowercase()) else {
+            return;
+        };
+        k.prevent_default();
+        let (undo, redo) = hints.get_untracked();
+        match key {
+            TopKey::Undo if undo.is_some() => e.send(Request::Undo),
+            TopKey::Redo if redo.is_some() => e.send(Request::Redo),
+            TopKey::Export
+                if e.layout.read_untracked().length.0 > 0 || export.get_untracked().is_some() =>
+            {
+                e.dialog.set(Some(Dialog::Export))
+            }
+            _ => {}
+        }
+    });
     let export_words = move || match export.get() {
         Some((_, percent)) => format!("Export {percent}%"),
         None => "Export".to_string(),
@@ -52,6 +73,23 @@ pub fn TopBar() -> impl IntoView {
                 {export_words}
             </button>
         </header>
+    }
+}
+
+/// The keys of the top bar's buttons, UX.md 7.4.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TopKey {
+    Undo,
+    Redo,
+    Export,
+}
+
+fn top_key(ctrl: bool, shift: bool, key: &str) -> Option<TopKey> {
+    match (ctrl, shift, key) {
+        (true, false, "z") => Some(TopKey::Undo),
+        (true, true, "z") | (true, false, "y") => Some(TopKey::Redo),
+        (true, false, "e") => Some(TopKey::Export),
+        _ => None,
     }
 }
 
@@ -155,5 +193,20 @@ fn ClaudeSlot() -> impl IntoView {
             .into_any(),
         };
         Some(view! { <div id="slot" class:wide=wide>{inner}</div> })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undo_redo_and_export_have_their_keys() {
+        assert_eq!(top_key(true, false, "z"), Some(TopKey::Undo));
+        assert_eq!(top_key(true, true, "z"), Some(TopKey::Redo));
+        assert_eq!(top_key(true, false, "y"), Some(TopKey::Redo));
+        assert_eq!(top_key(true, false, "e"), Some(TopKey::Export));
+        assert_eq!(top_key(false, false, "z"), None);
+        assert_eq!(top_key(false, false, "e"), None);
     }
 }

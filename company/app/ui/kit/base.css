@@ -55,7 +55,7 @@
   :root {
     --left: 240px; --right: 240px;
     --upper-base: 355px; --base-height: 700px;
-    --controls: 36px; --slot: 300px; --names: 76px; --overview: 26px; --shot: 66px;
+    --controls: 36px; --slot: 300px; --names: 90px; --overview: 26px; --shot: 66px;
     --lane-captions: 20px; --lane-text: 22px; --lane-overlay: 30px; --lane-effects: 16px;
     --lane-main: 51px; --lane-music: 26px; --lane-sfx: 22px;
     --strip: 14px; --wave: 15px;
@@ -181,7 +181,7 @@ textarea:focus { border-color: #8a8a8a; outline: 0; }
 .row { display: grid; grid-template-columns: 82px minmax(0, 1fr) 50px; align-items: center; gap: 8px; min-height: 26px; }
 .row > label, .row > .lab { color: var(--text-2); white-space: nowrap; }
 .row .wide { grid-column: 2 / 4; min-width: 0; }
-.shade, #shade { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.45); display: grid; place-items: center; }
+.shade, #shade { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.6); display: grid; place-items: center; }
 .window { width: 480px; max-width: calc(100vw - 24px); background: var(--panel); box-shadow: var(--float); border-radius: 3px; }
 .window header { height: 36px; display: flex; align-items: center; padding: 0 5px 0 14px; font-size: var(--size-l); font-weight: 600; border-bottom: 1px solid var(--line); }
 .window header .b { margin-left: auto; }

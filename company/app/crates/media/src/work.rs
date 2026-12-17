@@ -218,7 +218,7 @@ impl Shared {
         dir.join("wave.bin").exists() && dir.join("loud.bin").exists()
     }
 
-    fn thumbs_done(&self, media: &Media) -> bool {
+    pub(crate) fn thumbs_done(&self, media: &Media) -> bool {
         self.dir(media).join("thumbs").join("done").exists()
     }
 

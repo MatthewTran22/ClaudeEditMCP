@@ -713,6 +713,7 @@ fn after_saved(
             Post::Reel { timeline, slice } => {
                 text.push_str(&crate::reel::show(claude, open, *timeline, *slice))
             }
+            Post::Kept => open.desk.keep_all(),
             Post::Look { .. } => {}
         }
     }

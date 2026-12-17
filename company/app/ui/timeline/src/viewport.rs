@@ -97,7 +97,7 @@ mod tests {
     use editor_core::library::Span;
     use editor_core::{Frames, MediaId, RawPart, Ticks, Timeline, TimelineId, strip};
 
-    fn stream() -> (Strip, View) {
+    fn recording() -> Timeline {
         let mut t = Timeline::new(TimelineId(1), "Edit 1");
         t.raw.push(RawPart {
             media: MediaId(1),
@@ -106,6 +106,11 @@ mod tests {
                 to: Ticks::from_seconds(9060.0),
             },
         });
+        t
+    }
+
+    fn stream() -> (Strip, View) {
+        let t = recording();
         let base = strip(&t, Frames(5400), 1.0);
         let view = View {
             from: 0.0,
@@ -128,6 +133,18 @@ mod tests {
         }
         assert_eq!(v.pixels_per_frame, MOST_PIXELS_PER_FRAME);
         assert!(v.squeeze >= 1.0 && v.squeeze < fit.squeeze);
+    }
+
+    #[test]
+    fn a_chosen_zoom_shows_as_much_whatever_the_reel_does() {
+        let (s, fit) = stream();
+        let zoomed = zoom(&fit, &s, 8.0, 0.0);
+        let shown = seconds_shown(&zoomed, &s);
+        // Undo until the reel is empty, or add to it: the view keeps its seconds.
+        for reel in [Frames::ZERO, Frames(5700)] {
+            let now = strip(&recording(), reel, zoomed.squeeze);
+            assert!((seconds_shown(&zoomed, &now) - shown).abs() < 1e-6);
+        }
     }
 
     #[test]

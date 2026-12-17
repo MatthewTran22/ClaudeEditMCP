@@ -139,10 +139,16 @@ fn a_new_file_gets_its_wave_pictures_and_status() {
         wave.len().div_ceil(16)
     );
     let sheet = r.media.thumbs(id, 0).expect("sheet 0");
+    let made = std::fs::metadata(&sheet).unwrap().modified().unwrap();
     let jpeg = std::fs::read(sheet).unwrap();
     assert_eq!(&jpeg[..2], &[0xff, 0xd8], "a JPEG");
     // 30 seconds is 6 pictures, on one sheet.
     assert!(r.media.thumbs(id, 1).is_none());
+    // Asking for a sheet past the end does not make all the pictures again.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let again = r.media.thumbs(id, 0).expect("sheet 0 is still there");
+    assert_eq!(std::fs::metadata(again).unwrap().modified().unwrap(), made);
+    assert_eq!(r.media.statuses()[0].ready, 100);
     assert_eq!(r.media.statuses()[0].plays, PlayFrom::Unknown);
     r.media.original_plays(id, Plays::Slowly);
     r.wait("a piece", 60, |r| matches!(&r.media.statuses()[0].plays, PlayFrom::Pieces { ready, .. } if ready.len() == 3));

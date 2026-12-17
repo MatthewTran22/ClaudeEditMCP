@@ -1,6 +1,7 @@
 //! The picture itself. `Stage` fills the box the preview gives it and shows `layers_at` the playhead,
 //! or raw footage, or the source view. While playing it moves `Editor::playhead`; the sound is the clock.
 
+mod keys;
 mod player;
 mod probe;
 mod pure;
@@ -33,6 +34,7 @@ pub fn Stage() -> impl IntoView {
     let moving = RwSignal::new(false);
     let missing = RwSignal::new(None::<String>);
     let player: Rc<RefCell<Option<Rc<RefCell<Player>>>>> = Rc::new(RefCell::new(None));
+    keys::install(e);
 
     // The player is made once the element is on the page; then the page's clock starts.
     {
@@ -191,19 +193,5 @@ fn run_clock(player: Rc<RefCell<Player>>, e: editor_ui_state::Editor) {
 
 /// Space, and the Play button.
 pub fn play_or_pause() {
-    let e = editor();
-    let playing = !e.playing.get_untracked();
-    if playing {
-        player::unlock_audio();
-    }
-    e.play_speed.set(1.0);
-    e.play_until.set(None);
-    // Play at the very end starts again from the beginning, in the reel.
-    if playing
-        && e.raw_at.get_untracked().is_none()
-        && e.playhead.get_untracked() >= e.layout.read_untracked().length
-    {
-        e.seek(Default::default());
-    }
-    e.playing.set(playing);
+    keys::play_or_pause(editor());
 }

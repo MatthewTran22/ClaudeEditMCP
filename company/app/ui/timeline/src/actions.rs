@@ -144,8 +144,11 @@ fn zoom(factor: f64) {
     let strip = e.strip.get_untracked();
     let view = e.view.get_untracked();
     let x = playhead_x(&view);
-    e.view.set(viewport::zoom(&view, &strip, factor, x));
-    crate::FITTED.with(|f| f.set(false));
+    let next = viewport::zoom(&view, &strip, factor, x);
+    // Zoomed all the way out is Fit, which follows the reel as it grows.
+    let fitted = next.pixels_per_frame <= strip.fit(view.width).0;
+    e.view.set(next);
+    crate::FITTED.with(|f| f.set(fitted));
 }
 
 /// Zooms keep the playhead where it is, or the middle when it is out of view.

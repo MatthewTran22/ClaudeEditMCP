@@ -75,7 +75,8 @@ fn state(text: &str) -> Option<State> {
     })
 }
 
-pub fn state_of(status: &MediaStatus, has_sound: bool) -> Option<State> {
+/// `music`: a sound file with no picture, where nobody needs to speak.
+pub fn state_of(status: &MediaStatus, has_sound: bool, music: bool) -> Option<State> {
     if status.missing {
         return Some(State {
             text: "File missing".into(),
@@ -94,9 +95,16 @@ pub fn state_of(status: &MediaStatus, has_sound: bool) -> Option<State> {
         WordsStatus::NoSpeech | WordsStatus::NotStarted => state("No words"),
         WordsStatus::Done => None,
         WordsStatus::Failed { message } => Some(State {
-            text: words_badge(message).into(),
-            bad: true,
-            more: Some(message.clone()),
+            // Music without words is no problem: the reason stays on hover, quietly.
+            text: if music {
+                "No words".into()
+            } else {
+                words_badge(message).into()
+            },
+            bad: !music,
+            more: Some(format!(
+                "{message} To try again, right-click and choose Write down the words."
+            )),
         }),
     }
 }
@@ -186,31 +194,42 @@ mod tests {
     #[test]
     fn a_row_says_one_thing_at_a_time_and_nothing_when_all_is_well() {
         let words = |w| status(100, w, false);
-        assert_eq!(state_of(&words(WordsStatus::Done), true), None);
-        assert_eq!(state_of(&words(WordsStatus::NoSpeech), false), None);
+        assert_eq!(state_of(&words(WordsStatus::Done), true, false), None);
+        assert_eq!(state_of(&words(WordsStatus::NoSpeech), false, false), None);
         assert_eq!(
-            state_of(&words(WordsStatus::Working { percent: 34 }), true)
+            state_of(&words(WordsStatus::Working { percent: 34 }), true, false)
                 .unwrap()
                 .text,
             "Writing down words 34%"
         );
         assert_eq!(
-            state_of(&status(40, WordsStatus::Done, false), true)
+            state_of(&status(40, WordsStatus::Done, false), true, false)
                 .unwrap()
                 .text,
             "Getting ready 40%"
         );
-        let gone = state_of(&status(100, WordsStatus::Done, true), true).unwrap();
+        let gone = state_of(&status(100, WordsStatus::Done, true), true, false).unwrap();
         assert!(gone.bad && gone.text == "File missing");
         let failed = state_of(
             &words(WordsStatus::Failed {
                 message: "the speech model is missing".into(),
             }),
             true,
+            false,
         )
         .unwrap();
         assert_eq!(failed.text, "Speech model missing");
-        assert!(failed.more.is_some());
+        assert!(failed.bad && failed.more.is_some());
+        let music = state_of(
+            &words(WordsStatus::Failed {
+                message: "Whisper wrote no words.".into(),
+            }),
+            true,
+            true,
+        )
+        .unwrap();
+        assert!(!music.bad && music.text == "No words");
+        assert!(music.more.unwrap().contains("try again"));
     }
 
     #[test]

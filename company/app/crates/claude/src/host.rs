@@ -46,6 +46,9 @@ pub enum Post {
     },
     /// Wait until a job named by an earlier script is over.
     Wait { job: u32 },
+    /// The person said good: what Claude did so far is theirs, as after "Keep all", so its marks go and
+    /// only what comes next is marked (REEL.md).
+    Kept,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -350,27 +353,19 @@ impl Session {
     /// Where a phrase is said in a file: the words it starts and ends with, and when they are heard.
     pub fn find_hits(&mut self, id: MediaId, phrase: &str) -> Res<Vec<Hit>> {
         let words = self.all_words(id)?;
-        let wanted: Vec<String> = phrase
-            .split_whitespace()
-            .map(plain)
-            .filter(|w| !w.is_empty())
-            .collect();
+        let wanted: String = phrase.split_whitespace().map(plain).collect();
         if wanted.is_empty() {
             return Err(bad("Give some words to look for."));
         }
-        let fits = |group: &&[ShownWord]| {
-            group
-                .iter()
-                .zip(&wanted)
-                .all(|(w, want)| plain(&w.text) == *want)
-        };
-        let hit = |g: &[ShownWord]| Hit {
-            from: g[0].start,
-            to: g[g.len() - 1].end,
-            first: g[0].key,
-            last: g[g.len() - 1].key,
-        };
-        Ok(words.windows(wanted.len()).filter(fits).map(hit).collect())
+        Ok(said_runs(&words, &wanted)
+            .into_iter()
+            .map(|(a, b)| Hit {
+                from: words[a].start,
+                to: words[b].end,
+                first: words[a].key,
+                last: words[b].key,
+            })
+            .collect())
     }
 
     /// The same, as times only.
@@ -386,7 +381,7 @@ impl Session {
 
     fn project_text(&self) -> Value {
         let project = &self.draft.project;
-        let window = if self.engine.window().is_open() {
+        let window = if self.engine.is_seen() {
             "open"
         } else {
             "closed (working from the tray)"
@@ -1070,5 +1065,62 @@ pub fn shape_from(text: &str) -> Res<(editor_core::Shape, Option<editor_core::Fi
         other => Err(bad(format!(
             "Unknown shape \"{other}\". Use wide, tall, tall_fit, square or portrait."
         ))),
+    }
+}
+
+/// Where words in a row say `wanted`, as the first and last word. Letters and digits are compared
+/// without the spaces between words, because the writing down may join or split them: "maybe $500" is
+/// found as "maybe$500".
+fn said_runs(words: &[ShownWord], wanted: &str) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    for start in 0..words.len() {
+        let mut so_far = String::new();
+        for (end, word) in words.iter().enumerate().skip(start) {
+            let p = plain(&word.text);
+            if p.is_empty() {
+                // A dash or a dot alone is passed over, but never starts a run.
+                if end == start {
+                    break;
+                }
+                continue;
+            }
+            so_far.push_str(&p);
+            if so_far == wanted {
+                found.push((start, end));
+                break;
+            }
+            if !wanted.starts_with(&so_far) {
+                break;
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod said_runs_tests {
+    use super::*;
+
+    fn said(texts: &[&str]) -> Vec<ShownWord> {
+        texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ShownWord {
+                key: editor_core::WordKey(i as u32),
+                start: Ticks(i as i64),
+                end: Ticks(i as i64 + 1),
+                text: t.to_string(),
+                fixed: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn words_are_found_however_they_were_split() {
+        let words = said(&["Well,", "maybe$500", "or", "may", "be", "-", "$500."]);
+        assert_eq!(said_runs(&words, "maybe500"), vec![(1, 1), (3, 6)]);
+        assert_eq!(said_runs(&words, "or"), vec![(2, 2)]);
+        // "maybe" alone is "may be", not the start of "maybe$500".
+        assert_eq!(said_runs(&words, "maybe"), vec![(3, 4)]);
     }
 }

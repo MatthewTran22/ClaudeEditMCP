@@ -338,6 +338,9 @@ impl Session {
                 .map_or(state, |now| now.state);
             lines.push(format!("{} is now {}.", named(&s), state_word(now)));
             lines.extend(made.left_alone);
+            if now == SliceState::Good && !self.post.iter().any(|p| matches!(p, Post::Kept)) {
+                self.post.push(Post::Kept);
+            }
         }
         let t = self.timeline(tid)?;
         lines.push(progress(&t));
@@ -655,10 +658,10 @@ pub fn show(
         (Some(t), None) => format!("the whole video \"{}\"", t.name),
         (None, _) => "that edit".to_string(),
     };
-    if !claude.engine.window().is_open() {
+    if !claude.engine.is_seen() {
         claude.engine.window().show();
     }
-    let window_open = claude.engine.window().is_open();
+    let window_open = claude.engine.is_seen();
     open.desk.tell(Event::Watch { timeline, slice });
     let preview = match open.media.preview(timeline, slice) {
         Ok(preview) => preview,

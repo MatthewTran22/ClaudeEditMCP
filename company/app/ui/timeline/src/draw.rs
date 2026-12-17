@@ -311,11 +311,31 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                 }
             }));
             ctx.fill_rect(x0, y, w.max(1.0), h);
+            if matches!(block.kind, Kind::Text | Kind::Effect) {
+                let ink = if block.kind == Kind::Text {
+                    "--words"
+                } else {
+                    "--effect"
+                };
+                label(
+                    &ctx,
+                    &block.label,
+                    x0 + w.max(1.0),
+                    LABEL_BESIDE,
+                    y,
+                    h,
+                    colors.get(ink),
+                    true,
+                );
+            }
             continue;
         }
         let dim = block.kind == Kind::Raw;
         ctx.set_global_alpha(if dim { 0.55 } else { 1.0 });
         match block.kind {
+            Kind::Image if lane != LaneKind::Main => {
+                picture_block(&ctx, &colors, block, x0, w, y, h)
+            }
             Kind::Video | Kind::Image | Kind::Raw => {
                 main_block(&ctx, &colors, f, block, x0, w, y, h)
             }
@@ -341,19 +361,8 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                 }));
                 ctx.fill_rect(x0, y + h / 2.0 - 4.0, w.max(1.0), 8.0);
             }
-            Kind::Caption | Kind::Text => {
-                let (back, ink) = if block.kind == Kind::Text {
-                    ("--words", "--words-ink")
-                } else {
-                    ("--words-quiet", "--words-ink")
-                };
-                ctx.set_fill_style_str(colors.get(back));
-                ctx.fill_rect(x0, y, w, h);
-                label(&ctx, &block.label, x0, w, y, h, colors.get(ink), true);
-            }
-            Kind::Sound => sound_block(&ctx, &colors, f, block, lane, x0, w, y, h),
-            Kind::Effect => {
-                ctx.set_fill_style_str(colors.get("--effect"));
+            Kind::Caption => {
+                ctx.set_fill_style_str(colors.get("--words-quiet"));
                 ctx.fill_rect(x0, y, w, h);
                 label(
                     &ctx,
@@ -362,8 +371,29 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
                     w,
                     y,
                     h,
-                    colors.get("--effect-ink"),
+                    colors.get("--words-ink"),
                     true,
+                );
+            }
+            Kind::Text => {
+                ctx.set_fill_style_str(colors.get("--words"));
+                ctx.fill_rect(x0, y, w, h);
+                named(&ctx, &colors, block, x0, w, y, h, "--words-ink", "--words");
+            }
+            Kind::Sound => sound_block(&ctx, &colors, f, block, lane, x0, w, y, h),
+            Kind::Effect => {
+                ctx.set_fill_style_str(colors.get("--effect"));
+                ctx.fill_rect(x0, y, w, h);
+                named(
+                    &ctx,
+                    &colors,
+                    block,
+                    x0,
+                    w,
+                    y,
+                    h,
+                    "--effect-ink",
+                    "--effect",
                 );
             }
             Kind::Stretch => {}
@@ -448,6 +478,87 @@ fn label(
         };
         let _ = ctx.fill_text(&text, left + 5.0, top);
     }
+}
+
+/// Room for the name of a short text or effect, beside it.
+const LABEL_BESIDE: f64 = 140.0;
+
+/// The name of a text or an effect: inside when it fits, else beside it in the block's colour, as the
+/// mock shows "Flash" next to a flash of a few frames.
+#[allow(clippy::too_many_arguments)]
+fn named(
+    ctx: &CanvasRenderingContext2d,
+    colors: &Palette,
+    block: &Block,
+    x0: f64,
+    w: f64,
+    y: f64,
+    h: f64,
+    ink: &str,
+    beside: &str,
+) {
+    let fits = ctx
+        .measure_text(&block.label)
+        .is_ok_and(|m| m.width() + 10.0 <= w);
+    if fits {
+        label(ctx, &block.label, x0, w, y, h, colors.get(ink), true);
+    } else {
+        label(
+            ctx,
+            &block.label,
+            x0 + w,
+            LABEL_BESIDE,
+            y,
+            h,
+            colors.get(beside),
+            true,
+        );
+    }
+}
+
+/// A picture on Overlay, as in the mock: its small picture at the start, its name beside it.
+#[allow(clippy::too_many_arguments)]
+fn picture_block(
+    ctx: &CanvasRenderingContext2d,
+    colors: &Palette,
+    block: &Block,
+    x0: f64,
+    w: f64,
+    y: f64,
+    h: f64,
+) {
+    ctx.set_fill_style_str(colors.get("--image"));
+    ctx.fill_rect(x0, y, w, h);
+    // Like its name, the small picture stays in view while the start of the block is scrolled away.
+    let end = x0 + w;
+    let x0 = x0.max(0.0);
+    let w = (end - x0).max(0.0);
+    let whole = h * address::THUMB_WIDTH as f64 / address::THUMB_HEIGHT as f64;
+    let tile = whole.min(w);
+    // A picture has one small picture: the first of its first sheet. A narrow block shows its left part.
+    if let Some(img) = block.media.and_then(|m| image(&address::thumbs(m, 0))) {
+        let _ = ctx.draw_image_with_html_image_element_and_sw_and_sh_and_dx_and_dy_and_dw_and_dh(
+            &img,
+            0.0,
+            0.0,
+            address::THUMB_WIDTH as f64 * tile / whole,
+            address::THUMB_HEIGHT as f64,
+            x0,
+            y,
+            tile,
+            h,
+        );
+    }
+    label(
+        ctx,
+        &block.label,
+        x0 + tile,
+        w - tile,
+        y,
+        h,
+        colors.get("--image-ink"),
+        true,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
