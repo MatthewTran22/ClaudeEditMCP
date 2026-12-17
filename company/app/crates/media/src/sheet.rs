@@ -63,10 +63,12 @@ impl Shared {
                         cell.1 =
                             (u64::from(width) * u64::from(h) / u64::from(w.max(1))) as u32 & !1;
                     }
-                    command
-                        .args(["-ss", &format!("{:.3}", at.seconds())])
-                        .arg("-i")
-                        .arg(&file.path);
+                    crate::tools::seek(
+                        &mut command,
+                        at.seconds(),
+                        matches!(file.kind, editor_core::MediaKind::Image { .. }),
+                    );
+                    command.arg("-i").arg(&file.path);
                     labels.push(format!("m{} {}", media.0, clock(at.seconds())));
                 }
                 Shot::Edit { timeline, at } => {

@@ -142,10 +142,14 @@ impl Shared {
                 format!("Can't use the folder {}: {e}", folder.display()),
             )
         })?;
+        // Leftovers of a run that was killed.
+        crate::leftovers::sweep(&folder);
         Ok(folder)
     }
 
     pub fn export_thread(self: &Arc<Self>) {
+        // A run that was killed leaves big work folders; clear them when we start.
+        crate::leftovers::sweep(&self.desk.folder().join("exports"));
         while !self.stopping() {
             let next = {
                 let mut state = self.lock();
@@ -179,7 +183,7 @@ impl Shared {
                     Err(_) if cancelled => j.state = JobState::Cancelled,
                     Err(problem) => {
                         j.state = JobState::Failed {
-                            message: problem.message.clone(),
+                            message: shorten_failure(&problem.message),
                         }
                     }
                 }
@@ -778,10 +782,37 @@ fn limit_file(from: &Path, to: &Path, gain: f32) -> Result<(), Refused> {
     out.flush().map_err(failed)
 }
 
+/// The most letters a failed job keeps. The job list goes to every page and to Claude, so a huge message
+/// (a caption of a million letters that could not be drawn) must not ride along with it.
+const MOST_LETTERS_IN_FAILURE: usize = 300;
+
+/// Cuts a failure message to a size the pages and Claude can carry.
+fn shorten_failure(message: &str) -> String {
+    if message.chars().count() <= MOST_LETTERS_IN_FAILURE {
+        return message.to_string();
+    }
+    let kept: String = message.chars().take(MOST_LETTERS_IN_FAILURE).collect();
+    format!("{kept} ...")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use editor_core::{Clip, ClipId, Library, Media, MediaKind, Project, Rate, Source, TimelineId};
+
+    #[test]
+    fn a_huge_failure_message_is_cut_before_it_reaches_the_pages() {
+        let short = shorten_failure(&"x".repeat(1_000_000));
+        assert!(
+            short.chars().count() <= MOST_LETTERS_IN_FAILURE + 4,
+            "{}",
+            short.len()
+        );
+        assert_eq!(
+            shorten_failure("No room on the disk"),
+            "No room on the disk"
+        );
+    }
 
     #[test]
     fn a_very_long_name_is_cut_short_enough_for_windows() {

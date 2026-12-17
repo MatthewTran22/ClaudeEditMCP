@@ -13,6 +13,7 @@ pub mod ears;
 mod export;
 mod facts;
 mod hear;
+mod leftovers;
 mod probe;
 mod procs;
 mod render;
@@ -227,10 +228,12 @@ impl MediaRoom {
             .ok_or_else(|| refused("no_such_media", "That file is not in the project."))?;
         let scale = format!("scale={}:-2", width.clamp(16, 3840));
         let mut command = self.shared.tools.ffmpeg();
-        command
-            .args(["-ss", &format!("{:.4}", at.seconds())])
-            .arg("-i")
-            .arg(file);
+        let picture = self
+            .shared
+            .media_of(media)
+            .is_some_and(|m| matches!(m.kind, editor_core::MediaKind::Image { .. }));
+        tools::seek(&mut command, at.seconds(), picture);
+        command.arg("-i").arg(file);
         command.args([
             "-frames:v",
             "1",

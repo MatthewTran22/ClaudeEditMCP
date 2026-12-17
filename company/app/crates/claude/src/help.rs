@@ -35,7 +35,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "captions subtitles burnt words on picture cover hide",
-        "t.captions({on:true, look:\"clean|bold|highlight\", words:4}). If the video already shows words, t.cover({at, for, box:[0,0.8,1,1]}) hides them (a blurred box) and then use captions of your own. fix_words(m, \"Vidal\", \"Vedal\") corrects a name everywhere. t.hide_words(\"words\") removes words from the captions.",
+        "t.captions({on:true, look:\"clean|bold|highlight\", words:4}). Streams often print their own captions near the bottom: look() at a frame, and if they are there, t.cover({at:0, for:<length of the edit>, box:[0,0.72,1,1]}) hides them (a blurred box) before captions of your own, or they are drawn on top of each other. A cover that runs past the end is cut at the end of the video. fix_words(m, \"Vidal\", \"Vedal\") corrects a name everywhere. t.hide_words(\"words\") removes words from the captions.",
     ),
     (
         "freeze speed slow fast fade black grey flash shake",

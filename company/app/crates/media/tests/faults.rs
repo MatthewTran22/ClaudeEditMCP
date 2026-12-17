@@ -177,3 +177,28 @@ fn the_model_message_names_a_real_folder_without_dots() {
         assert!(!message.contains(r"\\?\"), "{message}");
     }
 }
+
+#[test]
+fn a_jpeg_can_be_shown_and_drawn_into_a_sheet() {
+    // ffmpeg finds no frame in a JPEG when told to seek (even to 0), which broke every JPEG on an edit.
+    let lab = lab("jpeg", None);
+    let jpg = lab.make("pic.jpg", "testsrc=s=300x200:d=1", &["-frames:v", "1"]);
+    let id = lab.add(&jpg);
+    let still = lab
+        .media
+        .still(id, Ticks::ZERO, 120)
+        .expect("a JPEG gives a picture");
+    assert!(still.len() > 100);
+    let sheet = lab
+        .media
+        .sheet(
+            &[editor_media::Shot::File {
+                media: id,
+                at: Ticks::ZERO,
+            }],
+            200,
+        )
+        .expect("a JPEG goes on a sheet");
+    assert!(sheet.len() > 100);
+    lab.finish();
+}

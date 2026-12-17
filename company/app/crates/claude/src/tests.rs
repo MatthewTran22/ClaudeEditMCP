@@ -119,10 +119,15 @@ pub fn talk(plants: &[(f64, &str)], length: f64) -> (Vec<Word>, Vec<Span>) {
 }
 
 pub fn video(lab: &Lab, name: &str, length: f64, plants: &[(f64, &str)]) -> MediaId {
+    // A real (empty) file, so that the file is not "missing". The folder name is what must never be told.
+    let folder = lab.home.join("nowhere").join("secret-folder");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let path = folder.join(name);
+    std::fs::write(&path, b"x").expect("file");
     let media = Media {
         id: MediaId(0),
         name: name.into(),
-        path: "C:/nowhere/secret-folder/stream.mp4".into(),
+        path: path.to_string_lossy().to_string(),
         fingerprint: name.into(),
         kind: MediaKind::Video {
             length: Ticks::from_seconds(length),
@@ -2080,7 +2085,7 @@ fn an_edit_of_a_day_is_not_exported() {
     video(&lab, "Stream.mp4", 600.0, PLANTS);
     let answer = run(
         &lab,
-        r#"const t = timeline("Long"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.text("x", {at:0, for:90000}); t.export({name:"Long"})"#,
+        r#"const t = timeline("Long"); const a = t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.freeze(a.clips[0], 100.6, {for:90000}); t.export({name:"Long"})"#,
     );
     assert!(answer.failed(), "{}", answer.text);
     assert!(answer.text.contains("hours long"), "{}", answer.text);
@@ -2122,4 +2127,264 @@ fn a_call_that_is_not_a_function_says_what_to_do() {
     );
     assert!(answer.failed());
     assert!(answer.text.contains("give lists"), "{}", answer.text);
+}
+
+// ---- The bug round after the testers ----
+
+/// The sound goes on across the cut, and the words look fine: only the sound can tell.
+#[test]
+fn a_cut_in_the_middle_of_sound_is_warned_about_even_when_the_words_look_fine() {
+    let lab = lab("sound-edges");
+    let words = [
+        (100.0, 100.3, "We"),
+        (100.35, 100.6, "just"),
+        (100.65, 100.9, "lost"),
+        (100.95, 101.3, "our"),
+        (101.35, 102.5, "captain."),
+    ];
+    // Loud from 95 s to 110 s, with no pause anywhere near.
+    let mut loud = vec![3u8; 20_000];
+    for bin in loud.iter_mut().take(11_000).skip(9_500) {
+        *bin = 60;
+    }
+    video_with(&lab, "Stream.mp4", 200.0, &words, &[], Some(loud));
+    let answer = run(
+        &lab,
+        r#"const t = timeline("S"); const a = t.add("m1", {from:100.0, to:102.5}); return {a: a.warn, w: t.check().warnings}"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        answer.text.contains("sound is going on") && answer.text.contains("in the middle of sound"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn a_cut_in_a_pause_is_not_warned_about() {
+    let lab = lab("sound-edges-quiet");
+    let words = [(100.0, 100.3, "We"), (100.35, 101.5, "lost.")];
+    let mut loud = vec![3u8; 20_000];
+    for bin in loud.iter_mut().take(10_160).skip(10_000) {
+        *bin = 60;
+    }
+    video_with(&lab, "Stream.mp4", 200.0, &words, &[], Some(loud));
+    let answer = run(
+        &lab,
+        r#"const t = timeline("S"); t.add("m1", {from:"we", to:"lost"}); return t.check().warnings"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(!answer.text.contains("middle of sound"), "{}", answer.text);
+}
+
+/// Game sound or music under a whole stream: a pause is not silent, but it is still a pause.
+#[test]
+fn a_cut_in_a_pause_over_steady_background_sound_is_not_warned_about() {
+    let lab = lab("sound-edges-background");
+    let words = [(100.0, 100.3, "We"), (100.35, 101.5, "lost.")];
+    let mut loud = vec![45u8; 20_000];
+    for bin in loud.iter_mut().take(10_160).skip(10_000) {
+        *bin = 70;
+    }
+    video_with(&lab, "Stream.mp4", 200.0, &words, &[], Some(loud));
+    let answer = run(
+        &lab,
+        r#"const t = timeline("S"); t.add("m1", {from:"we", to:"lost"}); return t.check().warnings"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(!answer.text.contains("middle of sound"), "{}", answer.text);
+}
+
+#[test]
+fn speeds_the_editor_does_not_have_are_refused() {
+    let lab = lab("speeds");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    for speed in ["0", "1e-7", "-3", "5", "500"] {
+        let script = format!(
+            r#"const t = timeline("P"); const a = t.add("m1", {{from:"so the alarm goes off", to:"we are fine"}}); t.speed(a.clips[0], {speed})"#
+        );
+        let answer = run(&lab, &script);
+        assert!(answer.failed(), "speed {speed}: {}", answer.text);
+        assert!(answer.text.contains("t.speed"), "{}", answer.text);
+    }
+    // Real speeds still work, as a factor and as a percent.
+    for speed in ["0.5", "2", "150"] {
+        let script = format!(
+            r#"const t = timeline("P"); const a = t.add("m1", {{from:"so the alarm goes off", to:"we are fine"}}); t.speed(a.clips[0], {speed})"#
+        );
+        let answer = run(&lab, &script);
+        assert!(!answer.failed(), "speed {speed}: {}", answer.text);
+    }
+}
+
+#[test]
+fn words_on_screen_have_a_length_and_a_size_limit() {
+    let lab = lab("text-limits");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    for body in [
+        r#"t.text("word ".repeat(200000), {at:0, for:2})"#,
+        r#"t.text("Hi", {at:0, for:2, size:9000})"#,
+        r#"t.text("Hi", {at:0, for:2, size:0})"#,
+    ] {
+        let script = format!(
+            r#"const t = timeline("X"); t.add("m1", {{from:"so the alarm goes off", to:"we are fine"}}); {body}"#
+        );
+        let answer = run(&lab, &script);
+        assert!(answer.failed(), "{body}: {}", answer.text);
+        assert!(answer.text.len() < 1000, "{}", answer.text.len());
+    }
+}
+
+#[test]
+fn a_cover_that_runs_past_the_end_stops_with_the_video() {
+    let lab = lab("cover-end");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("C"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.cover({at:0, for:200, box:[0,0.78,1,1]}); return t.check()"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        answer.text.contains("stops with the video"),
+        "{}",
+        answer.text
+    );
+    let project = lab.engine.open().desk.now().project;
+    let layout = editor_core::lay_out(&project.timelines[0]);
+    assert_eq!(layout.length, layout.main_length, "the edit did not grow");
+}
+
+#[test]
+fn something_that_still_runs_past_the_end_is_warned_about_by_check() {
+    let lab = lab("late-item");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    // The text starts in the second piece, which is then trimmed to end before the text does.
+    let answer = run(
+        &lab,
+        r#"const t = timeline("L");
+t.add("m1", {from:"so the alarm goes off", to:"we are fine"});
+const b = t.add("m1", {from:"pull up pull up", to:"pull up pull up"});
+t.text("Hi", {at:"pull up", which:1, for:2});
+t.trim(b.clips[0], {end: 300.5});
+return t.check().warnings"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        answer.text.contains("longer than its video"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn a_clip_of_a_missing_file_is_warned_about_and_look_says_it_plainly() {
+    let lab = lab("missing-file");
+    let id = video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let path = lab
+        .home
+        .join("nowhere")
+        .join("secret-folder")
+        .join("Stream.mp4");
+    std::fs::remove_file(&path).expect("remove");
+    let answer = run(
+        &lab,
+        r#"const t = timeline("M"); const a = t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); return {a: a.warn, w: t.check().warnings}"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(answer.text.contains("MISSING"), "{}", answer.text);
+    assert!(!answer.text.contains("secret-folder"), "{}", answer.text);
+    let looked = run(&lab, &format!("look('m{}', [1])", id.0));
+    assert!(looked.failed(), "{}", looked.text);
+    assert!(looked.text.contains("MISSING"), "{}", looked.text);
+    assert!(!looked.text.contains("secret-folder"), "{}", looked.text);
+}
+
+#[test]
+fn captions_take_their_look_and_can_be_switched_off() {
+    let lab = lab("captions-look");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("K"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); return t.captions({on:true, look:"bold", words:4})"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    // Nothing covers the stream's own captions: Claude is told.
+    assert!(answer.text.contains("t.cover"), "{}", answer.text);
+    let style = lab.engine.open().desk.now().project.timelines[0]
+        .captions
+        .clone();
+    assert_eq!(style.look, editor_core::CaptionLook::Bold);
+    assert_eq!(style.words, 4);
+    let answer = run(&lab, r#"timeline("K").captions({on:false})"#);
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(
+        !lab.engine.open().desk.now().project.timelines[0]
+            .captions
+            .on
+    );
+}
+
+#[test]
+fn shortened_pauses_do_not_bring_back_the_same_framing_warning() {
+    let lab = lab("pauses-framing");
+    // Twelve sentences of 3 s, 6 s apart, and a pause of about 3 s after each.
+    let words: Vec<(f64, f64, String)> = (0..12)
+        .flat_map(|i| {
+            let a = 100.0 + i as f64 * 6.0;
+            vec![
+                (a, a + 1.4, format!("one{i}")),
+                (a + 1.5, a + 3.0, format!("two{i}.")),
+            ]
+        })
+        .collect();
+    let list: Vec<(f64, f64, &str)> = words.iter().map(|(a, b, s)| (*a, *b, s.as_str())).collect();
+    let quiet: Vec<(f64, f64)> = (0..12)
+        .map(|i| (100.0 + i as f64 * 6.0 + 3.05, 100.0 + i as f64 * 6.0 + 6.0))
+        .collect();
+    video_with(&lab, "Stream.mp4", 200.0, &list, &quiet, None);
+    let answer = run(
+        &lab,
+        r#"const t = timeline("R");
+t.add("m1", {from:100, to:133});
+t.add("m1", {from:136, to:169});
+t.reframe(undefined, {scale:1.25, alternate:true});
+const made = t.shorten_pauses(undefined, "medium");
+return {made, w: t.check().warnings.filter(w => w.includes("same framing"))}"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+    assert!(answer.text.contains("Shortened"), "{}", answer.text);
+    assert!(
+        !answer.text.contains("Two pieces of the same shot"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn claude_cannot_save_more_than_the_changes_of_an_hour() {
+    let lab = lab("hour-cap");
+    video(&lab, "Stream.mp4", 600.0, PLANTS);
+    *crate::lock(&lab.claude.changes) = vec![(editor_desk::seconds_now(), 5990)];
+    let step = lab.engine.open().desk.now().step;
+    let answer = run(
+        &lab,
+        r#"const t = timeline("F"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); for (let i = 0; i < 20; i++) t.text("w" + i, {at:1, for:2});"#,
+    );
+    assert!(answer.failed(), "{}", answer.text);
+    assert!(answer.text.contains("last hour"), "{}", answer.text);
+    assert_eq!(lab.engine.open().desk.now().step, step, "nothing was saved");
+    // An hour later it works again.
+    *crate::lock(&lab.claude.changes) = vec![(editor_desk::seconds_now() - 3700, 5990)];
+    let answer = run(
+        &lab,
+        r#"const t = timeline("F"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); t.text("w", {at:1, for:2});"#,
+    );
+    assert!(!answer.failed(), "{}", answer.text);
+}
+
+#[test]
+fn a_long_failure_is_short_when_claude_reads_it() {
+    let long = "Can't draw the words: ".to_string() + &"word ".repeat(100_000);
+    assert!(crate::host::short(&long).chars().count() <= 303);
+    assert_eq!(crate::host::short("fine"), "fine");
 }

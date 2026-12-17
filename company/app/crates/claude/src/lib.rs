@@ -65,6 +65,8 @@ pub struct Claude {
     pub(crate) seen_step: Mutex<u64>,
     /// When each video was started, for "videos per hour".
     pub(crate) exports: Mutex<Vec<u64>>,
+    /// When each saved script made how many changes, for "changes per hour".
+    pub(crate) changes: Mutex<Vec<(u64, usize)>>,
     /// The exports Claude started while the app runs, so that Stop can cancel them too.
     pub(crate) started_jobs: Mutex<Vec<JobId>>,
     /// For each connection: the session and the time of its last call, to tell where a visit begins.
@@ -139,6 +141,7 @@ impl Claude {
             script_line: Mutex::new(()),
             seen_step: Mutex::new(engine.open().desk.now().step),
             exports: Mutex::new(store::recent_exports(&folder)),
+            changes: Mutex::new(store::recent_changes(&folder)),
             started_jobs: Mutex::new(Vec::new()),
             visits: Mutex::new(HashMap::new()),
             port: AtomicU16::new(0),

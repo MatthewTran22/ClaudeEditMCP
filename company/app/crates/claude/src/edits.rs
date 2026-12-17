@@ -6,7 +6,7 @@ use editor_core::words::{ShownWord, clock, ends_sentence};
 use editor_core::{
     Anchor, Clip, ClipChange, ClipId, Command, Crop, Ease, Edge, End, Frames, Framing, InsertAt,
     Item, ItemId, LaneKind, Layout, Motion, MotionKind, NewPiece, Place, Source, Span, TextLook,
-    Ticks, Timeline, TimelineId, What, lay_out, refused,
+    Ticks, Timeline, TimelineId, What, lay_out, lay_out_main, refused,
 };
 use serde_json::{Value, json};
 
@@ -121,14 +121,18 @@ impl Session {
                     clip_list(arg(0))?
                 };
                 let strength = strength_of(arg(1))?;
+                // The pieces that come out of the cuts are new ids: the ones that were not there before.
+                let before: Vec<ClipId> = self.timeline(tid)?.main.iter().map(|c| c.id).collect();
                 let made = self.apply(Command::ShortenPauses {
                     timeline: tid,
                     clips,
                     strength,
                 })?;
+                let mut notes = made.notes.clone();
+                notes.extend(self.keep_alternating(tid, &before)?);
                 // What the rule says it did (how many, how long, what it kept) goes to Claude with the answer.
                 Ok(
-                    json!({ "notes": made.notes, "new_clips": made.clips.iter().map(|c| format!("c{}", c.0)).collect::<Vec<_>>() }),
+                    json!({ "notes": notes, "new_clips": made.clips.iter().map(|c| format!("c{}", c.0)).collect::<Vec<_>>() }),
                 )
             }
             "bring_back" => {
@@ -153,11 +157,11 @@ impl Session {
                 let made = self.apply(Command::Freeze { clip, at, length })?;
                 Ok(json!({ "freeze": made.clips.first().map(|c| format!("c{}", c.0)) }))
             }
-            "speed" => self.change_clips(
-                arg(0),
-                |c, v| c.speed_percent = Some(percent(v, true)),
-                arg(1),
-            ),
+            "speed" => {
+                // Refused here: the edit would otherwise quietly use 25% and grow four times.
+                let speed = speed_percent(arg(1))?;
+                self.change_clips(arg(0), |c, _| c.speed_percent = Some(speed), arg(1))
+            }
             "volume" => self.change_clips(
                 arg(0),
                 |c, v| c.volume = Some(percent(v, false).min(200) as u16),
@@ -186,6 +190,14 @@ impl Session {
             "place" => self.place(tid, media_id(arg(0))?, arg(1)),
             "captions" | "settings" => {
                 self.change_timeline(tid, arg(0))?;
+                let t = self.timeline(tid)?;
+                let covered = t.items.iter().any(|i| matches!(i.what, What::Cover { .. }));
+                // The detector of burnt-in captions can miss them, so say it once when ours are put on.
+                if method == "captions" && t.captions.on && !covered {
+                    return Ok(json!(
+                        "ok. Many streams print their own captions near the bottom, and ours would be drawn over them. Look at a frame with look(). If they are there, hide them with t.cover({at:0, for:<length of the edit>, box:[0,0.72,1,1]}) first."
+                    ));
+                }
                 Ok(json!("ok"))
             }
             "hide_words" => self.hide_words(tid, arg(0), arg(1)),
@@ -286,7 +298,8 @@ impl Session {
         after: Option<Frames>,
     ) -> Res<Spot> {
         let t = self.timeline(tid)?;
-        let layout = lay_out(&t);
+        // Only the footage matters here, and laying out every label each time made long scripts slow.
+        let layout = lay_out_main(&t);
         let by_time = |frame: Frames| -> Res<Spot> {
             let (clip, at) = layout.footage_at(&t, frame).ok_or_else(|| {
                 refused(
@@ -471,9 +484,51 @@ impl Session {
             .items
             .first()
             .ok_or_else(|| refused("not_made", "It was not added."))?;
+        self.stop_at_the_end(tid, id)?;
         let t = self.timeline(tid)?;
         self.seconds_changed += t.item(id).map_or(0.0, |i| item_seconds(&t, i));
         Ok(id)
+    }
+
+    /// A picture, label or cover that runs past the last clip would make the edit longer with nothing in it.
+    /// It is cut at the end of the footage, and Claude is told.
+    fn stop_at_the_end(&mut self, tid: TimelineId, id: ItemId) -> Res<()> {
+        let t = self.timeline(tid)?;
+        // Laying out the edit costs time, and a label of a few seconds that sticks out a little is for
+        // t.check() to say. A long cover or picture is the one that makes the edit much longer.
+        let long = t.items.last().is_some_and(|i| {
+            i.id == id
+                && match i.end {
+                    End::After(n) => n.seconds(t.rate) >= LONG_ITEM,
+                    End::At(_) => true,
+                }
+        });
+        if !long {
+            return Ok(());
+        }
+        let layout = lay_out(&t);
+        let Some(placed) = layout.items.iter().find(|p| p.id == id) else {
+            return Ok(());
+        };
+        let Some(item) = t.item(id) else {
+            return Ok(());
+        };
+        if layout.main_length == Frames::ZERO
+            || placed.to <= layout.main_length
+            || placed.from >= layout.main_length
+            || item.lane == LaneKind::Music
+        {
+            return Ok(());
+        }
+        let over = (placed.to - layout.main_length).seconds(t.rate);
+        let mut shorter = item.clone();
+        shorter.end = End::After((layout.main_length - placed.from).max(Frames(1)));
+        self.apply(Command::ChangeItem { item: shorter })?;
+        self.log.push(format!(
+            "i{} would have run {over:.1}s past the end of the video, so it stops with the video.",
+            id.0
+        ));
+        Ok(())
     }
 
     // ---- Moments on Main ----
@@ -515,6 +570,27 @@ impl Session {
             .first()
             .ok_or_else(|| refused("not_made", "Nothing was added."))?;
         let mut warn = self.start_end_warnings(m, span)?;
+        if let Some(speech) = self.speech(m) {
+            let (start_loud, end_loud) = loud_edges(&speech, span);
+            if start_loud {
+                warn.push(format!(
+                    "opens at {} where the sound is going on, with no pause: the end of the line before may be heard. Check with words(m, ...), or start at a pause.",
+                    clock(span.from)
+                ));
+            }
+            if end_loud {
+                warn.push(format!(
+                    "ends at {} where the sound is going on, with no pause: a word or the next line may be cut. Check with words(m, ...), or end at a pause.",
+                    clock(span.to)
+                ));
+            }
+        }
+        if self.is_missing(m) {
+            warn.push(format!(
+                "{} is MISSING or changed since it was added: this clip cannot be shown or exported until the person finds the file again in the editor.",
+                media.name
+            ));
+        }
         // Leave out words.
         for what in o
             .get("leave_out")
@@ -1062,6 +1138,77 @@ impl Session {
         Ok(out)
     }
 
+    /// The pieces that shortening pauses made have the framing of the clip they came from, so two of them
+    /// meet with the same framing: a jump cut. If the edit alternates its framing, they alternate too.
+    fn keep_alternating(&mut self, tid: TimelineId, before: &[ClipId]) -> Res<Vec<String>> {
+        let t = self.timeline(tid)?;
+        let Some(zoomed) = t
+            .main
+            .iter()
+            .filter(|c| c.is_live())
+            .map(|c| c.framing)
+            .find(|f| *f != Framing::default())
+        else {
+            return Ok(Vec::new());
+        };
+        let layout = lay_out(&t);
+        let mut last = Framing::default();
+        let mut changes: Vec<(ClipId, Framing)> = Vec::new();
+        for (n, placed) in layout.clips.iter().enumerate() {
+            let clip = &t.main[placed.index];
+            let mut framing = clip.framing;
+            if n > 0
+                && !before.contains(&clip.id)
+                && !runs_on(&t.main[layout.clips[n - 1].index], clip, t.rate)
+                && framing == last
+            {
+                // The other framing, unless the clip after is an old one that already has it. With only two
+                // framings a run of new pieces between two old ones can come out wrong, so there is a third.
+                let other = if framing == Framing::default() {
+                    zoomed
+                } else {
+                    Framing::default()
+                };
+                let third = Framing {
+                    scale: zoomed.scale + 0.1,
+                    ..zoomed
+                };
+                let next_old = layout
+                    .clips
+                    .get(n + 1)
+                    .map(|p| &t.main[p.index])
+                    .filter(|c| before.contains(&c.id))
+                    .map(|c| c.framing);
+                let fits = |f: &Framing| *f != last && next_old != Some(*f);
+                if let Some(found) = [other, Framing::default(), zoomed, third]
+                    .into_iter()
+                    .find(fits)
+                {
+                    framing = found;
+                    changes.push((clip.id, framing));
+                }
+            }
+            last = framing;
+        }
+        for (clip, framing) in &changes {
+            self.apply(Command::ChangeClips {
+                clips: vec![*clip],
+                to: ClipChange {
+                    framing: Some(*framing),
+                    ..ClipChange::default()
+                },
+            })?;
+        }
+        Ok(if changes.is_empty() {
+            Vec::new()
+        } else {
+            vec![format!(
+                "{} new pieces got the other framing so that cuts between pieces of one shot are not jump cuts.",
+                changes.len()
+            )]
+        })
+    }
+
     /// Zoom that is too much for the footage, counting the clip's own framing and the zoom items together.
     fn soft_warnings(&self, tid: TimelineId) -> Res<Vec<String>> {
         let t = self.timeline(tid)?;
@@ -1198,11 +1345,23 @@ impl Session {
         if text.is_empty() {
             return Err(bad("t.text(\"words on screen\", {at, for})."));
         }
+        if text.chars().count() > LONGEST_TEXT {
+            return Err(bad(format!(
+                "t.text: {} characters is too long for words on screen (at most {LONGEST_TEXT}). Use t.captions for speech.",
+                text.chars().count()
+            )));
+        }
         // A label must stay long enough to be read.
         let read = (text.split_whitespace().count() as f64 * 0.4 + 0.8).max(1.5);
         let (spot, end) = self.timing(tid, o, read)?;
         let mut look = TextLook::default();
-        look.size = seconds(o, "size").unwrap_or(f64::from(look.size)) as f32;
+        let size = seconds(o, "size").unwrap_or(f64::from(look.size));
+        if !(0.01..=TALLEST_TEXT).contains(&size) {
+            return Err(bad(format!(
+                "t.text: size {size} is a part of the frame's height, from 0.01 to {TALLEST_TEXT} (0.06 is a normal line)."
+            )));
+        }
+        look.size = size as f32;
         if let Some(c) = o.get("colour").or(o.get("color")) {
             let c = c.as_str().unwrap_or("");
             check_colour("colour", c)?;
@@ -1226,6 +1385,8 @@ impl Session {
             enter: motion(o, "enter", &t)?,
             leave: motion(o, "leave", &t)?,
         };
+        // Let go of our copy first: while it is held, the change below must copy the whole edit.
+        drop(t);
         let id = self.put_item(tid, LaneKind::Text, what, spot.anchor(), end)?;
         let mut out = json!({ "item": format!("i{}", id.0) });
         if seconds(o, "for").is_some_and(|s| s < 1.5) {
@@ -1525,6 +1686,74 @@ impl Session {
         ))
     }
 
+    /// Cuts made in the middle of sound, which the words cannot show. One line, with every clip.
+    fn sound_edge_warnings(&self, t: &Timeline, layout: &Layout) -> Option<String> {
+        let (mut opens, mut ends) = (Vec::new(), Vec::new());
+        for (n, placed) in layout.clips.iter().enumerate() {
+            let clip = &t.main[placed.index];
+            let Source::Media(m) = clip.source else {
+                continue;
+            };
+            let Some(speech) = self.speech(m) else {
+                continue;
+            };
+            let (start, end) = loud_edges(
+                &speech,
+                Span {
+                    from: clip.start,
+                    to: clip.end(t.rate),
+                },
+            );
+            let continues_before =
+                n > 0 && runs_on(&t.main[layout.clips[n - 1].index], clip, t.rate);
+            let continues_after = layout
+                .clips
+                .get(n + 1)
+                .is_some_and(|next| runs_on(clip, &t.main[next.index], t.rate));
+            if start && !continues_before {
+                opens.push(format!("c{}", clip.id.0));
+            }
+            if end && !continues_after {
+                ends.push(format!("c{}", clip.id.0));
+            }
+        }
+        if opens.is_empty() && ends.is_empty() {
+            return None;
+        }
+        let mut say = Vec::new();
+        if !opens.is_empty() {
+            say.push(format!("{} open", opens.join(",")));
+        }
+        if !ends.is_empty() {
+            say.push(format!("{} end", ends.join(",")));
+        }
+        Some(format!(
+            "{} in the middle of sound, with no pause to cut in: the end of the line before or the start of the next one may be heard, and the words may be a little off the sound. Fix: t.trim(clip, {{start}} or {{end}}) to a pause (find the pause with words(m, from, to)), or t.fade(clip, {{in:0.15}}).",
+            say.join("; ")
+        ))
+    }
+
+    /// Clips of a file that is gone or changed: they cannot be shown or exported.
+    fn missing_files_warning(&self, t: &Timeline) -> Option<String> {
+        let mut names: Vec<String> = Vec::new();
+        for clip in t.main.iter().filter(|c| c.is_live()) {
+            let Some(m) = clip.media() else { continue };
+            if self.is_missing(m)
+                && let Ok(media) = self.media(m)
+                && !names.contains(&media.name)
+            {
+                names.push(media.name.clone());
+            }
+        }
+        if names.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{} MISSING or changed since it was added: its clips cannot be shown or exported. Fix: ask the person to find the file again in the editor.",
+            names.join(", ")
+        ))
+    }
+
     /// The small check: how long it is, what will be heard, and the few warnings that matter.
     fn check(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
@@ -1600,7 +1829,23 @@ impl Session {
                 hint_for(kind)
             ));
         }
+        warnings.extend(self.missing_files_warning(&t));
+        warnings.extend(self.sound_edge_warnings(&t, &layout));
         warnings.extend(self.ending_warning(&t, &layout));
+        // Something placed past the last clip makes the edit longer, with nothing to see or hear in the end.
+        if layout.main_length > Frames::ZERO && layout.length > layout.main_length + Frames(1) {
+            let late: Vec<String> = layout
+                .items
+                .iter()
+                .filter(|p| p.to > layout.main_length + Frames(1))
+                .map(|p| format!("i{}", p.id.0))
+                .collect();
+            warnings.push(format!(
+                "The edit is {:.1}s longer than its video: {} run past the last clip, so the end is empty. Fix: t.trim or t.remove them, or t.add more.",
+                (layout.length - layout.main_length).seconds(rate),
+                late.join(",")
+            ));
+        }
         warnings.extend(self.burnt_in_captions(&t, &layout));
         warnings.truncate(12);
         // Only the start and the end of every long piece, so the answer stays small. {full:true} gives it all.
@@ -1642,6 +1887,47 @@ impl Session {
             "not_checked": "how it sounds and looks: use look() for pictures. How a line was delivered cannot be known from words.",
         }))
     }
+}
+
+/// Does the sound go on across a cut? The words of a file can be off by a second or more, but the
+/// loudness is the sound itself: a cut with loud sound on both sides of it opens on the end of the
+/// previous line, or ends before a word is finished. Returns what is wrong with the start and the end.
+fn loud_edges(speech: &editor_core::Speech, span: Span) -> (bool, bool) {
+    let bin = |t: Ticks| (t.0.max(0) * 100 / editor_core::time::TICKS_PER_SECOND) as usize;
+    let (a, b) = (bin(span.from), bin(span.to));
+    let level = |from: usize, to: usize| -> u32 {
+        let part = speech
+            .loudness
+            .get(from.min(speech.loudness.len())..to.min(speech.loudness.len()))
+            .unwrap_or_default();
+        if part.is_empty() {
+            return 0;
+        }
+        part.iter().map(|l| u32::from(*l)).sum::<u32>() / part.len() as u32
+    };
+    let body = speech
+        .loudness
+        .get(a.min(speech.loudness.len())..b.min(speech.loudness.len()))
+        .unwrap_or_default();
+    if body.len() < 100 {
+        return (false, false);
+    }
+    let mut sorted: Vec<u32> = body.iter().map(|l| u32::from(*l)).collect();
+    sorted.sort_unstable();
+    let loud = sorted[sorted.len() * 3 / 4];
+    // A stream often has game sound or music under the talk all the time. Measured from that floor, a
+    // pause is quiet even when it is not silent: otherwise every cut of such a stream is warned about.
+    // (On the 2.5 hour test stream the talk is about 75 and the pauses about 60, of 100.)
+    let floor = sorted[sorted.len() / 10];
+    if loud < 20 {
+        return (false, false);
+    }
+    // Sound counts as going on when it is more than 60% of the way from the floor to the loud parts of
+    // the piece, for 80 ms each side. A piece that is equally loud all through is loud at its edges too.
+    let on = |l: u32| l >= floor && (l - floor) * 10 >= (loud - floor) * 6;
+    let start = on(level(a.saturating_sub(8), a)) && on(level(a, a + 8));
+    let end = on(level(b.saturating_sub(8), b)) && on(level(b, b + 8));
+    (start, end)
 }
 
 /// Whisper often stretches the last word of a sentence over the pause after it, so the end of the word
@@ -1739,6 +2025,25 @@ fn percent(v: &Value, speed: bool) -> u32 {
         n as u32
     }
 }
+
+/// A speed as 0.5 (half), 2 (double) or 150 (percent). The editor plays from 25% to 400%.
+fn speed_percent(v: &Value) -> Res<u32> {
+    let n = v.as_f64().unwrap_or(100.0);
+    let percent = if n <= 4.0 { n * 100.0 } else { n };
+    if !(25.0..=400.0).contains(&percent) {
+        return Err(bad(format!(
+            "t.speed: {n} is outside the speeds the editor has. Use 0.25 to 4 (0.5 is half speed, 2 is double), or 25 to 400 percent."
+        )));
+    }
+    Ok(percent.round() as u32)
+}
+
+/// An item that lasts this many seconds is cut at the end of the video when it runs past it.
+const LONG_ITEM: f64 = 10.0;
+/// Words that fit a title or a label. A caption of a million characters cannot be drawn.
+const LONGEST_TEXT: usize = 300;
+/// The tallest line of text, as a part of the frame's height.
+const TALLEST_TEXT: f64 = 0.5;
 
 fn item_seconds(t: &Timeline, item: &Item) -> f64 {
     match item.end {

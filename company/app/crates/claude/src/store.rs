@@ -94,6 +94,17 @@ pub fn recent_exports(folder: &Path) -> Vec<u64> {
         .collect()
 }
 
+/// The changes Claude saved in the last hour, from the receipts, so that restarting does not reset the limit.
+pub fn recent_changes(folder: &Path) -> Vec<(u64, usize)> {
+    let text = std::fs::read_to_string(folder.join(RECEIPTS)).unwrap_or_default();
+    let hour_ago = editor_desk::seconds_now().saturating_sub(3600);
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Receipt>(l).ok())
+        .filter(|r| r.time >= hour_ago && r.outcome == crate::receipt::Outcome::Changed)
+        .map(|r| (r.time, r.commands.len()))
+        .collect()
+}
+
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }

@@ -79,6 +79,8 @@ pub struct State {
     pub dirs: HashMap<MediaId, (String, PathBuf)>,
     pub delays: HashMap<MediaId, f64>,
     pub words_running: Option<MediaId>,
+    /// Seconds of speech Whisper wrote down for each second it worked, in the last part.
+    pub words_speed: Option<f64>,
     pub words_failed: HashMap<MediaId, String>,
     pub exports: VecDeque<ExportJob>,
     pub export_jobs: Vec<Job>,

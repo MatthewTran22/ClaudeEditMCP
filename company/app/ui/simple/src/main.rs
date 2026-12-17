@@ -35,6 +35,7 @@ fn App() -> impl IntoView {
         <div class="simple">
             <Waiting/>
             <Top/>
+            <Notice/>
             <div class="column">
                 <ClaudePart/>
                 <MediaPart/>
@@ -44,7 +45,6 @@ fn App() -> impl IntoView {
                 <FinishedPart/>
             </div>
             <Asking/>
-            <Notice/>
         </div>
     }
 }
@@ -72,7 +72,10 @@ fn keys(e: Editor, k: &web_sys::KeyboardEvent) {
 
 /// A question for the person: the sentence, and the request to send again with `even_mine` set.
 #[derive(Clone, Copy)]
-struct Question(RwSignal<Option<(String, Request)>>);
+struct Question(RwSignal<Option<Asked>>);
+
+/// The sentence, the words of the yes button, and the request to send again once the person says yes.
+type Asked = (String, &'static str, Request);
 
 /// Takes things back. When that would also take back the person's own changes, ask before doing it.
 fn take_back(e: Editor, request: Request) {
@@ -80,23 +83,14 @@ fn take_back(e: Editor, request: Request) {
     spawn_local(async move {
         match ask(request.clone()).await {
             Ok(_) => question.set(None),
-            Err(problem) if problem.code == "has_your_changes" => {
-                question.set(Some((problem.message, with_mine(request))))
-            }
-            Err(problem) => e.report(&problem.message),
+            Err(problem) => match say::confirm_label(&problem.code) {
+                Some(label) => {
+                    question.set(Some((problem.message, label, say::confirmed(request))))
+                }
+                None => e.report(&problem.message),
+            },
         }
     });
-}
-
-fn with_mine(request: Request) -> Request {
-    match request {
-        Request::UndoAllByClaude { .. } => Request::UndoAllByClaude { even_mine: true },
-        Request::BeforeConnection { connection, .. } => Request::BeforeConnection {
-            connection,
-            even_mine: true,
-        },
-        other => other,
-    }
 }
 
 #[component]
@@ -104,10 +98,10 @@ fn Asking() -> impl IntoView {
     let e = editor();
     let question = expect_context::<Question>().0;
     view! {
-        {move || question.get().map(|(text, again)| view! {
+        {move || question.get().map(|(text, label, again)| view! {
             <div class="notice asking">
                 <span>{text}</span>
-                <button class="b box" on:click=move |_| { question.set(None); take_back(e, again.clone()) }>"Take mine back too"</button>
+                <button class="b box" on:click=move |_| { question.set(None); take_back(e, again.clone()) }>{label}</button>
                 <button class="b box" on:click=move |_| question.set(None)>"Cancel"</button>
             </div>
         })}
@@ -168,14 +162,11 @@ fn since(seconds: u64) -> String {
 #[component]
 fn Allowed(connection: Connection) -> impl IntoView {
     let e = editor();
-    let (remove, back) = (connection.id.clone(), connection.id.clone());
+    let remove = connection.id.clone();
     view! {
         <div class="row allowed">
             <span class="name">{connection.name.clone()}</span>
             <span class="dim num">{since(connection.since)}</span>
-            <button class="b box" title="Undo everything this Claude changed since it connected" on:click=move |_| take_back(e, Request::BeforeConnection { connection: back.clone(), even_mine: false })>
-                <Picture icon=Icon::BringBack/>"Undo its work"
-            </button>
             <button class="b box" title="Cut this Claude off. It has to ask again to come back." on:click=move |_| e.send(Request::Assistant(AssistantOrder::Remove { connection: remove.clone() }))>"Disconnect"</button>
         </div>
     }
@@ -212,7 +203,24 @@ fn Top() -> impl IntoView {
     }
 }
 
-/// Ends Claude's script, and the export it started, if one is running.
+/// Puts text on the clipboard. Asked of the page by name, because web-sys keeps this call behind a flag.
+fn copy_text(text: &str) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let write = js_sys::Reflect::get(&window, &"navigator".into())
+        .and_then(|navigator| js_sys::Reflect::get(&navigator, &"clipboard".into()))
+        .and_then(|clipboard| {
+            let function = js_sys::Reflect::get(&clipboard, &"writeText".into())?;
+            let function: js_sys::Function = function.into();
+            function.call1(&clipboard, &text.into())
+        });
+    // A page that may not use the clipboard just does nothing: the address can still be selected by hand.
+    drop(write);
+}
+
+/// Ends Claude's script, and the export it started, if one is running. Stop leaves Claude paused until the
+/// person presses Continue, as SPEC 6.6 says: Stop and Pause do the same thing.
 fn stop_claude(e: Editor) {
     e.send(Request::Assistant(AssistantOrder::Stop));
     for job in e.jobs.get_untracked() {
@@ -246,7 +254,8 @@ fn ClaudePart() -> impl IntoView {
                             AssistantState::Failed => "dot bad",
                         };
                         let line = say::claude_line(&status.state, export.as_ref());
-                        let allowed: Vec<Connection> = status.connections.iter().filter(|c| c.allowed).cloned().collect();
+                        // A connection that is listed while Claude is not connected is old news: do not offer to cut it off.
+                        let allowed: Vec<Connection> = if status.state == AssistantState::NotConnected { Vec::new() } else { status.connections.iter().filter(|c| c.allowed).cloned().collect() };
                         let paused = status.state == AssistantState::Paused;
                         // Stop also ends an export that Claude started, which is not part of its script.
                         let working = matches!(status.state, AssistantState::Working { .. }) || export.is_some();
@@ -254,8 +263,8 @@ fn ClaudePart() -> impl IntoView {
                             <div class="claude">
                                 <i class=dot></i>
                                 <span class="grow" style="flex:1">{line}</span>
-                                <button class="b box" title="End what Claude is doing now. Nothing it has not finished is kept." disabled=!working on:click=move |_| stop_claude(e)><Picture icon=Icon::Close/>"Stop"</button>
-                                <button class="b box" title=if paused { "Let Claude change things again" } else { "Claude can look, but not change anything, until you press Continue" } on:click=move |_| e.send(Request::Assistant(if paused { AssistantOrder::Continue } else { AssistantOrder::Pause }))>
+                                <button class="b box" title="End what Claude is doing now. Nothing it has not finished is kept. Claude then waits until you press Continue." disabled=!working on:click=move |_| stop_claude(e)><Picture icon=Icon::Close/>"Stop"</button>
+                                <button class="b box" title=if paused { "Let Claude change things again" } else { "Hold Claude: it can look, but not change anything, until you press Continue. Stop also ends what it is doing now." } on:click=move |_| e.send(Request::Assistant(if paused { AssistantOrder::Continue } else { AssistantOrder::Pause }))>
                                     {if paused { "Continue" } else { "Pause" }}
                                 </button>
                             </div>
@@ -265,7 +274,10 @@ fn ClaudePart() -> impl IntoView {
                                 </div>
                             })}
                             {status.result.map(|r| view! { <p class="quiet">"Last job: " {r}</p> })}
-                            <p class="dim address" title="Add this address as a connector in Claude">"Connector address: " <code>{status.address}</code></p>
+                            <p class="dim address" title="Add this address as a connector in Claude">
+                                "Connector address: " <code>{status.address.clone()}</code>
+                                <button class="b box" title="Copy the address, then paste it into Claude" on:click=move |_| copy_text(&status.address)><Picture icon=Icon::Copy/>"Copy"</button>
+                            </p>
                         }
                             .into_any()
                     }
@@ -354,7 +366,11 @@ fn MediaPart() -> impl IntoView {
                                         if playing.0.get_untracked() == Some(id) {
                                             playing.0.set(None);
                                         }
-                                        e.edit("take out a file", vec![Command::RemoveMedia { media: id, with_clips: false }]);
+                                        // Asks again by a question next to the list when the file is in use.
+                                        take_back(e, Request::Edit {
+                                            title: "take out a file".into(),
+                                            commands: vec![Command::RemoveMedia { media: id, with_clips: false }],
+                                        });
                                     }>"Take out"</button>
                                 </div>
                             }
@@ -446,8 +462,8 @@ fn ChangesPart() -> impl IntoView {
             <section class="changes">
                 <h2>
                     <span class="grow">"What Claude changed"</span>
-                    <button class="b box" title="Accept everything as it is now. Nothing is changed." on:click=move |_| e.send(Request::KeepAll)><Picture icon=Icon::Check/>"Keep all"</button>
-                    <button class="b box" title="Undo everything Claude changed" on:click=move |_| take_back(e, Request::UndoAllByClaude { even_mine: false })><Picture icon=Icon::BringBack/>"Undo all of it"</button>
+                    <button class="b box" title="Accept everything Claude changed as it is now. Nothing is changed." on:click=move |_| e.send(Request::KeepAll)><Picture icon=Icon::Check/>"Keep all changes"</button>
+                    <button class="b box" title="Undo everything Claude changed" on:click=move |_| take_back(e, Request::UndoAllByClaude { even_mine: false })><Picture icon=Icon::BringBack/>"Undo all Claude's changes"</button>
                 </h2>
                 <div class="body">
                     <div class="rows">
@@ -464,7 +480,7 @@ fn ChangesPart() -> impl IntoView {
                                             {(!row.words.is_empty()).then(|| view! { <span class="sub dim">"\u{201c}" {row.words.clone()} "\u{201d}"</span> })}
                                             {row.also.clone().map(|also| view! { <span class="sub dim">{also}</span> })}
                                         </span>
-                                        {row.warning.clone().map(|w| view! { <span class="flag" title=w><Picture icon=Icon::Warning/></span> })}
+                                        {row.warning.clone().map(|w| view! { <span class="flag" title=w>"Check this"</span> })}
                                         <button class="b box" on:click=move |_| e.send(if undone { Request::RedoChange { row: id } } else { Request::UndoChange { row: id } })>
                                             <Picture icon=Icon::BringBack/>{button}
                                         </button>
@@ -537,7 +553,7 @@ fn FinishedPart() -> impl IntoView {
             <div class="body">
                 <For each=running key=|j| (j.id, j.percent) let(job)>
                     <div class="row exporting">
-                        <span class="name">{format!("Exporting {}", job.title)}</span>
+                        <span class="name">{format!("Exporting {}", say::export_name(&job.title))}</span>
                         <span class="bar"><i style=format!("width:{}%", job.percent)></i></span>
                         <span class="dim num">{format!("{}%", job.percent)}</span>
                         <button class="b box" on:click=move |_| e.send(Request::CancelJob { job: job.id })>"Cancel"</button>

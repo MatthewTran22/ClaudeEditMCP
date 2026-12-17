@@ -341,8 +341,10 @@ fn admit_and_run(
         );
         let mut seen = lock(&claude.seen_step);
         if changed {
+            check_change_budget(claude, report.commands.len())?;
             match open.desk.commit(draft, &step_title, made.clone()) {
                 Ok(done) => {
+                    lock(&claude.changes).push((seconds_now(), report.commands.len()));
                     report.step = Some(done.step);
                     report.seconds_changed = seconds_changed;
                     text.push_str(&format!(
@@ -473,6 +475,30 @@ const LONGEST_VIDEO: f64 = 6.0 * 3600.0;
 /// Temporary sound files of an export, per second of video, with room to spare.
 const TEMP_BYTES_PER_SECOND: f64 = 600_000.0;
 
+/// Most changes Claude may save in one hour. One script is limited too, but a loop of scripts would fill the
+/// project and make every later call slow.
+pub const MOST_CHANGES_PER_HOUR: usize = 6000;
+
+/// Refuses a script whose changes would take the hour over the limit. Nothing has been committed yet.
+fn check_change_budget(claude: &Claude, new: usize) -> Result<(), Refused> {
+    let now = seconds_now();
+    let mut recent = lock(&claude.changes);
+    recent.retain(|(t, _)| *t + 3600 > now);
+    let used: usize = recent.iter().map(|(_, n)| n).sum();
+    if used + new > MOST_CHANGES_PER_HOUR {
+        let wait = recent
+            .first()
+            .map_or(0, |(t, _)| (*t + 3600).saturating_sub(now) / 60 + 1);
+        return Err(refused(
+            "too_many_changes_per_hour",
+            format!(
+                "{used} changes were saved in the last hour, and the limit is {MOST_CHANGES_PER_HOUR}. This script makes {new} more. Nothing was changed. Use fewer, larger changes (t.add with leave_out and pauses, one t.reframe for all clips), or wait about {wait} minutes."
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Videos per hour and the disk, before anything is made.
 fn check_limits(claude: &Claude, videos: usize, lengths: &[f64]) -> Result<(), Refused> {
     if let Some(long) = lengths.iter().copied().find(|l| *l > LONGEST_VIDEO) {
@@ -545,7 +571,10 @@ fn after_saved(
     if !shots.is_empty() {
         match open.media.sheet(&shots, 960) {
             Ok(jpeg) => pictures.push(jpeg),
-            Err(problem) => text.push_str(&format!("\npictures: {}", problem.message)),
+            Err(problem) => text.push_str(&format!(
+                "\npictures: {}",
+                crate::host::short(&problem.message)
+            )),
         }
     }
     for post in posts {
@@ -587,7 +616,7 @@ fn after_saved(
                         }
                         text.push_str(&format!(
                             "\nThe video \"{name}\" was not started: {}\nThe edit itself is saved.",
-                            problem.message
+                            crate::host::short(&problem.message)
                         ));
                     }
                 }
@@ -629,7 +658,7 @@ fn follow_job(
         }
         Some(JobState::Failed { message }) => {
             tell(false);
-            format!("\nj{} failed: {message}", job.0)
+            format!("\nj{} failed: {}", job.0, crate::host::short(&message))
         }
         Some(JobState::Cancelled) => {
             tell(false);
@@ -671,7 +700,7 @@ pub fn search_as(claude: &Claude, who: &Who, query: &str) -> Result<String, Refu
 }
 
 /// Claude is told the name of a finished video, never where it is kept.
-fn file_name(file: Option<String>) -> String {
+pub(crate) fn file_name(file: Option<String>) -> String {
     let file = file.unwrap_or_default();
     std::path::Path::new(&file)
         .file_name()

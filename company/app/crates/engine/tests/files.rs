@@ -232,3 +232,35 @@ fn rejected_files_are_all_named_and_a_second_drop_is_said_to_be_a_copy() {
             .any(|n| n.contains("pic.png") && n.contains("already"))
     );
 }
+
+/// The window shows the notes that come with the announced change, not the ones in the reply to the page
+/// that asked. A second copy of a picture must be said to be one in the announcement.
+#[test]
+fn the_note_about_a_second_copy_is_in_the_announced_change() {
+    let root = fresh("twin-event");
+    let engine = start(&root.join("home"), None);
+    let (first, second) = (root.join("pic.png"), root.join("again.png"));
+    picture(&first, "blue");
+    std::fs::copy(&first, &second).unwrap();
+    let add = |path: &Path| {
+        engine
+            .answer(Request::Import {
+                paths: vec![path.to_string_lossy().to_string()],
+                to: ImportTo::List,
+            })
+            .unwrap();
+    };
+    add(&first);
+    let mut heard = engine.events().subscribe();
+    add(&second);
+    let mut notes = Vec::new();
+    while let Ok(event) = heard.try_recv() {
+        if let editor_messages::Event::Changed { notes: n, .. } = event {
+            notes.extend(n);
+        }
+    }
+    assert!(
+        notes.iter().any(|n| n.contains("already")),
+        "no note in the announcement: {notes:?}"
+    );
+}

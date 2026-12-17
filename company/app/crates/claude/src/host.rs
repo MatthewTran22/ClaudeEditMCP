@@ -424,8 +424,22 @@ impl Session {
         format!("m{} {} | {kind}{words}{missing}", m.id.0, m.name)
     }
 
+    /// Plain words for a file that is gone or changed, with no folder in them.
+    pub(crate) fn missing_message(&self, id: MediaId) -> Refused {
+        let name = self
+            .media(id)
+            .map_or_else(|_| format!("m{}", id.0), |m| m.name.clone());
+        refused(
+            "file_missing",
+            format!(
+                "{name} (m{}) is MISSING or changed since it was added. The person must find it again in the editor first.",
+                id.0
+            ),
+        )
+    }
+
     /// The file is gone, or is not the one that was added any more.
-    fn is_missing(&self, id: MediaId) -> bool {
+    pub(crate) fn is_missing(&self, id: MediaId) -> bool {
         self.engine
             .open()
             .media
@@ -621,7 +635,35 @@ impl Session {
         let jobs = self.open.media.jobs();
         let lines: Vec<String> = jobs
             .iter()
-            .map(|j| format!("j{} {} {}% {:?}", j.id.0, j.title, j.percent, j.state))
+            .map(|j| match &j.state {
+                editor_messages::JobState::Failed { message } => {
+                    format!(
+                        "j{} {} {}% Failed: {}",
+                        j.id.0,
+                        j.title,
+                        j.percent,
+                        short(message)
+                    )
+                }
+                // Plain words, and only the file's name: Claude is never told where it is kept.
+                editor_messages::JobState::Done { file, length } => format!(
+                    "j{} {} done: {} ({:.0}s)",
+                    j.id.0,
+                    j.title,
+                    crate::door::file_name(file.clone()),
+                    length.map_or(0.0, |l| l.seconds())
+                ),
+                editor_messages::JobState::Waiting => format!("j{} {} waiting", j.id.0, j.title),
+                editor_messages::JobState::Running => {
+                    format!("j{} {} {}%", j.id.0, j.title, j.percent)
+                }
+                editor_messages::JobState::Paused => {
+                    format!("j{} {} paused at {}%", j.id.0, j.title, j.percent)
+                }
+                editor_messages::JobState::Cancelled => {
+                    format!("j{} {} cancelled", j.id.0, j.title)
+                }
+            })
             .collect();
         if lines.is_empty() {
             json!("No jobs.")
@@ -640,6 +682,12 @@ impl Session {
             return Err(bad("look(m or t, [times]): between 1 and 12 moments."));
         }
         let id = what.as_str().unwrap_or("");
+        if id.starts_with('m') {
+            let media = media_id(what)?;
+            if self.is_missing(media) {
+                return Err(self.missing_message(media));
+            }
+        }
         for time in times {
             if id.starts_with('m') {
                 let media = media_id(what)?;
@@ -748,11 +796,49 @@ impl Session {
             .get("volume")
             .and_then(Value::as_u64)
             .map(|v| v.min(200) as u16);
-        if let Some(on) = opts.get("captions").and_then(Value::as_bool) {
-            change.captions = Some(editor_core::CaptionStyle {
-                on,
-                ..t.captions.clone()
-            });
+        // `timeline(name, {captions: true})` and `t.captions({on, look, words, place})` say the same thing.
+        let mut style = t.captions.clone();
+        let mut styled = false;
+        if let Some(on) = opts
+            .get("captions")
+            .or_else(|| opts.get("on"))
+            .and_then(Value::as_bool)
+        {
+            style.on = on;
+            styled = true;
+        }
+        if let Some(text) = opts.get("look").and_then(Value::as_str) {
+            style.look = match text {
+                "clean" => editor_core::CaptionLook::Clean,
+                "bold" => editor_core::CaptionLook::Bold,
+                "highlight" => editor_core::CaptionLook::HighlightWord,
+                other => {
+                    return Err(bad(format!(
+                        "captions look \"{other}\" does not exist: use clean, bold or highlight."
+                    )));
+                }
+            };
+            styled = true;
+        }
+        if let Some(n) = opts.get("words").and_then(Value::as_u64) {
+            style.words = n.clamp(1, 7) as u8;
+            styled = true;
+        }
+        if let Some(text) = opts.get("place").and_then(Value::as_str) {
+            style.place = match text {
+                "low" => editor_core::CaptionPlace::Low,
+                "middle" => editor_core::CaptionPlace::Middle,
+                "high" => editor_core::CaptionPlace::High,
+                other => {
+                    return Err(bad(format!(
+                        "captions place \"{other}\" does not exist: use low, middle or high."
+                    )));
+                }
+            };
+            styled = true;
+        }
+        if styled {
+            change.captions = Some(style);
         }
         if change != editor_core::TimelineChange::default() {
             self.apply(Command::ChangeTimeline {
@@ -781,7 +867,7 @@ pub fn timeline_line(t: &Timeline) -> String {
 
 /// A message may name a place on the disk, with the person's user name in it, and a folder may have
 /// spaces. So from the first path on, nothing is kept.
-fn without_paths(message: &str) -> String {
+pub(crate) fn without_paths(message: &str) -> String {
     let chars: Vec<char> = message.chars().collect();
     let slash = |c: char| c == '\\' || c == '/';
     let start = (0..chars.len()).find(|&i| {
@@ -801,6 +887,17 @@ fn without_paths(message: &str) -> String {
             chars[..i].iter().collect::<String>()
         ),
         None => message.to_string(),
+    }
+}
+
+/// What goes to Claude from a failure that someone else wrote: no place on the disk, and not a page long
+/// (a failed caption may carry the whole text it could not draw).
+pub(crate) fn short(message: &str) -> String {
+    let clean = without_paths(message);
+    if clean.chars().count() > 300 {
+        format!("{}...", clean.chars().take(300).collect::<String>())
+    } else {
+        clean
     }
 }
 

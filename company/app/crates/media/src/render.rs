@@ -297,10 +297,12 @@ impl Renderer {
         })?;
         let (fw, fh) = decode_size(&file.kind, self.width);
         let mut command = self.shared.tools.ffmpeg();
-        command
-            .args(["-ss", &format!("{:.4}", at.seconds())])
-            .arg("-i")
-            .arg(&file.path);
+        crate::tools::seek(
+            &mut command,
+            at.seconds(),
+            matches!(file.kind, MediaKind::Image { .. }),
+        );
+        command.arg("-i").arg(&file.path);
         command.args([
             "-frames:v",
             "1",
@@ -366,10 +368,12 @@ impl Decoder {
         // moment, so speed changes need nothing else.
         let rate_out = rate.frames as f64 / rate.seconds as f64 * 100.0 / f64::from(speed.max(1));
         let mut command = shared.tools.ffmpeg();
-        command
-            .args(["-ss", &format!("{:.4}", at.seconds())])
-            .arg("-i")
-            .arg(&file.path);
+        crate::tools::seek(
+            &mut command,
+            at.seconds(),
+            matches!(file.kind, MediaKind::Image { .. }),
+        );
+        command.arg("-i").arg(&file.path);
         command.args([
             "-an",
             "-vf",

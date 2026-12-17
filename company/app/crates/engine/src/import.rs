@@ -55,12 +55,17 @@ impl Engine {
         } else {
             format!("Add {} files", found.len())
         };
-        let mut made = open
+        // The notes go in before the change is announced: the window shows the ones in the announcement,
+        // and only the page that asked would see ones added to the reply afterwards.
+        let made = open
             .desk
-            .edit_with(&title, |draft| add_files(draft, &found, to))?
+            .edit_with(&title, |draft| {
+                let mut made = add_files(draft, &found, to)?;
+                made.notes.extend(problems.into_iter().map(|p| p.message));
+                made.notes.extend(twins);
+                Ok(made)
+            })?
             .made;
-        made.notes.extend(problems.into_iter().map(|p| p.message));
-        made.notes.extend(twins);
         open.media.new_files(&made.media);
         Ok(Reply::Made(made))
     }

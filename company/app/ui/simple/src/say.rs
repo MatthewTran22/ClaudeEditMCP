@@ -1,8 +1,11 @@
 //! The words and small decisions of the simple window, kept apart from the drawing so they can be tested.
 
-use editor_core::review::RowKind;
+use editor_core::Command;
+use editor_core::review::{REDO_ONE, RowKind, UNDO_ONE};
 use editor_core::{MediaId, MediaKind, Ticks};
-use editor_messages::{AssistantState, FinishedVideo, History, Job, JobKind, JobState, address};
+use editor_messages::{
+    AssistantState, FinishedVideo, History, Job, JobKind, JobState, Request, address,
+};
 
 /// `C:\a\b\..\..\c` becomes `C:\c`. Messages from the engine carry paths built with `..`.
 pub fn tidy_path(path: &str) -> String {
@@ -87,7 +90,12 @@ pub fn change_button(kind: RowKind, undone: bool) -> &'static str {
     }
 }
 
-/// The export that is running, if any: its title and percent.
+/// The engine titles an export job "Exporting Highlights". The window adds its own verb, so take that one off.
+pub fn export_name(title: &str) -> &str {
+    title.strip_prefix("Exporting ").unwrap_or(title)
+}
+
+/// The export that is running, if any: its name and percent.
 pub fn running_export(jobs: &[Job]) -> Option<(String, u8)> {
     jobs.iter()
         .find(|j| {
@@ -97,7 +105,7 @@ pub fn running_export(jobs: &[Job]) -> Option<(String, u8)> {
                     JobState::Waiting | JobState::Running | JobState::Paused
                 )
         })
-        .map(|j| (j.title.clone(), j.percent))
+        .map(|j| (export_name(&j.title).to_string(), j.percent))
 }
 
 /// What Claude is doing, in a line. A running export is called an export, whatever Claude says it does.
@@ -133,13 +141,59 @@ pub fn undo_hints(history: &History) -> (Option<String>, Option<String>) {
         .steps
         .iter()
         .rfind(|s| s.number <= history.now)
-        .map(|s| format!("Undo: {}", s.title));
+        .map(|s| format!("Undo: {}", step_words(&s.title)));
     let redo = history
         .steps
         .iter()
         .find(|s| s.number > history.now)
-        .map(|s| format!("Redo: {}", s.title));
+        .map(|s| format!("Redo: {}", step_words(&s.title)));
     (undo, redo)
+}
+
+/// A step that took one of Claude's changes back or put it back is titled with a fixed sentence that says
+/// nothing about which change. Say what the person did, in the words of the buttons they pressed.
+fn step_words(title: &str) -> &str {
+    if title == UNDO_ONE {
+        "your last Bring back or Take away"
+    } else if title == REDO_ONE {
+        "your last Put back or Cut again"
+    } else {
+        title
+    }
+}
+
+/// The button of a question the engine refused with this code: what the person may say yes to.
+pub fn confirm_label(code: &str) -> Option<&'static str> {
+    match code {
+        "has_your_changes" => Some("Take mine back too"),
+        "in_use" => Some("Remove it and the clips"),
+        _ => None,
+    }
+}
+
+/// The same request again, now with the yes that the refusal asked for.
+pub fn confirmed(request: Request) -> Request {
+    match request {
+        Request::UndoAllByClaude { .. } => Request::UndoAllByClaude { even_mine: true },
+        Request::BeforeConnection { connection, .. } => Request::BeforeConnection {
+            connection,
+            even_mine: true,
+        },
+        Request::Edit { title, commands } => Request::Edit {
+            title,
+            commands: commands
+                .into_iter()
+                .map(|c| match c {
+                    Command::RemoveMedia { media, .. } => Command::RemoveMedia {
+                        media,
+                        with_clips: true,
+                    },
+                    other => other,
+                })
+                .collect(),
+        },
+        other => other,
+    }
 }
 
 /// True while a finished export is not yet in the list of finished videos. The list is written by another
@@ -216,7 +270,7 @@ mod tests {
             kind: JobKind::Export {
                 timeline: editor_core::TimelineId(1),
             },
-            title: "Big one".into(),
+            title: "Exporting Big one".into(),
             percent: 40,
             seconds_left: None,
             state,
@@ -300,6 +354,57 @@ mod tests {
             "Exporting Big one, 40%"
         );
         assert_eq!(claude_line(&state, None), "Working: looking");
+    }
+
+    #[test]
+    fn the_word_exporting_is_said_once() {
+        assert_eq!(export_name("Exporting Test cut"), "Test cut");
+        assert_eq!(export_name("Test cut"), "Test cut");
+    }
+
+    #[test]
+    fn taking_a_change_back_has_a_hint_that_means_something() {
+        let step = |number, title: &str| HistoryStep {
+            number,
+            by: Author::Person,
+            title: title.into(),
+            time: 0,
+        };
+        let history = History {
+            steps: vec![step(1, UNDO_ONE)],
+            now: 1,
+            kept: 0,
+        };
+        let (undo, _) = undo_hints(&history);
+        assert_eq!(
+            undo.as_deref(),
+            Some("Undo: your last Bring back or Take away")
+        );
+    }
+
+    #[test]
+    fn a_question_has_a_yes_and_the_yes_is_in_the_request() {
+        assert_eq!(confirm_label("in_use"), Some("Remove it and the clips"));
+        assert_eq!(confirm_label("nope"), None);
+        let ask = Request::Edit {
+            title: "take out a file".into(),
+            commands: vec![Command::RemoveMedia {
+                media: MediaId(1),
+                with_clips: false,
+            }],
+        };
+        assert!(matches!(
+            confirmed(ask),
+            Request::Edit { commands, .. }
+                if matches!(commands[0], Command::RemoveMedia { with_clips: true, .. })
+        ));
+    }
+
+    #[test]
+    fn finished_videos_come_second_in_the_narrow_window() {
+        let css = include_str!("../simple.css");
+        assert!(css.contains(".simple .finished { order: 2; }"));
+        assert!(css.contains(".simple .media { order: 3; }"));
     }
 
     #[test]

@@ -62,6 +62,15 @@ impl Tools {
         self.whisper.join("models").join("turbo.bin")
     }
 
+    /// Whether Whisper has a graphics-card part beside it. Without one it runs on the processor alone,
+    /// which is more than a hundred times slower (measured: 33 s for each 30 s of speech, with 4 threads).
+    pub fn whisper_on_gpu(&self) -> bool {
+        let beside = self.whisper.join("whisper");
+        ["ggml-cuda.dll", "ggml-vulkan.dll"]
+            .iter()
+            .any(|name| beside.join(name).exists())
+    }
+
     /// Why Whisper cannot start, in words for a person, or None if it can.
     pub fn whisper_missing(&self) -> Option<String> {
         let model = self.whisper_model();
@@ -82,6 +91,14 @@ impl Tools {
 
     pub fn ffprobe(&self) -> Command {
         quiet(&self.ffprobe)
+    }
+}
+
+/// `-ss` for an input file. Left out for a picture and for the very start: ffmpeg finds no frame at all
+/// when it is told to seek in a JPEG, even to 0, so every JPEG failed to show or export.
+pub fn seek(command: &mut Command, at_seconds: f64, is_picture: bool) {
+    if !is_picture && at_seconds > 0.0005 {
+        command.arg("-ss").arg(format!("{at_seconds:.4}"));
     }
 }
 

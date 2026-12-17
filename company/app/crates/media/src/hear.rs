@@ -14,6 +14,8 @@ use crate::work::Shared;
 /// The first part is short, so the words under the playhead come quickly. The rest is in big parts.
 const FIRST_SECONDS: f64 = 60.0;
 const PART_SECONDS: f64 = 600.0;
+/// A part should take about this long to write down, so the percentage moves every minute or so.
+const PART_WORK_SECONDS: f64 = 60.0;
 /// Sound heard on each side of a part and then thrown away, so words at the edge are whole.
 const PAD: f64 = 2.0;
 
@@ -93,7 +95,8 @@ impl Shared {
             (_, Some((m, at))) if m == file.id => at.seconds(),
             _ => 0.0,
         };
-        let (from, to) = next_part(&heard, length, target)?;
+        let size = part_size(self.lock().words_speed, self.tools.whisper_on_gpu());
+        let (from, to) = next_part(&heard, length, target, size)?;
         Some((file.clone(), from, to))
     }
 
@@ -122,6 +125,7 @@ impl Shared {
         let prefix = temp_name(&dir.join("words").join("heard"));
         let mut command = std::process::Command::new(self.tools.whisper_cli());
         command.current_dir(&self.tools.whisper);
+        command.args(self.whisper_speed_args());
         command.arg("-m").arg(&model).args([
             "-dtw",
             "large.v3.turbo",
@@ -139,8 +143,13 @@ impl Shared {
         ]);
         command.arg("-of").arg(&prefix).arg("-f").arg(&wav);
         // No --vad: with it these times were off by seconds.
+        let started = std::time::Instant::now();
         let result = crate::tools::quiet_command(command)
             .and_then(|c| self.procs.run_ok(c).map_err(|e| e.message));
+        if result.is_ok() {
+            let speed = (pad_to - pad_from) / started.elapsed().as_secs_f64().max(0.1);
+            self.lock().words_speed = Some(speed);
+        }
         let _ = std::fs::remove_file(&wav);
         result?;
         let json_file = prefix.with_file_name(format!(
@@ -181,7 +190,13 @@ impl Shared {
             })
             .unwrap_or_default();
         let first_part = before.is_empty();
-        let finished = next_part(&[before, vec![(from, to)]].concat(), length, 0.0).is_none();
+        let finished = next_part(
+            &[before, vec![(from, to)]].concat(),
+            length,
+            0.0,
+            PART_SECONDS,
+        )
+        .is_none();
         let part = HeardPart {
             span: words::span_of(from, to),
             words: fixed.words,
@@ -192,6 +207,17 @@ impl Shared {
         self.desk
             .heard(media.id, part, first_part.then(|| ears.loudness.clone()));
         Ok(())
+    }
+
+    /// Without a graphics card Whisper has to use the processor only, and the defaults (4 threads, 5
+    /// candidates for each word) made a 10 minute part take over 14 minutes. Fewer candidates and more
+    /// threads make it several times faster, a little less careful.
+    fn whisper_speed_args(&self) -> Vec<String> {
+        if self.tools.whisper_on_gpu() {
+            return Vec::new();
+        }
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        cpu_args(cores)
     }
 
     /// Whether the words of a stretch are there.
@@ -220,9 +246,28 @@ fn covered(speech: &Speech, from: f64, to: f64) -> bool {
     at >= to - 0.05
 }
 
+/// Arguments that make Whisper faster on the processor alone. Half the cores are used, since the
+/// editor and ffmpeg need the rest.
+fn cpu_args(cores: usize) -> Vec<String> {
+    let threads = (cores / 2).clamp(4, 12);
+    ["-t", &threads.to_string(), "-bs", "1", "-bo", "1"]
+        .map(String::from)
+        .to_vec()
+}
+
+/// How long a part is: ten minutes with a graphics card; on the processor as much as takes about a
+/// minute to write down, from the speed of the last part, so the percentage keeps moving.
+fn part_size(speed: Option<f64>, gpu: bool) -> f64 {
+    match speed {
+        _ if gpu => PART_SECONDS,
+        Some(speed) => (speed * PART_WORK_SECONDS).clamp(30.0, PART_SECONDS),
+        None => 60.0,
+    }
+}
+
 /// The next stretch to listen to, given what is heard. From `target` on if that is not heard, else
-/// the nearest part not heard. None when all is heard.
-pub fn next_part(heard: &[(f64, f64)], length: f64, target: f64) -> Option<(f64, f64)> {
+/// the nearest part not heard. None when all is heard. `size` is the length of a part after the first.
+pub fn next_part(heard: &[(f64, f64)], length: f64, target: f64, size: f64) -> Option<(f64, f64)> {
     let mut spans: Vec<(f64, f64)> = heard.to_vec();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut gaps: Vec<(f64, f64)> = Vec::new();
@@ -239,7 +284,7 @@ pub fn next_part(heard: &[(f64, f64)], length: f64, target: f64) -> Option<(f64,
     let size = if heard.is_empty() {
         FIRST_SECONDS
     } else {
-        PART_SECONDS
+        size
     };
     let target = target.clamp(0.0, length);
     // The gap that holds the target; else the first gap after it; else the first of all.
@@ -265,21 +310,50 @@ mod tests {
 
     #[test]
     fn first_a_minute_at_the_playhead_then_ten_minutes() {
-        let first = next_part(&[], 9000.0, 3600.0);
+        let first = next_part(&[], 9000.0, 3600.0, PART_SECONDS);
         assert_eq!(first, Some((3600.0, 3660.0)));
-        let second = next_part(&[(3600.0, 3660.0)], 9000.0, 3660.0);
+        let second = next_part(&[(3600.0, 3660.0)], 9000.0, 3660.0, PART_SECONDS);
         assert_eq!(second, Some((3660.0, 4260.0)));
     }
 
     #[test]
     fn goes_back_to_the_start_when_the_end_is_heard() {
-        let part = next_part(&[(100.0, 200.0)], 200.0, 150.0);
+        let part = next_part(&[(100.0, 200.0)], 200.0, 150.0, PART_SECONDS);
         assert_eq!(part, Some((0.0, 100.0)));
-        assert_eq!(next_part(&[(0.0, 200.0)], 200.0, 0.0), None);
+        assert_eq!(next_part(&[(0.0, 200.0)], 200.0, 0.0, PART_SECONDS), None);
     }
 
     #[test]
     fn no_sliver_is_left() {
-        assert_eq!(next_part(&[(0.0, 10.0)], 612.0, 10.0), Some((10.0, 612.0)));
+        assert_eq!(
+            next_part(&[(0.0, 10.0)], 612.0, 10.0, PART_SECONDS),
+            Some((10.0, 612.0))
+        );
+    }
+
+    #[test]
+    fn without_a_graphics_card_parts_are_short_and_the_search_is_narrow() {
+        // Measured here: 10 minutes took over 14 minutes with the defaults and showed 0% all the time.
+        assert_eq!(part_size(None, false), 60.0);
+        assert_eq!(part_size(Some(0.5), false), 30.0);
+        assert_eq!(part_size(Some(2.0), false), 120.0);
+        assert_eq!(part_size(Some(500.0), false), PART_SECONDS);
+        assert_eq!(part_size(Some(0.5), true), PART_SECONDS);
+        let args = cpu_args(20);
+        assert!(args.windows(2).any(|w| w == ["-bs", "1"]));
+        assert!(args.windows(2).any(|w| w == ["-t", "10"]));
+        assert_eq!(cpu_args(2)[1], "4");
+    }
+
+    #[test]
+    fn short_parts_follow_each_other_to_the_end() {
+        let mut heard = vec![(0.0, 60.0)];
+        let mut steps = 0;
+        while let Some((from, to)) = next_part(&heard, 600.0, 0.0, 120.0) {
+            assert!(to - from <= 125.0);
+            heard.push((from, to));
+            steps += 1;
+        }
+        assert_eq!(steps, 5);
     }
 }

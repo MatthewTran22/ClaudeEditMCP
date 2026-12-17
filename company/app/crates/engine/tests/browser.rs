@@ -185,8 +185,14 @@ struct Waiting {
 impl Assistant for Waiting {
     fn status(&self) -> AssistantStatus {
         let connection = self.connection.lock().unwrap().clone();
+        // As the real one: connected once a script has run. The window lists connections only then.
+        let state = if *self.script_ran.lock().unwrap() {
+            AssistantState::Connected
+        } else {
+            AssistantState::NotConnected
+        };
         AssistantStatus {
-            state: AssistantState::NotConnected,
+            state,
             address: "http://127.0.0.1:1/".into(),
             changes: 0,
             result: None,
@@ -276,22 +282,24 @@ fn a_waiting_claude_is_allowed_and_everything_goes_back_to_before_it_came() {
         });
         page.wait_for("document.querySelector('.waiting') === null && document.body.innerText.includes('Disconnect')", 10.0).unwrap();
 
-        // Claude changes the name, then the person does: going back to before Claude takes both.
+        // Claude makes an edit, then the person changes the name: going back to before Claude takes both.
+        // (A change of name alone makes no row in "What Claude changed", so the card would not show.)
         let draft = engine.open().desk.draft();
         let mut draft = draft;
         let made = editor_core::apply(
             &mut draft.project,
             &draft.library,
             editor_core::apply::By::CLAUDE,
-            &editor_core::Command::RenameProject {
+            &editor_core::Command::NewTimeline {
                 name: "By Claude".into(),
+                shape: None,
             },
         )
         .unwrap();
         engine
             .open()
             .desk
-            .commit(draft, "Rename by Claude", made)
+            .commit(draft, "New edit by Claude", made)
             .unwrap();
         engine.answer(rename("After Claude")).unwrap();
         page.wait_for(
@@ -300,7 +308,16 @@ fn a_waiting_claude_is_allowed_and_everything_goes_back_to_before_it_came() {
         )
         .unwrap();
 
-        click(&mut page, "Undo its work");
+        // The list of Claude's changes comes a moment after the change itself.
+        let buttons = "[...document.querySelectorAll('button')].map(b => b.innerText.trim())";
+        if let Err(problem) =
+            page.wait_for("document.body.innerText.includes('Undo all Claude')", 10.0)
+        {
+            let shown = page.eval(buttons);
+            panic!("no Undo all button: {problem:?}; buttons: {shown:?}");
+        }
+        // The apostrophe is escaped for the page's own quotes.
+        click(&mut page, "Undo all Claude\\'s changes");
         page.wait_for("document.querySelector('.notice.asking') !== null && document.body.innerText.includes('Take mine back too')", 10.0).unwrap();
         assert_eq!(
             name_of(&engine),

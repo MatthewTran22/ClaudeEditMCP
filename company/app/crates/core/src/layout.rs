@@ -65,6 +65,27 @@ pub fn runs_on(a: &Clip, b: &Clip, rate: Rate) -> bool {
 }
 
 pub fn lay_out(t: &Timeline) -> Layout {
+    let mut layout = lay_out_main(t);
+    let now = layout.main_length;
+    place_items(t, &mut layout);
+    let ends = |music: bool| {
+        layout
+            .items
+            .iter()
+            .filter(move |p| music || t.items[p.index].lane != LaneKind::Music)
+            .map(|p| p.to)
+            .max()
+    };
+    layout.length = now.max(ends(false).unwrap_or_default());
+    if layout.length == Frames::ZERO {
+        layout.length = ends(true).unwrap_or_default();
+    }
+    layout
+}
+
+/// The main lane alone: `items` stays empty and `length` is the main lane's. Much cheaper than `lay_out`
+/// on an edit with many labels and sounds, for a question that is only about the footage.
+pub fn lay_out_main(t: &Timeline) -> Layout {
     let mut layout = Layout::default();
     let mut now = Frames::ZERO;
     for (index, clip) in t.main.iter().enumerate() {
@@ -92,19 +113,7 @@ pub fn lay_out(t: &Timeline) -> Layout {
         }
     }
     layout.main_length = now;
-    place_items(t, &mut layout);
-    let ends = |music: bool| {
-        layout
-            .items
-            .iter()
-            .filter(move |p| music || t.items[p.index].lane != LaneKind::Music)
-            .map(|p| p.to)
-            .max()
-    };
-    layout.length = now.max(ends(false).unwrap_or_default());
-    if layout.length == Frames::ZERO {
-        layout.length = ends(true).unwrap_or_default();
-    }
+    layout.length = now;
     layout
 }
 
