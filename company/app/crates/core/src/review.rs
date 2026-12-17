@@ -150,6 +150,7 @@ pub fn name_of(project: &Project, what: &What) -> String {
         What::Zoom { amount, .. } => format!("zoom {amount:.2}x"),
         What::Flash { .. } => "flash".into(),
         What::Shake { .. } => "shake".into(),
+        What::Black { .. } => "black".into(),
         What::Grey => "black and white".into(),
         What::Cover { .. } => "blurred box".into(),
     }

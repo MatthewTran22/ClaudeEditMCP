@@ -61,6 +61,8 @@ pub enum Request {
     LookingAt(LookingAt),
     /// How well the window plays the file itself, after trying it.
     OriginalPlays { media: MediaId, how: Plays },
+    /// The sounds that come with the app.
+    Sounds,
     WriteDownWords { media: MediaId },
     Export { order: ExportOrder },
     CancelJob { job: JobId },
@@ -82,6 +84,7 @@ pub enum Reply {
     /// None: the person closed the window without choosing.
     Folder(Option<String>),
     Recent(Vec<RecentProject>),
+    Sounds(Vec<editor_core::LibrarySound>),
 }
 
 /// Where new files go.
@@ -98,12 +101,16 @@ pub enum ImportTo {
     Preview { timeline: TimelineId, at: Frames, x: f32, y: f32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AssistantOrder {
     Pause,
     Continue,
     /// End the running script with nothing changed, and pause.
     Stop,
+    /// The answer to "A new Claude wants to use your editor. Allow?"
+    Allow { connection: String },
+    /// Refuse a new connection, or remove one that was allowed.
+    Remove { connection: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -142,6 +149,8 @@ pub enum ExportSize {
     SameAsVideo,
     P1080,
     P720,
+    /// Small and quick, for a look at the result: 360 pixels on the short side.
+    Preview,
 }
 
 /// Words to draw as a picture. The page and the export ask the same code with the same question, so

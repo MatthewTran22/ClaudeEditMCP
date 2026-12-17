@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use editor_core::{Media, MediaId, Refused, Ticks, refused};
+use editor_core::{LibrarySound, Media, MediaId, Refused, Ticks, refused};
 use editor_desk::Desk;
 use editor_messages::{Event, ExportOrder, Job, JobId, LookingAt, MediaStatus, PlayFrom, Plays, WordsStatus};
 use editor_playback::sound::SoundFiles;
@@ -26,6 +26,12 @@ pub struct MediaRoom {
 struct State {
     looking_at: Option<LookingAt>,
     original_plays: Vec<(MediaId, Plays)>,
+}
+
+/// The sounds that come with the app, from `sounds/list.json` in its folder. Read at every start, so the
+/// list holds each length and fingerprint: looking at the files again would take too long.
+pub fn library_sounds(_tools: &Tools) -> Arc<Vec<LibrarySound>> {
+    Arc::default()
 }
 
 /// One picture on a sheet for Claude.

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use editor_core::apply::By;
 use editor_core::change::{Author, Change, Step, compare, play, reversed};
 use editor_core::review::{ReviewRow, RowId, rows};
-use editor_core::{Command, Facts, HeardPart, Library, Made, MediaId, Project, Refused, Span, Speech, apply, refused};
+use editor_core::{Command, Facts, HeardPart, Library, LibrarySound, Made, MediaId, Project, Refused, Span, Speech, apply, refused};
 use editor_messages::{Event, History, HistoryStep, SaveState};
 use tokio::sync::broadcast;
 
@@ -119,8 +119,9 @@ impl Desk {
     pub fn edit(&self, title: &str, commands: &[Command]) -> Result<Done, Refused> {
         self.edit_with(title, |draft| {
             let mut made = Made::default();
+            let by = By { time: seconds_now(), ..By::PERSON };
             for command in commands {
-                add(&mut made, apply(&mut draft.project, &draft.library, By::PERSON, command)?);
+                add(&mut made, apply(&mut draft.project, &draft.library, by, command)?);
             }
             Ok(made)
         })
@@ -362,6 +363,11 @@ impl Desk {
         self.tell(Event::Heard { media, part });
     }
 
+    /// The sounds that come with the app. Set once, right after opening.
+    pub fn set_sounds(&self, sounds: Arc<Vec<LibrarySound>>) {
+        self.lock().library.sounds = sounds;
+    }
+
     /// Forget the words, to write them down again.
     pub fn forget_speech(&self, media: MediaId) {
         self.lock().library.speech.remove(&media);
@@ -438,6 +444,6 @@ pub fn add(all: &mut Made, more: Made) {
     all.left_alone.extend(more.left_alone);
 }
 
-fn seconds_now() -> u64 {
+pub fn seconds_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

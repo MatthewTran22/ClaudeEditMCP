@@ -23,11 +23,13 @@ pub struct By {
     pub author: Author,
     /// Claude may change what the person set by hand, because the person asked for it in chat.
     pub person_asked: bool,
+    /// Seconds since 1970, for the bin. `editor-desk` fills it in.
+    pub time: u64,
 }
 
 impl By {
-    pub const PERSON: By = By { author: Author::Person, person_asked: false };
-    pub const CLAUDE: By = By { author: Author::Claude, person_asked: false };
+    pub const PERSON: By = By { author: Author::Person, person_asked: false, time: 0 };
+    pub const CLAUDE: By = By { author: Author::Claude, person_asked: false, time: 0 };
 
     fn must_respect_the_person(self) -> bool {
         self.author == Author::Claude && !self.person_asked
@@ -66,12 +68,21 @@ pub fn apply(draft: &mut Project, library: &Library, by: By, command: &Command) 
             Ok(Made::default())
         }
 
-        Command::AddMedia { .. } | Command::RelinkMedia { .. } | Command::RemoveMedia { .. } if by.author == Author::Claude => {
-            Err(refused("person_only", "Only the person can add, move or remove files. Ask them to do it in the editor."))
+        Command::AddMedia { .. } | Command::RelinkMedia { .. } | Command::RemoveMedia { .. } | Command::EmptyBin if by.author == Author::Claude => {
+            Err(refused("person_only", "Only the person can add, move or remove files, or empty the bin. Ask them to do it in the editor."))
         }
         Command::AddMedia { media } => {
             let id = MediaId(new_id(&mut draft.next_id));
             draft.media.push(Arc::new(Media { id, ..media.clone() }));
+            Ok(Made { media: vec![id], ..Made::default() })
+        }
+        Command::AddLibrarySound { name } => {
+            let sound = library.sounds.iter().find(|s| s.name == *name).ok_or_else(|| refused("no_such_sound", format!("There is no sound called {name}.")))?;
+            if let Some(known) = draft.media.iter().find(|m| m.fingerprint == sound.media.fingerprint) {
+                return Ok(Made { media: vec![known.id], ..Made::default() });
+            }
+            let id = MediaId(new_id(&mut draft.next_id));
+            draft.media.push(Arc::new(Media { id, ..sound.media.clone() }));
             Ok(Made { media: vec![id], ..Made::default() })
         }
         Command::RenameMedia { media, name } => {
@@ -123,13 +134,23 @@ pub fn apply(draft: &mut Project, library: &Library, by: By, command: &Command) 
             Ok(())
         }),
         Command::DeleteTimeline { timeline } => {
-            draft.timeline(*timeline).ok_or_else(|| no_timeline(*timeline))?;
+            let gone = draft.timeline(*timeline).ok_or_else(|| no_timeline(*timeline))?.clone();
             draft.timelines.retain(|t| t.id != *timeline);
+            draft.bin.push(Binned { timeline: gone, by: by.author, time: by.time });
             if draft.timelines.is_empty() {
                 // There is always one to work on.
                 let id = TimelineId(new_id(&mut draft.next_id));
                 return Ok(add_timeline(draft, Timeline::new(id, "Edit 1")));
             }
+            Ok(Made::default())
+        }
+        Command::RestoreTimeline { timeline } => {
+            let place = draft.bin.iter().position(|b| b.timeline.id == *timeline).ok_or_else(|| no_timeline(*timeline))?;
+            draft.timelines.push(draft.bin.remove(place).timeline);
+            Ok(Made { timelines: vec![*timeline], ..Made::default() })
+        }
+        Command::EmptyBin => {
+            draft.bin.clear();
             Ok(Made::default())
         }
         Command::MoveTimeline { timeline, to } => {

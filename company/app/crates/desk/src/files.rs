@@ -82,7 +82,7 @@ pub fn read(folder: &Path, name: &str) -> Result<Opened, Refused> {
         let Ok(line) = serde_json::from_str::<Line>(text) else { break };
         read_line(&mut opened, line, saved.line);
     }
-    opened.library = Library { speech: read_words(folder, &opened.project), facts: read_json::<HashMap<MediaId, Facts>>(&folder.join(FACTS)).unwrap_or_default() };
+    opened.library = Library { speech: read_words(folder, &opened.project), facts: read_json::<HashMap<MediaId, Facts>>(&folder.join(FACTS)).unwrap_or_default(), ..Library::default() };
     Ok(opened)
 }
 

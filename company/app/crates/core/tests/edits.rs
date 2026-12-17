@@ -116,6 +116,18 @@ fn claude_leaves_alone_what_the_person_set() {
     assert_eq!(project.timelines[0].clip(clip).unwrap().volume, 150);
 }
 
+#[test]
+fn claude_can_delete_nothing_for_good() {
+    let (mut project, library) = stream();
+    apply(&mut project, &library, By::CLAUDE, &Command::DeleteTimeline { timeline: TimelineId(1) }).unwrap();
+    assert_eq!(project.bin.len(), 1);
+    for command in [Command::EmptyBin, Command::RemoveMedia { media: project.media[0].id, with_clips: true }] {
+        assert!(apply(&mut project, &library, By::CLAUDE, &command).is_err_and(|e| e.code == "person_only"));
+    }
+    do_it(&mut project, Command::RestoreTimeline { timeline: TimelineId(1) });
+    assert_eq!(project.timeline(TimelineId(1)).unwrap().main.len(), 1);
+}
+
 /// A small random number, the same on every run.
 fn dice(seed: &mut u64, sides: usize) -> usize {
     *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -133,7 +145,7 @@ fn random_command(project: &Project, seed: &mut u64) -> Command {
     let clip = &t.main[dice(seed, t.main.len())];
     let inside = |seed: &mut u64| clip.footage_at(Frames(dice(seed, clip.length.0 as usize) as i64), t.rate);
     let id = clip.id;
-    match dice(seed, 13) {
+    match dice(seed, 14) {
         0 => Command::Split { clip: id, at: inside(seed) },
         1 | 2 => Command::Cut { clip: id, spans: vec![Span { from: inside(seed), to: inside(seed) }], why: "dice".into() },
         3 => Command::Delete { clips: vec![id], leave_gap: dice(seed, 2) == 0, why: String::new() },
@@ -144,6 +156,7 @@ fn random_command(project: &Project, seed: &mut u64) -> Command {
         9 => Command::AddItem { timeline, item: title_at(id, inside(seed).seconds(), 40) },
         10 => Command::Freeze { clip: id, at: inside(seed), length: Frames(20) },
         11 => Command::Paste { timeline, at: Frames(dice(seed, 5000) as i64), what: copy(t, &[id], &[]) },
+        12 if !project.bin.is_empty() => Command::RestoreTimeline { timeline: project.bin[0].timeline.id },
         _ if project.timelines.len() < 4 => Command::CopyTimeline { timeline, name: "copy".into() },
         _ => Command::DeleteTimeline { timeline },
     }

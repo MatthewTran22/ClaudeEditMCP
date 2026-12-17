@@ -37,6 +37,7 @@ pub enum Change {
     Media { before: Option<Arc<Media>>, after: Option<Arc<Media>> },
     /// Everything about a timeline except `main` and `items`, which are left empty here.
     Timeline { before: Option<Box<Timeline>>, after: Option<Box<Timeline>> },
+    Bin { before: Vec<Binned>, after: Vec<Binned> },
     TimelineOrder { before: Vec<TimelineId>, after: Vec<TimelineId> },
     Clip { timeline: TimelineId, before: Option<Box<Clip>>, after: Option<Box<Clip>> },
     /// The order of `main`, with the names of every clip, live or cut.
@@ -51,6 +52,7 @@ impl Change {
             Change::ProjectName { before, after } => Change::ProjectName { before: after, after: before },
             Change::Media { before, after } => Change::Media { before: after, after: before },
             Change::Timeline { before, after } => Change::Timeline { before: after, after: before },
+            Change::Bin { before, after } => Change::Bin { before: after, after: before },
             Change::TimelineOrder { before, after } => Change::TimelineOrder { before: after, after: before },
             Change::Clip { timeline, before, after } => Change::Clip { timeline, before: after, after: before },
             Change::ClipOrder { timeline, before, after } => Change::ClipOrder { timeline, before: after, after: before },
@@ -69,6 +71,9 @@ pub fn compare(old: &Project, new: &Project) -> Vec<Change> {
     let mut changes = Vec::new();
     if old.name != new.name {
         changes.push(Change::ProjectName { before: old.name.clone(), after: new.name.clone() });
+    }
+    if old.bin != new.bin {
+        changes.push(Change::Bin { before: old.bin.clone(), after: new.bin.clone() });
     }
     for after in &new.media {
         let before = old.media.iter().find(|m| m.id == after.id);
@@ -167,6 +172,7 @@ pub fn play(project: &mut Project, changes: &[Change]) {
     for change in changes {
         match change {
             Change::ProjectName { after, .. } => project.name = after.clone(),
+            Change::Bin { after, .. } => project.bin = after.clone(),
             Change::Media { before, after } => {
                 let Some(id) = before.as_ref().or(after.as_ref()).map(|m| m.id) else { continue };
                 put(&mut project.media, after.clone(), |m| m.id == id);

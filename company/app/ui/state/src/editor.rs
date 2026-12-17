@@ -292,7 +292,7 @@ impl Editor {
     pub(crate) async fn load_everything(self) {
         let Ok(Reply::Everything(all)) = ask(Request::Everything).await else { return };
         let all = *all;
-        self.library.update(|l| *l = Arc::new(Library { speech: HashMap::new(), facts: all.facts }));
+        self.library.update(|l| *l = Arc::new(Library { facts: all.facts, ..Library::default() }));
         self.version.set(all.version);
         if all.project.timeline(self.open_timeline.get_untracked()).is_none()
             && let Some(first) = all.project.timelines.first()

@@ -74,6 +74,10 @@ impl Engine {
         self.events.clone()
     }
 
+    pub fn window(&self) -> &dyn Window {
+        self.window.as_ref()
+    }
+
     /// Called once, by the Claude crate.
     pub fn set_assistant(&self, assistant: Arc<dyn Assistant>) {
         let _ = self.assistant.set(assistant);
@@ -117,6 +121,7 @@ impl Engine {
 fn open_folder(folder: &Path, tools: &Tools, events: &Events) -> Result<Open, Refused> {
     let name = folder.file_name().map_or("My project".into(), |n| n.to_string_lossy().to_string());
     let desk = Arc::new(Desk::open(folder, &name, events.clone())?);
+    desk.set_sounds(editor_media::library_sounds(tools));
     let media = MediaRoom::start(desk.clone(), tools.clone());
     Ok(Open { desk, media })
 }

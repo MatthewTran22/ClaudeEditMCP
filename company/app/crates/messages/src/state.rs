@@ -124,6 +124,17 @@ pub struct AssistantStatus {
     pub changes: usize,
     /// "8:04 is now 2:10", or "5 new edits"
     pub result: Option<String>,
+    /// Every Claude that has asked to use the editor. Nothing runs for one that is not allowed.
+    pub connections: Vec<Connection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub id: String,
+    /// What it calls itself, such as "Claude Code". Never trust it: show it as a name, nothing more.
+    pub name: String,
+    pub since: u64,
+    pub allowed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
