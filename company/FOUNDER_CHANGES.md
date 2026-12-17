@@ -137,3 +137,10 @@ Assume a stranger is sending the commands.
 - Every change from Claude is an undo step that survives closing the app, and "put everything back to before this Claude connected" is one click.
 - A new finished video never overwrites an older one.
 - Limits, so nobody can burn through credits or fill the disk: a cap on videos per hour that the person can raise, and a stop when the disk runs low.
+
+## One public address, no personal links (17 December)
+The founder rejected personal MCP links: anything secret in an address gets leaked. This replaces them.
+- Everybody adds the same public address to their AI. Adding it opens our sign-in page (OAuth, as Claude's connectors support). The AI's own servers keep the resulting key. The person never sees it, and it never appears in a chat.
+- The app signs in to the same account. The bridge matches the two by account.
+- The first use from a new connection still needs "Allow" in the app. Connections can be seen and removed there and on the website.
+- The personal links in the first bridge are only for testing on this computer. They must not go online. Sign-in is the next thing to build after the bridge works.
