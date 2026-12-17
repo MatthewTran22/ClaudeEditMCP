@@ -42,6 +42,7 @@ fn stream() -> (Project, Library) {
         timeline: TimelineId(1),
         pieces,
         at: InsertAt::End,
+        slice: None,
     };
     apply(&mut project, &library, By::PERSON, &insert).unwrap();
     (project, library)
@@ -171,6 +172,7 @@ fn the_same_footage_can_be_used_three_times() {
             timeline: TimelineId(1),
             pieces: vec![piece.clone(), piece.clone(), piece],
             at: InsertAt::End,
+            slice: None,
         },
     );
     do_it(
@@ -350,6 +352,7 @@ fn random_command(project: &Project, seed: &mut u64) -> Command {
             timeline,
             pieces,
             at: InsertAt::Frame(Frames(dice(seed, 9000) as i64)),
+            slice: None,
         };
     }
     let clip = &t.main[dice(seed, t.main.len())];

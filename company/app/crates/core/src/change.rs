@@ -41,7 +41,8 @@ pub enum Change {
         before: Option<Arc<Media>>,
         after: Option<Arc<Media>>,
     },
-    /// Everything about a timeline except `main` and `items`, which are left empty here.
+    /// Everything about a timeline except `main` and `items`, which are left empty here. Its slices
+    /// are in it.
     Timeline {
         before: Option<Box<Timeline>>,
         after: Option<Box<Timeline>>,
@@ -238,6 +239,7 @@ fn without_contents(t: &Timeline) -> Timeline {
         main: Vec::new(),
         items: Vec::new(),
         lanes: t.lanes.clone(),
+        slices: t.slices.clone(),
     }
 }
 

@@ -11,7 +11,7 @@ const BEGINNING: Ticks = Ticks(i64::MIN);
 const END: Ticks = Ticks(i64::MAX);
 
 impl Edit<'_> {
-    fn index(&self, id: ClipId) -> Result<usize, Refused> {
+    pub(super) fn index(&self, id: ClipId) -> Result<usize, Refused> {
         self.t
             .main
             .iter()
@@ -38,7 +38,7 @@ impl Edit<'_> {
         }
     }
 
-    fn cut_note(&self, why: &str, whole: bool) -> Option<CutNote> {
+    pub(super) fn cut_note(&self, why: &str, whole: bool) -> Option<CutNote> {
         Some(CutNote {
             by: self.by.author,
             why: why.to_string(),
@@ -46,13 +46,17 @@ impl Edit<'_> {
         })
     }
 
-    fn new_gap(&mut self, length: Frames) -> Clip {
-        Clip::new(
-            ClipId(new_id(self.next_id)),
-            Source::Gap,
-            Ticks::ZERO,
-            length,
-        )
+    /// A gap belongs to the slice of what it stands in for, so that the slice stays in one piece.
+    fn new_gap(&mut self, length: Frames, slice: Option<SliceId>) -> Clip {
+        Clip {
+            slice,
+            ..Clip::new(
+                ClipId(new_id(self.next_id)),
+                Source::Gap,
+                Ticks::ZERO,
+                length,
+            )
+        }
     }
 
     /// How long the file behind a clip is. None for stills and gaps, which can be any length.
@@ -181,7 +185,7 @@ impl Edit<'_> {
             self.made.clips.push(*id);
             deleted += 1;
             if leave_gap {
-                let gap = self.new_gap(length);
+                let gap = self.new_gap(length, self.t.main[i].slice);
                 self.t.main.insert(i + 1, gap);
             }
         }
@@ -226,7 +230,8 @@ impl Edit<'_> {
             }
         }
         if leave_gap && length > Frames::ZERO {
-            let gap = self.new_gap(length);
+            let slice = end.checked_sub(1).and_then(|i| self.t.main[i].slice);
+            let gap = self.new_gap(length, slice);
             self.t.main.insert(end, gap);
         }
         // A gap that is cut has nothing to bring back.
@@ -241,6 +246,17 @@ impl Edit<'_> {
         let rate = self.t.rate;
         for id in clips {
             let i = self.index(*id)?;
+            if let Some(slice) = self.t.main[i].slice.and_then(|s| self.t.slice(s))
+                && slice.state == SliceState::Dropped
+            {
+                return Err(refused(
+                    "dropped",
+                    format!(
+                        "s{} is dropped. Keep the slice again to bring its clips back.",
+                        slice.id.0
+                    ),
+                ));
+            }
             let Some(note) = self.t.main[i].cut.take() else {
                 continue;
             };
@@ -462,7 +478,7 @@ impl Edit<'_> {
 
     /// A clip and the cut pieces that belong to it: those its footage runs into, and those that run
     /// into it, unless they belong to the clip before.
-    fn with_cut_pieces(&self, i: usize) -> (usize, usize) {
+    pub(super) fn with_cut_pieces(&self, i: usize) -> (usize, usize) {
         let (main, rate) = (&self.t.main, self.t.rate);
         let mut to = i + 1;
         while to < main.len() && !main[to].is_live() && runs_on(&main[to - 1], &main[to], rate) {
@@ -502,17 +518,32 @@ impl Edit<'_> {
         if pieces.is_empty() {
             return Err(refused("nothing_chosen", "There is nothing to add."));
         }
-        if self.t.main.is_empty() {
-            self.take_after_first_video(pieces);
-        }
         let first = match at {
             InsertAt::Start => 0,
             InsertAt::End => self.t.main.len(),
             InsertAt::After(id) => self.with_cut_pieces(self.index(id)?).1,
             InsertAt::Frame(frame) => self.index_at_frame(frame),
         };
+        self.put_in(pieces, first, None)?;
+        self.join_surrounding(first, pieces.len());
+        Ok(())
+    }
+
+    /// Make clips of the pieces and put them in Main from this place on.
+    pub(super) fn put_in(
+        &mut self,
+        pieces: &[NewPiece],
+        first: usize,
+        slice: Option<SliceId>,
+    ) -> Outcome {
+        if self.t.main.is_empty() {
+            self.take_after_first_video(pieces);
+        }
         for (offset, piece) in pieces.iter().enumerate() {
-            let clip = self.new_clip(piece)?;
+            let clip = Clip {
+                slice,
+                ..self.new_clip(piece)?
+            };
             self.made.clips.push(clip.id);
             self.t.main.insert(first + offset, clip);
         }
@@ -611,7 +642,7 @@ impl Edit<'_> {
             .clamp(Frames::ZERO, clip.length);
         let inside = offset > Frames::ZERO && offset < clip.length;
         let mut frozen = Clip::new(ClipId(0), Source::Freeze { media, at }, Ticks::ZERO, length);
-        (frozen.framing, frozen.fit) = (clip.framing, clip.fit);
+        (frozen.framing, frozen.fit, frozen.slice) = (clip.framing, clip.fit, clip.slice);
         if inside {
             self.split_piece(i, offset);
         }

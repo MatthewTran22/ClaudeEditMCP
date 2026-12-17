@@ -27,6 +27,10 @@ pub struct ClipId(pub u32); // c17
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub struct ItemId(pub u32); // i52
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct SliceId(pub u32); // s3
 
 /// Names one spoken word by when it starts in the file, in hundredths of a second. Its place in the
 /// list would not do: that changes whenever an earlier part of the file is heard later.
@@ -123,6 +127,9 @@ pub struct Timeline {
     pub items: Vec<Item>,
     /// Only lanes that someone changed. Use `Timeline::lane`.
     pub lanes: BTreeMap<LaneKind, LaneSettings>,
+    /// The named parts of this edit, in playing order. Projects from before slices have none.
+    #[serde(default)]
+    pub slices: Vec<Slice>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +197,9 @@ pub struct Clip {
     pub by_hand: Vec<Part>,
     /// Footage the person brought back. Claude does not cut it again.
     pub kept: Vec<Span>,
+    /// The slice it belongs to. Pieces made from it by split, cut or freeze keep it.
+    #[serde(default)]
+    pub slice: Option<SliceId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -263,6 +273,37 @@ pub enum CaptionPlace {
     Low,
     Middle,
     High,
+}
+
+// ---- Slices: the named parts of one edit. See SLICES.md. ----
+
+/// One moment of the video, such as "the 80 nuggets order". Its clips sit together on Main and carry
+/// its id; things on top belong to the slice of the clip they are tied to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Slice {
+    pub id: SliceId,
+    pub name: String,
+    /// One line, at most `Slice::LONGEST_WHY` characters: why it is worth watching.
+    pub why: String,
+    /// Where the moment is in the recording. None for a slice made from nothing.
+    pub source: Option<(MediaId, Span)>,
+    pub state: SliceState,
+    /// What the person set by hand: `Part::Text` for the name and why, `Part::Order` for its place.
+    pub by_hand: Vec<Part>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SliceState {
+    /// Listed, not chosen.
+    Idea,
+    /// Chosen, not edited yet.
+    Kept,
+    /// Has clips, waiting for the person to watch it.
+    Draft,
+    /// The person approved it. Claude may not change it, except for the joins.
+    Good,
+    /// Stays in the list and can come back. Its clips are switched off.
+    Dropped,
 }
 
 // ---- The other lanes ----
@@ -509,6 +550,10 @@ impl Project {
     pub fn timeline_with_item(&self, id: ItemId) -> Option<&Arc<Timeline>> {
         self.timelines.iter().find(|t| t.item(id).is_some())
     }
+
+    pub fn timeline_with_slice(&self, id: SliceId) -> Option<&Arc<Timeline>> {
+        self.timelines.iter().find(|t| t.slice(id).is_some())
+    }
 }
 
 impl Timeline {
@@ -526,6 +571,7 @@ impl Timeline {
             main: Vec::new(),
             items: Vec::new(),
             lanes: BTreeMap::new(),
+            slices: Vec::new(),
         }
     }
 
@@ -540,6 +586,14 @@ impl Timeline {
     pub fn lane(&self, kind: LaneKind) -> LaneSettings {
         self.lanes.get(&kind).copied().unwrap_or_default()
     }
+
+    pub fn slice(&self, id: SliceId) -> Option<&Slice> {
+        self.slices.iter().find(|s| s.id == id)
+    }
+}
+
+impl Slice {
+    pub const LONGEST_WHY: usize = 200;
 }
 
 impl Clip {
@@ -561,6 +615,7 @@ impl Clip {
             caption_edits: Vec::new(),
             by_hand: Vec::new(),
             kept: Vec::new(),
+            slice: None,
         }
     }
 

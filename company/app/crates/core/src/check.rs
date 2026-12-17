@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::layout::{Layout, runs_on};
 use crate::library::Library;
 use crate::project::*;
+use crate::review::name_of;
 use crate::time::Frames;
+use crate::words::ends_sentence;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Warning {
@@ -36,11 +38,76 @@ pub enum WarningKind {
     TwiceCaptioned,
 }
 
+/// Names things the way a person would: a slice by its name, a label by its text, with the id behind.
+struct Names<'a> {
+    project: &'a Project,
+    t: &'a Timeline,
+}
+
+impl Names<'_> {
+    fn slice(&self, id: SliceId) -> String {
+        match self.t.slice(id) {
+            Some(s) => format!("\"{}\" (s{})", s.name, id.0),
+            None => format!("s{}", id.0),
+        }
+    }
+
+    fn slice_of(&self, clip: ClipId) -> Option<SliceId> {
+        self.t.clip(clip).and_then(|c| c.slice)
+    }
+
+    /// "In "the 80 nuggets order" (s3): ", or nothing for a clip that is in no slice.
+    fn in_slice(&self, clip: ClipId) -> String {
+        self.slice_of(clip)
+            .map(|s| format!("In {}: ", self.slice(s)))
+            .unwrap_or_default()
+    }
+
+    /// A thing on a lane: `label "Wait" (i24)`, `zoom 1.40x (i25)`, `boom.wav (i30)`.
+    fn item(&self, id: ItemId) -> String {
+        let Some(item) = self.t.item(id) else {
+            return format!("i{}", id.0);
+        };
+        let name = match &item.what {
+            What::Text { text, .. } => format!("label \"{text}\""),
+            what => name_of(self.project, what),
+        };
+        format!("{name} (i{})", id.0)
+    }
+
+    /// The slice the clip an item is tied to belongs to.
+    fn slice_of_item(&self, id: ItemId) -> Option<SliceId> {
+        let item = self.t.item(id)?;
+        match item.start {
+            Anchor::Moment { clip, .. } => self.slice_of(clip),
+            Anchor::Timeline(_) => None,
+        }
+    }
+
+    /// " in "name" (s3)" after the name of an item, or nothing.
+    fn item_in_slice(&self, id: ItemId) -> String {
+        self.slice_of_item(id)
+            .map(|s| format!(" in {}", self.slice(s)))
+            .unwrap_or_default()
+    }
+
+    /// How a join between two clips is introduced.
+    fn join(&self, a: &Clip, b: &Clip) -> String {
+        match (a.slice, b.slice) {
+            (x, y) if x == y => self.in_slice(b.id),
+            (Some(x), Some(y)) => format!("Between {} and {}: ", self.slice(x), self.slice(y)),
+            (Some(x), None) | (None, Some(x)) => format!("At the edge of {}: ", self.slice(x)),
+            (None, None) => String::new(),
+        }
+    }
+}
+
 /// Joins closer together than this, three in a row, feel choppy. A starting guess from DESIGN.md.
 const CLOSE: f64 = 4.5;
 const SHORTEST_TEXT: f64 = 1.5;
 
 pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    let names = Names { project, t };
     let mut found = Vec::new();
     let mut run: Vec<(Frames, ClipId)> = Vec::new();
     for pair in layout.clips.windows(2) {
@@ -52,19 +119,23 @@ pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout
             .last()
             .is_some_and(|last| (pair[1].from - last.0).seconds(t.rate) >= CLOSE)
         {
-            found.extend(choppy(&run));
+            found.extend(choppy(&names, &run));
             run.clear();
         }
         run.push((pair[1].from, pair[1].id));
     }
-    found.extend(choppy(&run));
+    found.extend(choppy(&names, &run));
 
     for placed in &layout.items {
         let item = &t.items[placed.index];
         if matches!(item.what, What::Text { .. })
             && (placed.to - placed.from).seconds(t.rate) < SHORTEST_TEXT
         {
-            let message = "This text is gone before it can be read.".to_string();
+            let message = format!(
+                "The {}{} is gone before it can be read.",
+                names.item(item.id),
+                names.item_in_slice(item.id)
+            );
             found.push(Warning {
                 at: placed.from,
                 to: placed.to,
@@ -94,16 +165,22 @@ pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout
             item: None,
         });
     }
-    found.extend(joins(project, library, t, layout));
-    found.extend(soft(project, t, layout));
-    found.extend(overlaps(project, library, t, layout));
+    found.extend(joins(&names, library, t, layout));
+    found.extend(soft(&names, t, layout));
+    found.extend(overlaps(&names, library, t, layout));
+    found.extend(sentence_edges(&names, library, layout));
+    found.extend(cuts_printed_words(&names, library, layout));
     found.sort_by_key(|w| (w.at, w.to));
     found
 }
 
-fn choppy(run: &[(Frames, ClipId)]) -> Option<Warning> {
+fn choppy(names: &Names, run: &[(Frames, ClipId)]) -> Option<Warning> {
     let (first, last) = (run.first()?, run.last()?);
-    let message = format!("{} cuts close together. May feel choppy.", run.len());
+    let place = names
+        .slice_of(first.1)
+        .map(|s| format!(" in {}", names.slice(s)))
+        .unwrap_or_default();
+    let message = format!("{} cuts close together{place}. May feel choppy.", run.len());
     (run.len() >= 3).then_some(Warning {
         at: first.0,
         to: last.0,
@@ -123,7 +200,8 @@ const STILL_TALKING: f64 = 0.6;
 /// A fade or a change of look this many frames long hides a jump.
 const HIDES: Frames = Frames(3);
 
-fn joins(project: &Project, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+fn joins(names: &Names, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    let project = names.project;
     let mut found = Vec::new();
     for pair in layout.clips.windows(2) {
         let (a, b) = (&t.main[pair[0].index], &t.main[pair[1].index]);
@@ -131,11 +209,12 @@ fn joins(project: &Project, library: &Library, t: &Timeline, layout: &Layout) ->
             continue;
         }
         let join = pair[1].from;
+        let who = names.join(a, b);
         let warn = |kind, message: &str| Warning {
             at: join,
             to: join,
             kind,
-            message: message.to_string(),
+            message: format!("{who}{message}"),
             clip: Some(b.id),
             item: None,
         };
@@ -253,7 +332,8 @@ fn sharp_limit(height: u32) -> f32 {
     }
 }
 
-fn soft(project: &Project, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+fn soft(names: &Names, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    let project = names.project;
     let mut found = Vec::new();
     let height_of = |clip: &Clip| {
         clip.media()
@@ -277,7 +357,7 @@ fn soft(project: &Project, t: &Timeline, layout: &Layout) -> Vec<Warning> {
                 at: placed.from,
                 to: placed.to,
                 kind: WarningKind::Soft,
-                message: message(limit),
+                message: format!("{}{}", names.in_slice(clip.id), message(limit)),
                 clip: Some(clip.id),
                 item: None,
             });
@@ -301,7 +381,9 @@ fn soft(project: &Project, t: &Timeline, layout: &Layout) -> Vec<Warning> {
             .max_by(|x, y| (x.0 / x.1).total_cmp(&(y.0 / y.1)));
         if let Some((total, limit)) = worst.filter(|(total, limit)| total > limit) {
             let message = format!(
-                "{} Together with the clip's own zoom it is {total:.1}x.",
+                "{}{}: {} Together with the clip's own zoom it is {total:.1}x.",
+                names.item(item.id),
+                names.item_in_slice(item.id),
                 message(limit)
             );
             found.push(Warning {
@@ -320,7 +402,8 @@ fn soft(project: &Project, t: &Timeline, layout: &Layout) -> Vec<Warning> {
 // ---- Things on top of each other ----
 
 /// Two of the same thing at the same time and place on one lane, and sounds that hide talking.
-fn overlaps(project: &Project, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+fn overlaps(names: &Names, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    let project = names.project;
     let mut found = Vec::new();
     let mut order: Vec<usize> = (0..layout.items.len()).collect();
     order.sort_by_key(|&i| layout.items[i].from);
@@ -358,7 +441,12 @@ fn overlaps(project: &Project, library: &Library, t: &Timeline, layout: &Layout)
                 at: b.from,
                 to: a.to.min(b.to),
                 kind: WarningKind::Overlap,
-                message: message.into(),
+                message: format!(
+                    "{} and {}{}: {message}",
+                    names.item(item_a.id),
+                    names.item(item_b.id),
+                    names.item_in_slice(item_b.id)
+                ),
                 clip: None,
                 item: Some(item_b.id),
             });
@@ -394,7 +482,11 @@ fn overlaps(project: &Project, library: &Library, t: &Timeline, layout: &Layout)
             at: placed.from,
             to: placed.to,
             kind: WarningKind::Overlap,
-            message: message.into(),
+            message: format!(
+                "{}{}: {message}",
+                names.item(item.id),
+                names.item_in_slice(item.id)
+            ),
             clip: None,
             item: Some(item.id),
         });
@@ -435,4 +527,209 @@ fn said_between(
                 )
                 .is_empty()
         })
+}
+
+// ---- The first and last line of the video and of each slice ----
+
+/// Words said by a clip, with the word before it. None for a clip without heard words.
+struct Said<'a> {
+    words: &'a [crate::library::Word],
+    before: Option<&'a crate::library::Word>,
+}
+
+fn said_by<'a>(library: &'a Library, t: &Timeline, clip: &Clip) -> Option<Said<'a>> {
+    let Source::Media(id) = clip.source else {
+        return None;
+    };
+    let speech = library.speech.get(&id)?;
+    // Words with no punctuation at all cannot be judged.
+    if !speech.words.iter().any(|w| ends_sentence(&w.text)) {
+        return None;
+    }
+    let end = clip.end(t.rate);
+    let a = speech.words.partition_point(|w| w.middle() < clip.start);
+    let b = speech.words.partition_point(|w| w.middle() < end);
+    Some(Said {
+        words: &speech.words[a..b.max(a)],
+        before: a.checked_sub(1).and_then(|n| speech.words.get(n)),
+    })
+}
+
+/// A person hears the opening and the end of a video, and of each slice, as a whole sentence or as cut
+/// off. A last sentence of one or two words after a finished one ("...again? Chat.") is a stray end.
+fn sentence_edges(names: &Names, library: &Library, layout: &Layout) -> Vec<Warning> {
+    let t = names.t;
+    let edge = |of: Option<SliceId>, first: bool| {
+        let mut all = layout
+            .clips
+            .iter()
+            .filter(|p| of.is_none_or(|s| t.main[p.index].slice == Some(s)));
+        if first { all.next() } else { all.next_back() }
+    };
+    // The video, then each slice. A clip that is both is looked at once.
+    let mut edges: Vec<(&crate::layout::PlacedClip, bool)> = Vec::new();
+    let wanted = std::iter::once(None).chain(t.slices.iter().map(|s| Some(s.id)));
+    for of in wanted {
+        for first in [true, false] {
+            if let Some(p) = edge(of, first)
+                && !edges.iter().any(|(q, f)| q.id == p.id && *f == first)
+            {
+                edges.push((p, first));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for (placed, first) in edges {
+        let clip = &t.main[placed.index];
+        let Some(said) = said_by(library, t, clip) else {
+            continue;
+        };
+        let (Some(first_word), Some(last_word)) = (said.words.first(), said.words.last()) else {
+            continue;
+        };
+        let who = match clip.slice {
+            Some(s) => format!("{} ", names.slice(s)),
+            None => "The video ".to_string(),
+        };
+        let say = |at: Frames, what: String| Warning {
+            at,
+            to: at,
+            kind: WarningKind::MidSentence,
+            message: format!("{who}{what}"),
+            clip: Some(clip.id),
+            item: None,
+        };
+        if first {
+            if let Some(before) = said.before
+                && !ends_sentence(&before.text)
+                && (first_word.start - before.end).seconds() < 0.7
+            {
+                let opens: Vec<&str> = said.words.iter().take(4).map(|w| w.text.as_str()).collect();
+                found.push(say(
+                    placed.from,
+                    format!(
+                        "starts in the middle of a sentence, on \"{}\" (after \"{}\"). Start where the sentence begins, or after it.",
+                        opens.join(" "),
+                        before.text
+                    ),
+                ));
+            }
+        } else if !ends_sentence(&last_word.text) {
+            found.push(say(
+                placed.to,
+                format!(
+                    "ends on \"{}\", which is not the end of a sentence. End at the end of the sentence.",
+                    last_word.text
+                ),
+            ));
+        } else {
+            let before_last = &said.words[..said.words.len() - 1];
+            let finished = before_last.iter().rposition(|w| ends_sentence(&w.text));
+            if let Some(n) = finished.filter(|n| before_last.len() - 1 - n <= 1) {
+                let tail: Vec<&str> = said.words[n + 1..]
+                    .iter()
+                    .map(|w| w.text.as_str())
+                    .collect();
+                found.push(say(
+                    placed.to,
+                    format!(
+                        "ends on a stray \"{}\" after the finished sentence ending \"{}\". End at the end of \"{}\".",
+                        tail.join(" "),
+                        said.words[n].text,
+                        said.words[n].text
+                    ),
+                ));
+            }
+        }
+    }
+    found
+}
+
+// ---- Words printed on the picture ----
+
+/// Where printed lines are on a picture that has them, as a part of its height. Nothing tells where
+/// they are exactly, and captions sit low.
+const PRINTED: (f32, f32) = (0.78, 0.97);
+
+/// A reframe or a zoom that pushes the printed lines over the edge of the frame. The lines are in the
+/// picture, so they move with the reframe, and the zoom then grows everything around its aim.
+fn pushes_words_out(framing: Framing, zoom: Option<(f32, f32)>) -> bool {
+    // Where the picture is, in the frame: its middle and its height.
+    let size = framing.scale.max(1.0);
+    let room = ((size - 1.0) / 2.0).max(0.0);
+    let middle = 0.5 + ((0.5 - framing.y) * size).clamp(-room, room);
+    [PRINTED.0, PRINTED.1].iter().any(|line| {
+        let mut y = middle - size / 2.0 + line * size;
+        if let Some((amount, aim)) = zoom {
+            y = aim + (y - aim) * amount;
+        }
+        !(0.0..=1.0).contains(&y)
+    })
+}
+
+fn cuts_printed_words(names: &Names, library: &Library, layout: &Layout) -> Vec<Warning> {
+    let t = names.t;
+    let printed = |clip: &Clip| {
+        clip.media()
+            .and_then(|m| library.facts.get(&m))
+            .and_then(|f| f.words_on_picture)
+            == Some(true)
+    };
+    // Something drawn over the whole stretch hides the printed lines.
+    let covered = |from: Frames, to: Frames| {
+        layout.items.iter().any(|p| {
+            matches!(t.items[p.index].what, What::Cover { .. }) && p.from <= from && p.to >= to
+        })
+    };
+    let mut found = Vec::new();
+    for placed in &layout.clips {
+        let clip = &t.main[placed.index];
+        if printed(clip) && !covered(placed.from, placed.to) && pushes_words_out(clip.framing, None)
+        {
+            found.push(Warning {
+                at: placed.from,
+                to: placed.to,
+                kind: WarningKind::Soft,
+                message: format!(
+                    "{}This reframe ({:.1}x) cuts through the words printed on the picture. Zoom less, aim lower, or cover them.",
+                    names.in_slice(clip.id),
+                    clip.framing.scale
+                ),
+                clip: Some(clip.id),
+                item: None,
+            });
+        }
+    }
+    for placed in &layout.items {
+        let item = &t.items[placed.index];
+        let What::Zoom { amount, y, .. } = item.what else {
+            continue;
+        };
+        if covered(placed.from, placed.to) {
+            continue;
+        }
+        let first = layout.clips.partition_point(|c| c.to <= placed.from);
+        let hit = layout.clips[first..]
+            .iter()
+            .take_while(|c| c.from < placed.to)
+            .any(|c| {
+                let clip = &t.main[c.index];
+                printed(clip) && pushes_words_out(clip.framing, Some((amount, y)))
+            });
+        if hit {
+            found.push(Warning {
+                at: placed.from,
+                to: placed.to,
+                kind: WarningKind::Soft,
+                message: format!(
+                    "{}{} cuts through the words printed on the picture. Zoom less, aim it lower, or cover them.",
+                    names.item(item.id),
+                    names.item_in_slice(item.id)
+                ),
+                clip: None,
+                item: Some(item.id),
+            });
+        }
+    }
+    found
 }

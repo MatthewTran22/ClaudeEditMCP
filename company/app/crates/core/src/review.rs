@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::{Author, Change, Step};
 use crate::check::check;
+use crate::command::DROPPED_WITH_SLICE;
 use crate::layout::{Layout, lay_out, runs_on};
 use crate::library::Library;
 use crate::project::*;
@@ -47,6 +48,9 @@ pub struct ReviewRow {
     pub undone: bool,
     /// "Also removes the zoom on it"
     pub also: Option<String>,
+    /// The slices a change of slices is about. Empty for everything else.
+    #[serde(default)]
+    pub slices: Vec<SliceId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +67,8 @@ struct Context<'a> {
     project: &'a Project,
     library: &'a Library,
     layouts: HashMap<TimelineId, Layout>,
+    /// Live clips that the step being read made new. They are not pieces of something that was there.
+    fresh: HashSet<ClipId>,
 }
 
 impl Context<'_> {
@@ -77,9 +83,22 @@ pub fn rows(project: &Project, library: &Library, steps: &[Step]) -> Vec<ReviewR
         project,
         library,
         layouts: HashMap::new(),
+        fresh: HashSet::new(),
     };
     let mut found: Vec<ReviewRow> = Vec::new();
     for step in steps {
+        cx.fresh = step
+            .changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Clip {
+                    before: None,
+                    after: Some(after),
+                    ..
+                } if after.is_live() => Some(after.id),
+                _ => None,
+            })
+            .collect();
         for (place, change) in step.changes.iter().enumerate() {
             let id = RowId {
                 step: step.number,
@@ -99,10 +118,9 @@ pub fn rows(project: &Project, library: &Library, steps: &[Step]) -> Vec<ReviewR
 }
 
 /// Clips that a new order moved: the rest keep their order among themselves, so they did not move.
-pub fn moved(before: &[ClipId], after: &[ClipId]) -> Vec<ClipId> {
-    let places: HashMap<ClipId, usize> =
-        before.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-    let both: Vec<(ClipId, usize)> = after
+pub fn moved<T: Copy + Eq + std::hash::Hash>(before: &[T], after: &[T]) -> Vec<T> {
+    let places: HashMap<T, usize> = before.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let both: Vec<(T, usize)> = after
         .iter()
         .filter_map(|id| places.get(id).map(|p| (*id, *p)))
         .collect();
@@ -118,7 +136,7 @@ pub fn moved(before: &[ClipId], after: &[ClipId]) -> Vec<ClipId> {
             ends[length] = i;
         }
     }
-    let mut stays: HashSet<ClipId> = HashSet::new();
+    let mut stays: HashSet<T> = HashSet::new();
     let mut at = ends.last().copied();
     while let Some(i) = at {
         stays.insert(both[i].0);
@@ -150,6 +168,17 @@ fn touches(change: &Change, row: &ReviewRow) -> bool {
         Change::Timeline {
             before: Some(before),
             after: Some(after),
+        } if !row.slices.is_empty() => {
+            // The person changed one of the slices the row is about.
+            row.timeline == after.id
+                && row
+                    .slices
+                    .iter()
+                    .any(|s| before.slice(*s) != after.slice(*s))
+        }
+        Change::Timeline {
+            before: Some(before),
+            after: Some(after),
         } => {
             row.timeline == after.id
                 && before.id == after.id
@@ -175,6 +204,7 @@ fn blank(id: RowId, timeline: TimelineId, kind: RowKind, title: String) -> Revie
         warning: None,
         undone: false,
         also: None,
+        slices: Vec::new(),
     }
 }
 
@@ -224,11 +254,62 @@ fn rows_for(cx: &mut Context, id: RowId, change: &Change) -> Vec<ReviewRow> {
                     || t.fit != after.fit
                     || t.volume != after.volume
             });
+            if let Some(slices) = slices_change(cx, before, after) {
+                row.title = match row.title.is_empty() {
+                    true => slices.title,
+                    false => format!("{}, {}", row.title, slices.title.to_lowercase()),
+                };
+                if row.title.starts_with("Changed the edit") {
+                    row.kind = RowKind::Changed;
+                } else {
+                    row.kind = slices.kind;
+                }
+                row.undone |= slices.undone;
+                (row.at, row.length, row.slices) = (slices.at, slices.length, slices.involved);
+            }
             if row.title.is_empty() {
                 Vec::new()
             } else {
                 vec![row]
             }
+        }
+        Change::ProjectName { after, .. } => {
+            // A name belongs to the project: the first edit carries the row.
+            let Some(first) = project.timelines.first() else {
+                return Vec::new();
+            };
+            let mut row = blank(
+                id,
+                first.id,
+                RowKind::Changed,
+                format!("Renamed the project to \"{after}\""),
+            );
+            row.undone = project.name != *after;
+            vec![row]
+        }
+        Change::Media {
+            before: Some(before),
+            after: Some(after),
+        } => {
+            let Some(first) = project.timelines.first() else {
+                return Vec::new();
+            };
+            let mut said: Vec<String> = Vec::new();
+            if before.name != after.name {
+                said.push(format!(
+                    "Renamed the file \"{}\" to \"{}\"",
+                    before.name, after.name
+                ));
+            }
+            if before.word_fixes != after.word_fixes {
+                said.push(format!("Fixed words in \"{}\"", after.name));
+            }
+            if said.is_empty() {
+                return Vec::new();
+            }
+            let mut row = blank(id, first.id, RowKind::Changed, said.join(", "));
+            row.undone = project.media(after.id) != Some(after.as_ref());
+            vec![row]
         }
         Change::Clip {
             timeline,
@@ -339,6 +420,10 @@ fn clip_row(
         .as_ref()
         .filter(|_| before.is_none_or(|b| b.cut.is_none()))
     {
+        // Dropping a slice is the slice's own row.
+        if note.why == DROPPED_WITH_SLICE {
+            return None;
+        }
         let reason = if note.why.is_empty() {
             String::new()
         } else {
@@ -363,7 +448,7 @@ fn clip_row(
     }
     let (kind, title) = match before {
         // Pieces made by splitting or cutting a clip show footage that carries on from a neighbour.
-        None if continues_a_neighbour(now, after.id) => return None,
+        None if continues_a_neighbour(now, after.id, &cx.fresh) => return None,
         None => (
             RowKind::Added,
             format!(
@@ -464,14 +549,16 @@ fn only_moved_home(a: &Item, b: &Item) -> bool {
 }
 
 /// New footage that carries on from the piece before or after it was made by splitting, not added.
-fn continues_a_neighbour(t: &Timeline, id: ClipId) -> bool {
+/// Two new clips that follow each other are both added: only an old clip can have been split.
+fn continues_a_neighbour(t: &Timeline, id: ClipId, fresh: &HashSet<ClipId>) -> bool {
     let Some(i) = t.main.iter().position(|c| c.id == id) else {
         return false;
     };
+    let was_there = |c: &Clip| !fresh.contains(&c.id);
     let before = i.checked_sub(1).and_then(|p| t.main.get(p));
     let after = t.main.get(i + 1);
-    before.is_some_and(|b| runs_on(b, &t.main[i], t.rate))
-        || after.is_some_and(|a| runs_on(&t.main[i], a, t.rate))
+    before.is_some_and(|b| was_there(b) && runs_on(b, &t.main[i], t.rate))
+        || after.is_some_and(|a| was_there(a) && runs_on(&t.main[i], a, t.rate))
 }
 
 /// The things on a cut piece that went with it: "Also hides zoom 1.4x and text "Wait"".
@@ -561,4 +648,112 @@ pub fn name_of(project: &Project, what: &What) -> String {
         What::Grey => "black and white".into(),
         What::Cover { .. } => "blurred box".into(),
     }
+}
+
+/// What a change of the slices of one edit says, as one row.
+struct SlicesSaid {
+    title: String,
+    kind: RowKind,
+    at: Frames,
+    length: Frames,
+    undone: bool,
+    involved: Vec<SliceId>,
+}
+
+fn slices_change(cx: &mut Context, before: &Timeline, after: &Timeline) -> Option<SlicesSaid> {
+    // (what happened, the slices it happened to), in the order they are said.
+    let mut what: Vec<(&str, Vec<&Slice>)> = Vec::new();
+    fn note<'a>(what: &mut Vec<(&'static str, Vec<&'a Slice>)>, word: &'static str, s: &'a Slice) {
+        match what.iter_mut().find(|(w, _)| *w == word) {
+            Some((_, list)) => list.push(s),
+            None => what.push((word, vec![s])),
+        }
+    }
+    let mut involved: Vec<SliceId> = Vec::new();
+    for now in &after.slices {
+        let Some(was) = before.slice(now.id) else {
+            note(&mut what, "Listed", now);
+            involved.push(now.id);
+            continue;
+        };
+        let word = match (was.state, now.state) {
+            (a, b) if a == b => None,
+            // Footage put in a slice makes it a draft by itself.
+            (SliceState::Idea | SliceState::Kept, SliceState::Draft) => None,
+            (_, SliceState::Dropped) => Some("Dropped"),
+            (SliceState::Dropped, _) => Some("Brought back"),
+            (_, SliceState::Good) => Some("Marked good"),
+            (SliceState::Good, _) => Some("Opened again"),
+            (_, SliceState::Kept) => Some("Kept"),
+            _ => Some("Changed"),
+        };
+        let mut said = false;
+        if let Some(word) = word {
+            note(&mut what, word, now);
+            said = true;
+        }
+        if was.name != now.name || was.why != now.why {
+            note(&mut what, "Reworded", now);
+            said = true;
+        }
+        if said {
+            involved.push(now.id);
+        }
+    }
+    // The slices that stayed, in the order they had before: did any change place?
+    let kept: Vec<SliceId> = before
+        .slices
+        .iter()
+        .map(|s| s.id)
+        .filter(|id| after.slice(*id).is_some())
+        .collect();
+    let now_order: Vec<SliceId> = after
+        .slices
+        .iter()
+        .map(|s| s.id)
+        .filter(|id| before.slice(*id).is_some())
+        .collect();
+    for id in moved(&kept, &now_order) {
+        if let Some(s) = after.slice(id) {
+            note(&mut what, "Moved", s);
+            if !involved.contains(&id) {
+                involved.push(id);
+            }
+        }
+    }
+    if what.is_empty() {
+        return None;
+    }
+    let said: Vec<String> = what
+        .iter()
+        .map(|(word, list)| match list.as_slice() {
+            [one] => format!("{word} \"{}\"", one.name),
+            many => format!("{word} {} moments", many.len()),
+        })
+        .collect();
+    let kind = match what.as_slice() {
+        [("Listed", _)] => RowKind::Added,
+        [("Dropped", _)] => RowKind::Removed,
+        _ => RowKind::Changed,
+    };
+    let now = cx.project.timeline(after.id);
+    let undone = involved
+        .iter()
+        .any(|id| now.is_none_or(|t| t.slice(*id) != after.slice(*id)));
+    let (mut at, mut length) = (Frames::ZERO, Frames::ZERO);
+    if let Some(t) = now {
+        let layout = cx.layout(t);
+        let stretch = involved.iter().find_map(|id| layout.slice(t, *id));
+        if let Some(stretch) = stretch {
+            (at, length) = (stretch.from, stretch.to - stretch.from);
+        }
+    }
+    Some(SlicesSaid {
+        title: said.join(", "),
+        kind,
+        at,
+        length,
+        undone,
+        involved,
+    })
 }

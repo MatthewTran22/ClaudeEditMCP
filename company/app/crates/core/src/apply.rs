@@ -2,6 +2,7 @@
 
 mod items;
 mod main_lane;
+mod slices;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -52,6 +53,8 @@ pub struct Made {
     /// New clips, and the pieces that a cut switched off.
     pub clips: Vec<ClipId>,
     pub items: Vec<ItemId>,
+    /// New slices, in the order they were given.
+    pub slices: Vec<SliceId>,
     /// Short sentences for the person, such as "Deleted clip and 2 things on it".
     pub notes: Vec<String>,
     /// What Claude wanted to change but the person had set by hand.
@@ -69,12 +72,24 @@ struct Edit<'a> {
 }
 
 /// Change a draft of the project. If this refuses, throw the draft away: it may be half changed.
+///
+/// Claude may not change a good slice, whatever the command is: that is checked here, once, by looking
+/// at the good slices before and after.
 pub fn apply(
     draft: &mut Project,
     library: &Library,
     by: By,
     command: &Command,
 ) -> Result<Made, Refused> {
+    let hands = slices::before(draft, by);
+    let made = run(draft, library, by, command)?;
+    if let Some(hands) = hands {
+        slices::guard(hands, draft, command)?;
+    }
+    Ok(made)
+}
+
+fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Result<Made, Refused> {
     match command {
         Command::RenameProject { name } => {
             draft.name = name_from(name)?;
@@ -265,11 +280,26 @@ pub fn apply(
             Ok(())
         }),
 
+        Command::AddSlices { timeline, slices } => {
+            edit(draft, library, by, *timeline, |e| e.add_slices(slices))
+        }
+        Command::ChangeSlice { slice, to } => {
+            let id = timeline_of_slice(draft, *slice)?;
+            edit(draft, library, by, id, |e| e.change_slice(*slice, to))
+        }
+        Command::MoveSlice { slice, after } => {
+            let id = timeline_of_slice(draft, *slice)?;
+            edit(draft, library, by, id, |e| e.move_slice(*slice, *after))
+        }
         Command::Insert {
             timeline,
             pieces,
             at,
-        } => edit(draft, library, by, *timeline, |e| e.insert(pieces, *at)),
+            slice,
+        } => edit(draft, library, by, *timeline, |e| match slice {
+            Some(slice) => e.insert_in_slice(*slice, pieces, *at),
+            None => e.insert(pieces, *at),
+        }),
         Command::CutStretch {
             timeline,
             from,
@@ -355,6 +385,13 @@ pub fn apply(
     }
 }
 
+fn timeline_of_slice(draft: &Project, slice: SliceId) -> Result<TimelineId, Refused> {
+    draft
+        .timeline_with_slice(slice)
+        .map(|t| t.id)
+        .ok_or_else(|| slices::no_slice(slice))
+}
+
 // ---- Finding the right timeline ----
 
 type Outcome = Result<(), Refused>;
@@ -385,6 +422,7 @@ fn edit(
         made: Made::default(),
     };
     change(&mut e)?;
+    e.settle_slices()?;
     Ok(e.made)
 }
 
@@ -487,6 +525,16 @@ fn rename_contents(t: &mut Timeline, next_id: &mut u32) {
         let id = ClipId(new_id(next_id));
         renamed.insert(clip.id, id);
         clip.id = id;
+    }
+    // The copy has slices of its own, with new names, so that a name tells which edit it is in.
+    let mut slices = HashMap::new();
+    for slice in &mut t.slices {
+        let id = SliceId(new_id(next_id));
+        slices.insert(slice.id, id);
+        slice.id = id;
+    }
+    for clip in &mut t.main {
+        clip.slice = clip.slice.and_then(|s| slices.get(&s).copied());
     }
     for item in &mut t.items {
         item.id = ItemId(new_id(next_id));

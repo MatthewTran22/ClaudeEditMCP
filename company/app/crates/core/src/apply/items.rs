@@ -163,6 +163,7 @@ impl Edit<'_> {
                     },
                 );
             }
+            self.hand_on_pasted(first, what.clips.len());
         }
         let layout = lay_out(self.t);
         for copied in &what.items {

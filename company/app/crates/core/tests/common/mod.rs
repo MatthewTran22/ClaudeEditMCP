@@ -59,6 +59,7 @@ pub fn with_stream(length: f64, height: u32) -> (Project, MediaId) {
             timeline: TimelineId(1),
             pieces,
             at: InsertAt::End,
+            slice: None,
         },
     )
     .unwrap();

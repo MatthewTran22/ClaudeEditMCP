@@ -91,10 +91,14 @@ pub enum Command {
     },
 
     // ---- The main lane ----
+    /// With a slice, the new clips belong to it. `Start` and `End` then mean the start and end of its
+    /// clips; a slice without clips goes where its place in the list says, and `at` is not used.
     Insert {
         timeline: TimelineId,
         pieces: Vec<NewPiece>,
         at: InsertAt,
+        #[serde(default)]
+        slice: Option<SliceId>,
     },
     Split {
         clip: ClipId,
@@ -158,6 +162,23 @@ pub enum Command {
         strength: Strength,
     },
 
+    // ---- Slices. See SLICES.md: Claude may not change a `Good` one, except for the joins. ----
+    /// Added at the end of the list. Ids in `slices` are ignored; new ones are given.
+    AddSlices {
+        timeline: TimelineId,
+        slices: Vec<Slice>,
+    },
+    /// Dropping a slice switches its clips off like a cut; keeping it again brings them back.
+    ChangeSlice {
+        slice: SliceId,
+        to: SliceChange,
+    },
+    /// Takes its clips along on Main. None puts it first.
+    MoveSlice {
+        slice: SliceId,
+        after: Option<SliceId>,
+    },
+
     // ---- The other lanes ----
     /// The id in `item` is ignored; a new one is given.
     AddItem {
@@ -207,6 +228,19 @@ pub struct ClipChange {
     pub sound_early: Option<Frames>,
     pub framing: Option<Framing>,
     pub fit: Option<Fit>,
+}
+
+/// The reason written on clips that dropping a slice switched off. Keeping the slice again brings back
+/// exactly those, and not what was cut for another reason before.
+pub const DROPPED_WITH_SLICE: &str = "dropped with its slice";
+
+/// Fields left as None stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SliceChange {
+    pub name: Option<String>,
+    pub why: Option<String>,
+    pub state: Option<SliceState>,
 }
 
 /// Footage to put on Main. For an image, a freeze frame or a gap, only the length of the span counts.

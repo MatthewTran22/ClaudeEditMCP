@@ -106,6 +106,7 @@ fn added_moved_sped_up_and_reframed_clips_each_get_a_row() {
             timeline: TimelineId(1),
             pieces: pieces(media, &[(9.8, 14.2), (15.8, 20.2), (29.8, 34.2)]),
             at: InsertAt::End,
+            slice: None,
         }],
     );
     let rows = log.rows();
@@ -174,6 +175,7 @@ fn splitting_and_cutting_give_one_row_for_the_cut_and_none_for_the_pieces() {
             timeline: TimelineId(1),
             pieces: pieces(media, &[(0.0, 60.0)]),
             at: InsertAt::End,
+            slice: None,
         }],
     );
     log.step(
@@ -200,6 +202,7 @@ fn a_cut_says_what_went_with_it_and_what_may_be_wrong() {
             timeline: TimelineId(1),
             pieces: pieces(media, &[(0.0, 60.0)]),
             at: InsertAt::End,
+            slice: None,
         }],
     );
     let clip = made.clips[0];
@@ -260,6 +263,7 @@ fn what_the_person_changes_afterwards_is_no_longer_claudes() {
             timeline: TimelineId(1),
             pieces: pieces(media, &[(9.8, 14.2), (15.8, 20.2)]),
             at: InsertAt::End,
+            slice: None,
         }],
     );
     log.step(

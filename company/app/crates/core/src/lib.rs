@@ -21,7 +21,7 @@ pub mod words;
 pub use apply::{Made, apply};
 pub use change::{Author, Change, Step};
 pub use command::*;
-pub use layout::{Layout, lay_out, lay_out_main};
+pub use layout::{Layout, Stretch, lay_out, lay_out_main};
 pub use library::*;
 pub use project::*;
 pub use refused::{Refused, refused};

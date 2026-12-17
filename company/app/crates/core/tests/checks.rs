@@ -55,6 +55,7 @@ fn put(
             timeline: TimelineId(1),
             pieces,
             at: InsertAt::End,
+            slice: None,
         },
     )
     .clips

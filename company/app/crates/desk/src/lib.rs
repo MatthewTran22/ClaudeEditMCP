@@ -14,8 +14,8 @@ use editor_core::apply::By;
 use editor_core::change::{Author, Change, Step, compare, play, reversed};
 use editor_core::review::{REDO_ONE, ReviewRow, RowId, UNDO_ONE, rows};
 use editor_core::{
-    Command, Facts, HeardPart, Library, LibrarySound, Made, MediaId, Project, Refused, Span,
-    Speech, apply, refused,
+    Command, Facts, HeardPart, Library, LibrarySound, Made, MediaId, Project, Refused, SliceChange,
+    SliceState, Span, Speech, Timeline, apply, refused,
 };
 use editor_messages::{Event, History, HistoryStep, SaveState};
 use tokio::sync::broadcast;
@@ -502,6 +502,12 @@ impl Desk {
                 "last_edit",
                 "This is the only edit. Make another first.",
             )),
+            Change::Timeline {
+                before: Some(before),
+                after: Some(after),
+            } if before.slices != after.slices => {
+                self.play_slices(change.clone(), after, before, UNDO_ONE)
+            }
             _ => self.play_one(change.reversed(), UNDO_ONE),
         }
     }
@@ -569,8 +575,65 @@ impl Desk {
                 );
                 self.play_all(all, REDO_ONE)
             }
+            Change::Timeline {
+                before: Some(before),
+                after: Some(after),
+            } if before.slices != after.slices => {
+                self.play_slices(change.clone(), before, after, REDO_ONE)
+            }
             _ => self.play_one(change, REDO_ONE),
         }
+    }
+
+    /// Takes a change of slices back, or does it again. A slice that was dropped or kept again has clips
+    /// that were switched off or on with it, so those go through the command, which handles them.
+    fn play_slices(
+        &self,
+        change: Change,
+        from: &Timeline,
+        to: &Timeline,
+        title: &str,
+    ) -> Result<Done, Refused> {
+        let forward = title == REDO_ONE;
+        let change = if forward { change } else { change.reversed() };
+        self.edit_with(title, |draft| {
+            let t = draft
+                .project
+                .timeline(to.id)
+                .ok_or_else(changed_since)?
+                .clone();
+            let mut made = Made::default();
+            for slice in &to.slices {
+                let was = from.slice(slice.id).map(|s| s.state);
+                let state = t.slice(slice.id).map(|s| s.state);
+                let crosses = |a: Option<SliceState>, b: SliceState| {
+                    (a == Some(SliceState::Dropped)) != (b == SliceState::Dropped)
+                };
+                if was.is_some_and(|w| crosses(Some(w), slice.state)) && state != Some(slice.state)
+                {
+                    add(
+                        &mut made,
+                        apply(
+                            &mut draft.project,
+                            &draft.library,
+                            By {
+                                time: seconds_now(),
+                                ..By::PERSON
+                            },
+                            &Command::ChangeSlice {
+                                slice: slice.id,
+                                to: SliceChange {
+                                    state: Some(slice.state),
+                                    ..Default::default()
+                                },
+                            },
+                        )?,
+                    );
+                }
+            }
+            play(&mut draft.project, &[change]);
+            Ok(made)
+        })
     }
 
     fn step_changes(&self, step: u64) -> Result<Vec<Change>, Refused> {
@@ -627,6 +690,12 @@ impl Desk {
                 before: Some(before),
                 ..
             } => draft.project.timeline(before.id).is_some(),
+            // Only while the name is still the one the change gave it.
+            Change::ProjectName { before, .. } => draft.project.name == *before,
+            Change::Media { before, .. } => {
+                let id = before.as_ref().map(|m| m.id);
+                id.is_none_or(|id| draft.project.media(id) == before.as_deref())
+            }
             Change::Timeline {
                 before: None,
                 after: Some(after),
@@ -824,6 +893,7 @@ pub fn add(all: &mut Made, more: Made) {
     all.timelines.extend(more.timelines);
     all.clips.extend(more.clips);
     all.items.extend(more.items);
+    all.slices.extend(more.slices);
     all.notes.extend(more.notes);
     all.left_alone.extend(more.left_alone);
 }

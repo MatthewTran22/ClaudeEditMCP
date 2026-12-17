@@ -52,6 +52,7 @@ fn make_steps(desk: &Desk, count: usize) -> Vec<Project> {
                     },
                 }],
                 at: InsertAt::End,
+                slice: None,
             },
             _ => Command::NewTimeline {
                 name: format!("Édit ✓ {i} 日本"),
@@ -374,6 +375,7 @@ fn taking_back_a_new_edit_and_redoing_it_brings_its_contents_back() {
             timeline,
             pieces,
             at: InsertAt::End,
+            slice: None,
         },
     )
     .unwrap();
@@ -435,6 +437,7 @@ fn one_cut_among_a_thousand_clips_is_quick() {
             timeline: TimelineId(1),
             pieces,
             at: InsertAt::End,
+            slice: None,
         }],
     )
     .unwrap();

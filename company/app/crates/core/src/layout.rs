@@ -52,6 +52,13 @@ pub struct Join {
     pub length: Frames,
 }
 
+/// A part of an edit, on the timeline: from `from` up to, not including, `to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub from: Frames,
+    pub to: Frames,
+}
+
 /// Rows a lane can have.
 pub const MOST_ROWS: u8 = 4;
 
@@ -210,6 +217,21 @@ impl Layout {
 
     pub fn item(&self, id: ItemId) -> Option<&PlacedItem> {
         self.items.iter().find(|i| i.id == id)
+    }
+
+    /// Where a slice plays: from its first live clip to the end of its last. None when nothing of it
+    /// plays. Its clips sit together on Main, so nothing of another slice is in between.
+    pub fn slice(&self, t: &Timeline, slice: SliceId) -> Option<Stretch> {
+        let mut of_it = self
+            .clips
+            .iter()
+            .filter(|p| t.main[p.index].slice == Some(slice));
+        let first = of_it.next()?;
+        let last = of_it.next_back().unwrap_or(first);
+        Some(Stretch {
+            from: first.from,
+            to: last.to,
+        })
     }
 
     /// The footage on screen at a frame: which clip, and which moment on its own clock.
