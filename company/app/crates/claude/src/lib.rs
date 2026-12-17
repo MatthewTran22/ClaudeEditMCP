@@ -134,7 +134,10 @@ impl Claude {
             .map_err(|e| refused("cannot_start", e.to_string()))?;
         // After a restart an allowed Claude is still known. It must show in the window, where the person
         // can remove it, before it has run a script.
-        let known = store::read_connections(&folder);
+        // A question nobody was waiting for any more is not asked again after a restart: the Claude
+        // that asked comes back and asks for itself.
+        let mut known = store::read_connections(&folder);
+        known.retain(|c| c.allowed);
         let first_state = if known.iter().any(|c| c.allowed) {
             AssistantState::Connected
         } else {
@@ -239,9 +242,13 @@ impl Claude {
             store::write_connections(&self.folder, &all);
             drop(all);
             self.tell();
-            if !who.trusted {
-                self.engine.window().show();
-            }
+            all = lock(&self.connections);
+        }
+        // Whoever has to wait for the person, the window is shown (it may be hidden to the tray), so
+        // that the question in the middle of it is seen. Not for a Claude that is already allowed.
+        if !all.iter().any(|c| c.id == who.id && c.allowed) {
+            drop(all);
+            self.engine.window().show();
             all = lock(&self.connections);
         }
         let until = Instant::now() + longest;
@@ -251,7 +258,7 @@ impl Claude {
                 None => {
                     return Err(refused(
                         "removed",
-                        "The person removed this connection. Nothing was run.",
+                        "The person did not allow this. Nothing was run, and nothing in the project was read or changed. Do not try again unless the person asks you to.",
                     ));
                 }
                 Some(_) => {}
@@ -259,7 +266,7 @@ impl Claude {
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 let message = format!(
-                    "A new Claude ({}) is waiting for the person to press Allow in the editor. Nothing was run. The editor window has been opened for them, also from the tray. Tell the person to press Allow, wait about a minute, then send the same script again: once allowed, it stays allowed.",
+                    "A new Claude ({}) is waiting for the person to answer in the editor. Nothing was run, and nothing in the project was read or changed. The editor window has been opened for them, also from the tray. Tell the person to press Allow, wait about a minute, then send the same script again: once allowed, it stays allowed.",
                     who.name
                 );
                 return Err(refused("not_allowed", message));
@@ -356,3 +363,5 @@ mod slice_tests;
 
 #[cfg(test)]
 mod tools_tests;
+#[cfg(test)]
+mod allow_tests;

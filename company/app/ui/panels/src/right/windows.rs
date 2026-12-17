@@ -43,6 +43,64 @@ pub fn Overlays() -> impl IntoView {
         <Windows/>
         <Asking/>
         <Problems/>
+        <AllowQuestion/>
+    }
+}
+
+/// What the question says when a new Claude asks. Plain words, and the name is shown as text only.
+pub fn allow_text(name: &str) -> (String, &'static str) {
+    (
+        format!("{name} wants to use your editor."),
+        "If you allow it, it can read and change this project. It can never permanently delete anything, and your original files are never changed.",
+    )
+}
+
+/// A new Claude asks: in the middle of the window, over everything, until the person answers. Nothing
+/// the Claude asks for runs before that. The first button is "Don't allow", the one the kit's window
+/// puts the focus on, so that Enter or Space pressed by accident does not allow. Esc and the close
+/// button also mean no.
+#[component]
+fn AllowQuestion() -> impl IntoView {
+    let e = editor();
+    // A memo, so that Claude's progress does not rebuild the window (and its focus) while it is open.
+    let waiting = Memo::new(move |_| {
+        e.assistant.get().and_then(|a| {
+            a.connections
+                .into_iter()
+                .find(|c| !c.allowed)
+                .map(|c| (c.id, c.name))
+        })
+    });
+    let answer = move |allow: bool| {
+        if let Some((connection, _)) = waiting.get_untracked() {
+            e.send(Request::Assistant(if allow {
+                AssistantOrder::Allow { connection }
+            } else {
+                AssistantOrder::Remove { connection }
+            }));
+        }
+    };
+    view! {
+        {move || waiting.get().map(|(_, name)| {
+            let (who, what) = allow_text(&name);
+            view! {
+                <div class="allow">
+                    <Frame title="Claude is asking" close=move || answer(false)>
+                        <div class="in">
+                            <p><strong>{who}</strong></p>
+                            <p>{what}</p>
+                        </div>
+                        <footer>
+                            <button class="b" on:click=move |_| answer(false)>"Don't allow"</button>
+                            <button class="b box" on:click=move |ev| {
+                                // Only a real click or key by the person: a script that clicks buttons does not allow.
+                                if ev.is_trusted() { answer(true) }
+                            }>"Allow"</button>
+                        </footer>
+                    </Frame>
+                </div>
+            }
+        })}
     }
 }
 
@@ -594,5 +652,19 @@ fn Problems() -> impl IntoView {
                 }
             </For>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allow_text;
+
+    #[test]
+    fn the_question_says_who_asks_and_what_allowing_means() {
+        let (who, what) = allow_text("test");
+        assert_eq!(who, "test wants to use your editor.");
+        assert!(what.contains("read and change this project"));
+        assert!(what.contains("never permanently delete"));
+        assert!(what.contains("originals") || what.contains("original files"));
     }
 }
