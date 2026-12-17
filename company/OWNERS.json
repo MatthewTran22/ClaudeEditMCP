@@ -1,9 +1,9 @@
 {
-  "core": ["crates/core", "crates/desk"],
-  "media": ["crates/media"],
-  "playback": ["crates/playback", "ui/player"],
-  "claude": ["crates/claude"],
+  "core": ["crates/core", "crates/desk", "crates/claude"],
+  "player": ["crates/playback", "crates/media", "ui/player"],
   "timeline": ["ui/timeline"],
-  "panels": ["ui/kit", "ui/panels", "ui/shell"],
-  "desktop": ["crates/messages", "crates/engine", "crates/desktop", "ui/state", "Cargo.toml", "Cargo.lock", ".cargo", ".gitignore", "build-page.sh", "build-page.ps1"]
+  "left": ["ui/kit", "ui/panels/src/left", "ui/panels/left.css"],
+  "right": ["ui/panels/src/right", "ui/panels/src/lib.rs", "ui/panels/right.css", "ui/shell"],
+  "integrator": ["crates/messages", "crates/engine", "crates/desktop", "ui/state", "ui/simple", "ui/panels/Cargo.toml", "Cargo.toml", "Cargo.lock", ".cargo", ".gitignore", "build-page.sh", "build-page.ps1"],
+  "bridge": ["../../bridge"]
 }

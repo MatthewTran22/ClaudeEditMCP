@@ -34,19 +34,19 @@ Arrows point at what a part needs. Nothing points back up.
 | Folder | Owner | Holds | Must not |
 |---|---|---|---|
 | `crates/core` | core | Types, `apply`, `lay_out`, `captions`, `layers_at`, `check`, `review`, finding words | Touch files, threads, clocks or the screen |
-| `crates/messages` | desktop | `Request`, `Reply`, `Event`, addresses of media | Hold logic |
+| `crates/messages` | integrator | `Request`, `Reply`, `Event`, addresses of media | Hold logic |
 | `crates/desk` | core | `Desk`: the one lock, drafts, history, the saving thread | Run programs; know about Claude's scripts |
-| `crates/playback` | playback | `sound::mix`, `text::draw` | Know where sound comes from (it asks `SoundFiles`) |
-| `crates/media` | media | `MediaRoom`: import, background work, words, cache, export | Change the project, except through `Desk` |
-| `crates/engine` | desktop | `Engine::answer`, the server, importing as one step, `editor-dev` | Contain editing rules |
-| `crates/desktop` | desktop | The window, tray, file windows, clipboard | Contain anything a browser test cannot reach |
-| `crates/claude` | claude | Two tools, the door, receipts, connections | Be needed by anything |
-| `ui/state` | desktop | `Editor`: all signals, following the engine, dropped and pasted files | Draw |
-| `ui/kit` | panels | Colors, buttons, icons, times | Know about the project |
+| `crates/playback` | player | `sound::mix`, `text::draw` | Know where sound comes from (it asks `SoundFiles`) |
+| `crates/media` | player | `MediaRoom`: import, background work, words, cache, export | Change the project, except through `Desk` |
+| `crates/engine` | integrator | `Engine::answer`, the server, importing as one step, `editor-dev` | Contain editing rules |
+| `crates/desktop` | integrator | The window, tray, file windows, clipboard | Contain anything a browser test cannot reach |
+| `crates/claude` | core | Two tools, the door, receipts, connections | Be needed by anything |
+| `ui/state` | integrator | `Editor`: all signals, following the engine, dropped and pasted files, `placing` (what a click or a drop adds) | Draw |
+| `ui/kit` | left | Colors, buttons, icons, times | Know about the project |
 | `ui/timeline` | timeline | Lower half of the window, `actions`, keys | |
-| `ui/player` | playback | `Stage`: the picture, and sound | |
-| `ui/panels` | panels | Everything else on screen | Draw inside `Stage` |
-| `ui/shell` | panels | Puts the parts side by side, `index.html` | |
+| `ui/player` | player | `Stage`: the picture, and sound | |
+| `ui/panels` | left (`src/left`), right (`src/right`) | Everything else on screen | Draw inside `Stage` |
+| `ui/shell` | right | Puts the parts side by side, `index.html` | |
 
 `crates/claude` can be deleted and the rest still builds (checked).
 
