@@ -9,6 +9,8 @@ mod event;
 mod request;
 mod state;
 
+/// Here too, because export orders and previews use it.
+pub use editor_core::Stretch;
 pub use event::Event;
 pub use request::*;
 pub use state::*;

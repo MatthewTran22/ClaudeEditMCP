@@ -1,5 +1,7 @@
 use editor_core::review::{ReviewRow, RowId};
-use editor_core::{Command, Frames, InsertAt, LaneKind, Made, MediaId, Speech, TimelineId};
+use editor_core::{
+    Command, Frames, InsertAt, LaneKind, Made, MediaId, SliceId, Speech, Stretch, TimelineId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::state::*;
@@ -102,6 +104,16 @@ pub enum Request {
     // ---- Background work ----
     /// What the person is looking at, so that it is made ready first. Send it at most 5 times a second.
     LookingAt(LookingAt),
+    /// What the person is watching and where it stopped, so that Claude knows what "this one" is. Send
+    /// it when either changes, not while it plays.
+    Watching(Watching),
+    /// A small video of one slice, or of the whole edit, for watching. Answers with `Reply::Preview` at
+    /// once; `Event::Preview` follows as it gets ready. Never starts playing by itself.
+    Preview {
+        timeline: TimelineId,
+        /// None: the whole edit.
+        slice: Option<SliceId>,
+    },
     /// How well the window plays the file itself, after trying it.
     OriginalPlays {
         media: MediaId,
@@ -157,6 +169,7 @@ pub enum Reply {
     Sounds(Vec<editor_core::LibrarySound>),
     Remembered(Option<String>),
     Finished(Vec<FinishedVideo>),
+    Preview(Preview),
 }
 
 /// Where new files go.
@@ -213,6 +226,17 @@ pub struct LookingAt {
     pub to: Frames,
 }
 
+/// What the person is watching. The engine keeps the last one in memory, for Claude's `project()`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Watching {
+    pub timeline: TimelineId,
+    /// None: the whole edit.
+    pub slice: Option<SliceId>,
+    /// Where it is now, on the timeline: a preview's own time plus the start of its stretch.
+    pub at: Frames,
+    pub playing: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Plays {
     /// Jumps take under 100 ms. No preview copy is needed.
@@ -232,6 +256,9 @@ pub struct ExportOrder {
     pub size: ExportSize,
     /// Leave missing files black instead of refusing.
     pub without_missing: bool,
+    /// Only this part of the edit. None: all of it.
+    #[serde(default)]
+    pub stretch: Option<Stretch>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,4 +282,25 @@ pub struct TextPicture {
     /// The frame in pixels.
     pub frame_width: u32,
     pub frame_height: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Orders written before stretches, by a page or script of an older version, still read.
+    #[test]
+    fn an_export_order_without_a_stretch_exports_everything() {
+        let old = r#"{"timelines":[1],"name":"best of","folder":"","size":"P1080","without_missing":false}"#;
+        let order: ExportOrder = serde_json::from_str(old).unwrap();
+        assert_eq!(order.stretch, None);
+    }
+
+    /// The page that sends Insert without a slice keeps working.
+    #[test]
+    fn an_insert_without_a_slice_still_reads() {
+        let old = r#"{"Insert":{"timeline":1,"pieces":[],"at":"End"}}"#;
+        let command: Command = serde_json::from_str(old).unwrap();
+        assert!(matches!(command, Command::Insert { slice: None, .. }));
+    }
 }

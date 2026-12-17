@@ -61,6 +61,8 @@ pub struct ExportJob {
     pub order: ExportOrder,
     /// How many timelines this order made, to decide the name.
     pub several: bool,
+    /// Set for a preview of a slice: its fingerprint, which names the file.
+    pub preview: Option<String>,
     /// The project as it was when the person asked.
     pub then: Now,
 }
@@ -84,6 +86,11 @@ pub struct State {
     pub words_failed: HashMap<MediaId, String>,
     pub exports: VecDeque<ExportJob>,
     pub export_jobs: Vec<Job>,
+    /// Previews of slices, by fingerprint, and the ones that wait to be made. See `previews.rs`.
+    pub previews: HashMap<String, editor_messages::Preview>,
+    pub preview_queue: VecDeque<ExportJob>,
+    /// The preview being made now, with its job, so that `progress` can tell where it is.
+    pub preview_running: Option<(JobId, String)>,
     pub cancelled: HashSet<JobId>,
     pub next_job: u32,
     pub dirty_media: HashSet<MediaId>,

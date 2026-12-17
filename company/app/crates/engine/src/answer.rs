@@ -197,6 +197,12 @@ impl Engine {
 
             Request::Sounds => return Ok(Reply::Sounds(desk.now().library.sounds.to_vec())),
             Request::LookingAt(what) => open.media.looking_at(what),
+            Request::Watching(what) => {
+                *self.watching.lock().unwrap_or_else(PoisonError::into_inner) = Some(what);
+            }
+            Request::Preview { timeline, slice } => {
+                return Ok(Reply::Preview(open.media.preview(timeline, slice)?));
+            }
             Request::OriginalPlays { media, how } => open.media.original_plays(media, how),
             Request::WriteDownWords { media } => open.media.write_down_words(media)?,
             Request::Export { order } => return Ok(Reply::Job(open.media.export(&order)?)),
@@ -285,6 +291,7 @@ fn kind(request: &Request) -> &'static str {
         Request::OpenProject { .. } => "OpenProject",
         Request::NewProject { .. } => "NewProject",
         Request::Export { .. } => "Export",
+        Request::Preview { .. } => "Preview",
         Request::Review => "Review",
         Request::Finished => "Finished",
         Request::Assistant(_) => "Assistant",

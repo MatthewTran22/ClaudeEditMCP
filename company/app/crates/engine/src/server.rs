@@ -76,6 +76,7 @@ pub async fn serve(
         .route(address::TEXT, post(text))
         .route("/finished/{id}", get(finished))
         .route("/media/{id}/original", get(original))
+        .route("/preview/{key}", get(preview))
         .route("/media/{id}/piece/{number}", get(piece))
         .route("/media/{id}/thumbs/{sheet}", get(thumbs))
         .route("/media/{id}/wave/{level}", get(wave))
@@ -255,6 +256,14 @@ async fn original(State(s): State<Serving>, Path(id): Path<u32>, headers: Header
 
 async fn finished(State(s): State<Serving>, Path(id): Path<u32>, headers: HeaderMap) -> Response {
     send_file(s.engine.finished_file(id), &headers).await
+}
+
+async fn preview(
+    State(s): State<Serving>,
+    Path(key): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    send_file(s.engine.open().media.preview_file(&key), &headers).await
 }
 
 async fn piece(

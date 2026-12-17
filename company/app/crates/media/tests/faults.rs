@@ -99,6 +99,7 @@ fn a_file_changed_after_import_is_noticed_and_not_exported() {
                     },
                 }],
                 at: InsertAt::End,
+                slice: None,
             }],
         )
         .expect("insert");
@@ -127,6 +128,7 @@ fn a_file_changed_after_import_is_noticed_and_not_exported() {
         folder: lab.folder.join("out").to_string_lossy().to_string(),
         size: ExportSize::Preview,
         without_missing: false,
+        stretch: None,
     };
     let message = match lab.media.export(&order) {
         Err(refused) => refused.message,

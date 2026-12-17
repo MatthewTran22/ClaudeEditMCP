@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use editor_core::{Author, Facts, MediaId, Project, Ticks, TimelineId};
+use editor_core::{Author, Facts, MediaId, Project, SliceId, Stretch, Ticks, TimelineId};
 use serde::{Deserialize, Serialize};
 
 /// Everything the page needs to draw itself, apart from words, pictures and sound.
@@ -38,6 +38,32 @@ pub struct FinishedVideo {
     pub time: u64,
     /// The file is gone from the disk.
     pub missing: bool,
+}
+
+/// A small video of a slice or of a whole edit, made to be watched in the app. Kept in the cache by
+/// `key`, so an unchanged slice is made once and an old one is never shown as new.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preview {
+    pub timeline: TimelineId,
+    /// None: the whole edit.
+    pub slice: Option<SliceId>,
+    /// The part of the timeline it shows, when it was asked for.
+    pub stretch: Stretch,
+    /// A fingerprint of everything that shows in the stretch. Goes in `address::preview`.
+    pub key: String,
+    pub state: PreviewState,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PreviewState {
+    Making {
+        percent: u8,
+    },
+    /// Can be played from `address::preview(key)`.
+    Ready,
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

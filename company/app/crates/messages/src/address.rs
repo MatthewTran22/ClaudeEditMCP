@@ -59,3 +59,8 @@ pub const SAMPLE_RATE: u32 = 48_000;
 pub fn finished(id: u32) -> String {
     format!("/finished/{id}")
 }
+
+/// A preview from `Request::Preview`, in parts like `original`. 404 until it is ready.
+pub fn preview(key: &str) -> String {
+    format!("/preview/{key}")
+}

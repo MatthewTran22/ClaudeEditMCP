@@ -75,6 +75,7 @@ fn inner() {
                 span,
             }],
             at: InsertAt::End,
+            slice: None,
         }],
     )
     .expect("insert");
@@ -85,6 +86,7 @@ fn inner() {
         folder: out.to_string_lossy().to_string(),
         size: ExportSize::Preview,
         without_missing: false,
+        stretch: None,
     };
     let job = media.export(&order).expect("starts");
     let done = media

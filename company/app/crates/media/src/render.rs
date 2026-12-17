@@ -307,7 +307,7 @@ impl Renderer {
             "-frames:v",
             "1",
             "-vf",
-            &format!("scale={fw}:{fh},format=rgba"),
+            &format!("scale={fw}:{fh}:flags=lanczos,format=rgba"),
             "-f",
             "rawvideo",
             "-",
@@ -377,7 +377,7 @@ impl Decoder {
         command.args([
             "-an",
             "-vf",
-            &format!("fps={rate_out:.6},scale={width}:{height},format=rgba"),
+            &format!("fps={rate_out:.6},scale={width}:{height}:flags=lanczos,format=rgba"),
             "-f",
             "rawvideo",
             "-",

@@ -18,7 +18,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use editor_core::{Clipping, Refused, refused};
 use editor_desk::{Desk, Events};
 use editor_media::{MediaRoom, Tools};
-use editor_messages::{AssistantOrder, AssistantStatus, Event, RecentProject};
+use editor_messages::{AssistantOrder, AssistantStatus, Event, RecentProject, Watching};
 use projects::{find_project, recent_that_exist};
 
 pub use log::Log;
@@ -45,6 +45,8 @@ pub struct Engine {
     assistant: OnceLock<Arc<dyn Assistant>>,
     log: Log,
     settings_lock: Mutex<()>,
+    /// What the person watches now, as the page last said. Only in memory: it means nothing later.
+    watching: Mutex<Option<Watching>>,
 }
 
 /// The open project: the edit, and the files behind it.
@@ -98,6 +100,7 @@ impl Engine {
             assistant: OnceLock::new(),
             log,
             settings_lock: Mutex::new(()),
+            watching: Mutex::default(),
         };
         engine.remember_project(&folder);
         let engine = Arc::new(engine);
@@ -136,6 +139,11 @@ impl Engine {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// What the person watches now, for Claude's `project()`. None until the page has said.
+    pub fn watching(&self) -> Option<Watching> {
+        *self.watching.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn events(&self) -> Events {

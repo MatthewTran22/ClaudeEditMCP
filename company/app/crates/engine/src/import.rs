@@ -282,6 +282,7 @@ fn insert(timeline: TimelineId, id: MediaId, kind: &MediaKind, at: InsertAt) -> 
             span,
         }],
         at,
+        slice: None,
     }
 }
 

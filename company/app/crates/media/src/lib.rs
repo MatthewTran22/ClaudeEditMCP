@@ -4,6 +4,7 @@
 //! Where things are:
 //! - `work.rs`    the queue, the cache folders, and the three ffmpeg threads
 //! - `hear.rs`    the Whisper thread; `words.rs` checks its times against the sound (`ears.rs`)
+//! - `previews.rs` small videos of slices, made with the export code
 //! - `export.rs`  export, `render.rs` the drawing, `audio.rs` loudness; `sheet.rs` pictures for Claude
 //! - `sounds.rs`  the sounds that come with the app; `facts.rs` captions already on the picture
 
@@ -14,6 +15,7 @@ mod export;
 mod facts;
 mod hear;
 mod leftovers;
+mod previews;
 mod probe;
 mod procs;
 mod render;
@@ -96,6 +98,8 @@ impl MediaRoom {
         spawn("media-whisper", Box::new(move || s.whisper_thread()));
         let s = shared.clone();
         spawn("media-export", Box::new(move || s.export_thread()));
+        let s = shared.clone();
+        spawn("media-preview", Box::new(move || s.preview_thread()));
         let s = shared.clone();
         spawn("media-tell", Box::new(move || s.ticker_thread()));
         Arc::new(MediaRoom {

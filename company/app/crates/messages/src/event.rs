@@ -1,4 +1,4 @@
-use editor_core::{Author, Change, Facts, HeardPart, MediaId, TimelineId};
+use editor_core::{Author, Change, Facts, HeardPart, MediaId, SliceId, TimelineId};
 use serde::{Deserialize, Serialize};
 
 use crate::state::*;
@@ -55,4 +55,12 @@ pub enum Event {
     Show {
         timeline: TimelineId,
     },
+    /// Claude asks to put this slice, or the whole edit, in front of the person. It never starts
+    /// playing by itself: only a press on Play does.
+    Watch {
+        timeline: TimelineId,
+        slice: Option<SliceId>,
+    },
+    /// A preview got further: made, ready or failed.
+    Preview(Preview),
 }

@@ -67,6 +67,8 @@ impl Browser {
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-extensions",
+                // Nothing a test opens may ever make a sound.
+                "--mute-audio",
                 "--window-size=1440,900",
             ])
             .arg(format!("--remote-debugging-port={PORT}"))

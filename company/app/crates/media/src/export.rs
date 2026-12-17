@@ -51,21 +51,21 @@ fn block_frames(rate: editor_core::Rate) -> i64 {
     (rate.frames / rate.seconds).max(1)
 }
 
-/// Mix the whole edit one block after another and hand each block, with the frame it starts at, to
-/// `each`. The blocks start where `mix` itself starts them and have the length `samples_between` gives,
-/// so together they are exactly one single `mix` call.
+/// Mix frames `from` to `to` of the edit one block after another and hand each block, with the frame it
+/// starts at, to `each`. The blocks start where `mix` itself starts them and have the length
+/// `samples_between` gives, so together they are exactly one single `mix` call.
 fn mix_in_blocks(
     project: &editor_core::Project,
     library: &editor_core::Library,
     t: &Timeline,
     layout: &editor_core::Layout,
     files: &dyn SoundFiles,
+    (from, to): (i64, i64),
     each: &mut dyn FnMut(Frames, Vec<f32>) -> Result<(), Refused>,
 ) -> Result<(), Refused> {
-    let total = layout.length.0;
-    let mut f = 0;
-    while f < total {
-        let upto = (f + block_frames(t.rate)).min(total);
+    let mut f = from;
+    while f < to {
+        let upto = (f + block_frames(t.rate)).min(to);
         let samples = samples_between(Frames(f), Frames(upto), t.rate);
         each(
             Frames(f),
@@ -87,10 +87,22 @@ impl Shared {
             let t = then.project.timeline(*id).ok_or_else(|| {
                 refused("no_such_timeline", format!("There is no edit t{}.", id.0))
             })?;
-            if lay_out(t).length.0 <= 0 {
+            let length = lay_out(t).length.0;
+            if length <= 0 {
                 return Err(refused(
                     "empty_edit",
                     format!("{} has nothing in it yet.", t.name),
+                ));
+            }
+            if let Some(part) = order.stretch
+                && (part.from.0 < 0 || part.to.0 > length || part.from.0 >= part.to.0)
+            {
+                return Err(refused(
+                    "bad_stretch",
+                    format!(
+                        "{} is {length} frames long, so frames {} to {} are not part of it.",
+                        t.name, part.from.0, part.to.0
+                    ),
                 ));
             }
         }
@@ -121,6 +133,7 @@ impl Shared {
                 timeline: *id,
                 order: order.clone(),
                 several: order.timelines.len() > 1,
+                preview: None,
                 then: then_clone(&then),
             });
         }
@@ -200,7 +213,10 @@ impl Shared {
         state.dirty_jobs = true;
     }
 
-    fn progress(&self, job: JobId, done: f64, started: Instant) {
+    pub fn progress(&self, job: JobId, done: f64, started: Instant) {
+        if self.preview_progress(job, done) {
+            return;
+        }
         let left = if done > 0.02 {
             Some((started.elapsed().as_secs_f64() * (1.0 - done) / done) as u32)
         } else {
@@ -216,7 +232,7 @@ impl Shared {
         self.lock().cancelled.contains(&job) || self.stopping()
     }
 
-    fn export_one(
+    pub fn export_one(
         self: &Arc<Self>,
         job: &ExportJob,
         started: Instant,
@@ -314,14 +330,17 @@ impl Shared {
         let (t, layout, words) = parts;
         let (width, height) = size;
         let project = job.then.project.clone();
-        let total = layout.length.0;
+        // A stretch past the end (the edit got shorter since the order) is cut to what is there.
+        let range = range_of(&job.order, layout.length.0);
+        let (begin, end) = range;
+        let total = end - begin;
         let encoder = self.encoder()?;
         let folder = PathBuf::from(&job.order.folder);
         self.check_disk(&folder, total, t.rate, width, height)?;
 
         // 1. Sound: mixed to a file, measured, then turned to -14 LUFS and limited.
         let final_sound = work.join("sound.f32");
-        self.make_sound(job, work, &final_sound, parts, started)?;
+        self.make_sound(job, work, &final_sound, parts, range, started)?;
 
         // 2. Pictures, drawn and sent to the encoder.
         let temp = work.join("video.mp4");
@@ -422,7 +441,7 @@ impl Shared {
         let mut soon = Vec::new();
         let mut drawn = Ok(());
         let (mut drawing, mut sending) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
-        for f in 0..total {
+        for f in begin..end {
             if self.cancelled(job.id) {
                 drawn = Err(refused("cancelled", "Export stopped."));
                 break;
@@ -435,10 +454,14 @@ impl Shared {
                 }
                 self.set_job(job.id, |j| j.state = JobState::Running);
             }
-            if f % 5 == 0 {
-                soon = layers_at(&project, t, layout, words, Frames((f + 20).min(total - 1)));
-                if f % 60 == 0 {
-                    self.progress(job.id, 0.1 + 0.9 * f as f64 / total as f64, started);
+            if (f - begin) % 5 == 0 {
+                soon = layers_at(&project, t, layout, words, Frames((f + 20).min(end - 1)));
+                if (f - begin) % 60 == 0 {
+                    self.progress(
+                        job.id,
+                        0.1 + 0.9 * (f - begin) as f64 / total as f64,
+                        started,
+                    );
                     if free_space(&folder) < lowest_free() {
                         drawn = Err(refused(
                             "disk_full",
@@ -509,7 +532,11 @@ impl Shared {
         } else {
             name
         };
-        let target = free_name(&folder, &name)?;
+        // A preview has the name its fingerprint gives it: the same one again is the same video.
+        let target = match &job.preview {
+            Some(key) => folder.join(format!("{key}.mp4")),
+            None => free_name(&folder, &name)?,
+        };
         std::fs::rename(&temp, &target).map_err(|e| {
             refused(
                 "cannot_write",
@@ -529,10 +556,11 @@ impl Shared {
             &editor_core::Layout,
             &[editor_core::captions::Caption],
         ),
+        (begin, end): (i64, i64),
         started: Instant,
     ) -> Result<(), Refused> {
         let (t, layout, _) = parts;
-        let total = layout.length.0;
+        let total = end - begin;
         let files = ExportSound(self.clone());
         let failed =
             |e: std::io::Error| refused("cannot_write", format!("Can't write the sound: {e}"));
@@ -546,6 +574,7 @@ impl Shared {
                 t,
                 layout,
                 &files,
+                (begin, end),
                 &mut |from, block| {
                     if self.cancelled(job.id) {
                         return Err(refused("cancelled", "Export stopped."));
@@ -560,7 +589,7 @@ impl Shared {
                             .collect::<Vec<u8>>(),
                     )
                     .map_err(failed)?;
-                    let done = from.0 + block_frames(t.rate);
+                    let done = from.0 - begin + block_frames(t.rate);
                     if done % (block_frames(t.rate) * 20) == 0 {
                         self.progress(job.id, 0.1 * done as f64 / total as f64, started);
                     }
@@ -664,7 +693,15 @@ impl Renderer {
     }
 }
 
-fn then_clone(now: &editor_desk::Now) -> editor_desk::Now {
+/// The frames of the edit that an order makes a video of.
+fn range_of(order: &ExportOrder, length: i64) -> (i64, i64) {
+    match order.stretch {
+        Some(part) => (part.from.0.max(0), part.to.0.min(length)),
+        None => (0, length),
+    }
+}
+
+pub fn then_clone(now: &editor_desk::Now) -> editor_desk::Now {
     editor_desk::Now {
         project: now.project.clone(),
         library: now.library.clone(),
@@ -888,10 +925,18 @@ mod tests {
         let library = Library::default();
         let layout = lay_out(&t);
         let mut joined: Vec<f32> = Vec::new();
-        mix_in_blocks(&project, &library, &t, &layout, &Tone, &mut |_, block| {
-            joined.extend(block);
-            Ok(())
-        })
+        mix_in_blocks(
+            &project,
+            &library,
+            &t,
+            &layout,
+            &Tone,
+            (0, layout.length.0),
+            &mut |_, block| {
+                joined.extend(block);
+                Ok(())
+            },
+        )
         .unwrap();
         let whole = mix(
             &project,
