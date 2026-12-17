@@ -1,7 +1,7 @@
 # The video editor. Read ../ARCHITECTURE.md first.
 [workspace]
 resolver = "3"
-members = ["crates/*", "ui/*"]
+members = ["crates/core"]
 
 [workspace.package]
 version = "0.1.0"

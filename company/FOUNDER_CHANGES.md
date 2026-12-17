@@ -91,3 +91,20 @@ He hates edits that are choppy because every silence was removed, with the pictu
 
 ## The look is approved (17 December)
 The founder saw the mock in design/mock and is happy with it. Build the front end to match it closely. Do not redesign it. One fix: when a video already has words on screen, the editor notices and leaves its own captions off.
+
+## The test this app must pass (17 December)
+The founder's point: the highlight video in highlight/best-of.mp4 was made with custom code and ffmpeg, so it did not test the product. The real test:
+
+**A fresh Claude with only `search` and `execute`, no shell, no code of its own outside execute, no ffmpeg, remakes a video like highlight/best-of.mp4 from the same stream.** The plan is in highlight/make.py, which shows every cut, zoom, sound and label it needed. The AI tester runs this test, and whatever it cannot do is a bug.
+
+So `execute` must be able to:
+- build one video out of many moments, in any order, and trim, move and remove each one by its id
+- zoom to the face, a point or a box, at a word or a time, with easing
+- freeze, speed up, slow down, fade, go black or black and white, and join moments with a simple transition
+- add, move and remove text and labels, with a style and a way in and out
+- add sounds and music at a word or a time, set their volume, and lower the talking under them
+- add images and other videos on top
+- hide words that are already on screen, and add its own captions from corrected words
+- check the result, all in one call: the words as they will be heard, pictures at the joins, loudness, and warnings (jump cuts in the same framing, choppy pieces, sounds that bury words or cannot be heard, labels too short to read, something covering the face). This is the tough viewer's job, built in.
+
+Sounds: the app comes with a small library of sounds that are free to use, searchable by what they are for, and Claude picks from it. Start from highlight/sounds and its CREDITS.md. People can add their own. Generating new sounds is not part of this version.
