@@ -85,6 +85,51 @@ impl Word {
 }
 
 impl Speech {
+    /// Whether every moment from `from` to `to` has been listened to. A file that is finished is
+    /// covered everywhere. A little slack (50 ms) so that parts that meet at a rounded time still join.
+    pub fn covers(&self, from: Ticks, to: Ticks) -> bool {
+        if self.finished || to <= from {
+            return true;
+        }
+        let slack = Ticks::from_seconds(0.05);
+        let mut at = from;
+        for span in &self.heard {
+            if span.from <= at + slack && span.to > at {
+                at = span.to;
+            }
+        }
+        at + slack >= to
+    }
+
+    /// How much of `from..to` has been listened to.
+    pub fn heard_within(&self, from: Ticks, to: Ticks) -> Ticks {
+        if self.finished {
+            return (to - from).max(Ticks::ZERO);
+        }
+        let (mut total, mut upto) = (0i64, from.0);
+        for span in &self.heard {
+            let (a, b) = (span.from.0.max(upto), span.to.0.min(to.0));
+            if b > a {
+                total += b - a;
+            }
+            upto = upto.max(span.to.0);
+        }
+        Ticks(total)
+    }
+
+    /// The stretches that have been listened to, joined where they touch.
+    pub fn heard_stretches(&self) -> Vec<Span> {
+        let slack = Ticks::from_seconds(0.05);
+        let mut out: Vec<Span> = Vec::new();
+        for span in &self.heard {
+            match out.last_mut() {
+                Some(last) if span.from <= last.to + slack => last.to = last.to.max(span.to),
+                _ => out.push(*span),
+            }
+        }
+        out
+    }
+
     /// Put in what was just heard in one part of the file, instead of what was there before.
     pub fn put(&mut self, part: &HeardPart) {
         let Span { from, to } = part.span;

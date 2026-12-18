@@ -319,13 +319,14 @@ fn remove(media: &Media) {
 fn file_menu(media: &Arc<Media>, renaming: RwSignal<Option<MediaId>>) -> Vec<Entry> {
     let e = editor();
     let id = media.id;
-    let words_can_be_written = media.kind.has_sound()
+    let words_can_be_made = media.kind.has_sound()
         && e.media.with_untracked(|all| {
             all.get(&id).is_some_and(|s| {
                 !s.missing
                     && matches!(
                         s.words,
                         editor_messages::WordsStatus::NotStarted
+                            | editor_messages::WordsStatus::Partial { .. }
                             | editor_messages::WordsStatus::NoSpeech
                             | editor_messages::WordsStatus::Failed { .. }
                     )
@@ -339,10 +340,28 @@ fn file_menu(media: &Arc<Media>, renaming: RwSignal<Option<MediaId>>) -> Vec<Ent
                 path: m2.path.clone(),
             });
         }),
-        Entry::item("Write down the words", move || {
-            editor().send(Request::WriteDownWords { media: id });
+        Entry::item("Get all the words", move || {
+            // After a failure, or when nothing was heard, listen again from the start. Otherwise keep what is made.
+            let again = editor().media.with_untracked(|all| {
+                all.get(&id).is_some_and(|s| {
+                    matches!(
+                        s.words,
+                        editor_messages::WordsStatus::NoSpeech
+                            | editor_messages::WordsStatus::Failed { .. }
+                    )
+                })
+            });
+            editor().send(if again {
+                Request::WriteDownWords { media: id }
+            } else {
+                Request::GetWords {
+                    media: id,
+                    from: None,
+                    to: None,
+                }
+            });
         })
-        .disabled_if(!words_can_be_written),
+        .disabled_if(!words_can_be_made),
         Entry::Line,
         Entry::item("Find file...", move || find_file(id)),
         Entry::item("Rename", move || renaming.set(Some(id))).key("F2"),

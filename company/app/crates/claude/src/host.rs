@@ -305,16 +305,48 @@ impl Session {
                 ),
             ));
         }
-        let percent = self.speech(id).map_or(0, |s| {
-            (heard_seconds(&s) / length.seconds().max(1.0) * 100.0) as u32
-        });
+        // Exactly this stretch is asked for, and it goes on being made if this call ends first.
+        let media_room = self.engine.open().media.clone();
+        let _ = media_room.ask_words(id, Some(from), Some(to), false);
+        let (percent, left) = media_room.words_progress(id, from, to);
+        let left = match left {
+            Some(s) if s >= 60 => format!(", about {} min left", s.div_ceil(60)),
+            Some(s) => format!(", about {s} s left"),
+            None => String::new(),
+        };
         self.waiting = Some((id, from, to));
         Err(refused(
             "words_not_ready",
             format!(
-                "The words of {name} are still being written down ({percent}% so far). Run the same script again in a minute."
+                "Getting the words of {name} for {} to {}: {percent}%{left}. It carries on by itself. Call again.",
+                clock(from),
+                clock(to)
             ),
         ))
+    }
+
+    /// Which stretches of a file have words, and how to get the rest. Empty when all are there.
+    pub fn words_note(&self, id: MediaId) -> String {
+        let Ok(media) = self.media(id) else {
+            return String::new();
+        };
+        if !media.kind.has_sound() {
+            return String::new();
+        }
+        let length = media.kind.length().unwrap_or(Ticks::ZERO);
+        match self.speech(id) {
+            Some(s) if s.finished => String::new(),
+            Some(s) if !s.heard.is_empty() => format!(
+                "Words are made for {} of {}. The rest has no words yet: ask for a stretch with words(m, from, to), then try again.",
+                s.heard_stretches()
+                    .iter()
+                    .map(|h| format!("{} to {}", clock(h.from), clock(h.to)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                clock(length)
+            ),
+            _ => "No words are made for this file yet: ask for a stretch with words(m, from, to), then try again.".to_string(),
+        }
     }
 
     /// What the media part says went wrong with the words of a file, without any file path.
@@ -453,12 +485,17 @@ impl Session {
                 ", words: FAILED. {}",
                 self.words_failure(m.id).unwrap_or_default()
             ),
-            (true, None) => ", words: not yet".to_string(),
+            (true, None) => ", words: not made yet (words(m, from, to) makes the words of a stretch)".to_string(),
             (true, Some(s)) if s.finished => format!(", words: {}", s.words.len()),
+            (true, Some(s)) if s.heard.is_empty() => ", words: not made yet (words(m, from, to) makes the words of a stretch)".to_string(),
             (true, Some(s)) => format!(
-                ", words: {}% heard",
-                (heard_seconds(&s) / m.kind.length().map_or(1.0, |l| l.seconds().max(1.0)) * 100.0)
-                    as u32
+                ", words: {} of {} (the rest: words(m, from, to))",
+                s.heard_stretches()
+                    .iter()
+                    .map(|h| format!("{}-{}", clock(h.from), clock(h.to)))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                clock(m.kind.length().unwrap_or(Ticks::ZERO))
             ),
         };
         let missing = if self.is_missing(m.id) {
@@ -602,8 +639,8 @@ impl Session {
         let phrase = phrase
             .as_str()
             .ok_or_else(|| bad("find(m, \"words\"): give the words as text."))?;
-        let length = self.media(id)?.kind.length().unwrap_or(Ticks::ZERO);
-        self.need_words(id, Ticks::ZERO, length)?;
+        // Only the words that exist are searched. Nothing is made for a search.
+        let note = self.words_note(id);
         let mut found = self.find_phrase(id, phrase)?;
         if let Some(near) = opts.get("near") {
             let near = ticks(near)?;
@@ -626,8 +663,14 @@ impl Session {
             })
             .collect();
         Ok(if lines.is_empty() {
-            json!(format!("\"{phrase}\" is not said in this file."))
+            json!(format!(
+                "\"{phrase}\" is not said in the words that exist. {note}"
+            ).trim_end().to_string())
+        } else if note.is_empty() {
+            json!(lines)
         } else {
+            let mut lines = lines;
+            lines.push(format!("Searched only the words that exist. {note}"));
             json!(lines)
         })
     }
@@ -761,15 +804,20 @@ impl Session {
 
     fn fix_words(&mut self, media: MediaId, heard: &Value, text: &Value) -> Res<Value> {
         let (heard, text) = (heard.as_str().unwrap_or(""), text.as_str().unwrap_or(""));
-        let length = self.media(media)?.kind.length().unwrap_or(Ticks::ZERO);
-        self.need_words(media, Ticks::ZERO, length)?;
+        // Fixed where the words exist. Nothing is made for it.
+        let note = self.words_note(media);
         let made = self.apply(Command::FixEverywhere {
             media,
             heard: heard.into(),
             text: text.into(),
         })?;
         self.words.remove(&media);
-        Ok(json!(made.notes.first().cloned().unwrap_or_default()))
+        let first = made.notes.first().cloned().unwrap_or_default();
+        Ok(json!(if note.is_empty() {
+            first
+        } else {
+            format!("{first} Fixed in the words that exist. {note}").trim().to_string()
+        }))
     }
 
     // ---- Opening an edit ----

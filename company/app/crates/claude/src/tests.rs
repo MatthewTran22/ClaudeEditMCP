@@ -1128,14 +1128,32 @@ fn words_that_are_not_written_down_yet_are_a_plain_wait() {
     assert!(
         answer.failed()
             && answer.text.contains("words_not_ready")
-            && answer.text.contains("still being written"),
+            && answer.text.contains("Getting the words of New.mp4 for 0:00 to 1:00")
+            && answer.text.contains("0%")
+            && answer.text.contains("Call again"),
         "{}",
         answer.text
     );
+    // The ask is kept when the call ends: exactly that stretch is being made, with its own line.
+    let jobs = lab.engine.open().media.jobs();
+    assert!(
+        jobs.iter().any(|j| matches!(j.kind, editor_messages::JobKind::Words { .. })
+            && j.title.contains("0:00 to 1:00")),
+        "{jobs:?}"
+    );
+    // A search and a spelling fix use the words that exist, and say what is missing. They start nothing.
+    let found = run(&lab, r#"return find("m2", "hello")"#);
+    assert!(
+        found.text.contains("No words are made for this file yet"),
+        "{}",
+        found.text
+    );
+    let asks = lab.engine.open().media.jobs().len();
+    assert_eq!(asks, jobs.len(), "a search must not ask for words");
     assert!(
         run(&lab, "return project()")
             .text
-            .contains("words: not yet")
+            .contains("words: not made yet")
     );
     let _ = std::fs::remove_dir_all(&tools_folder);
 }

@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use editor_core::{Author, Facts, MediaId, Project, SliceId, Stretch, Ticks, TimelineId};
+use editor_core::{
+    Author, Facts, MediaId, Project, SliceId, Span, Stretch, Ticks, TimelineId,
+};
 use serde::{Deserialize, Serialize};
 
 /// Everything the page needs to draw itself, apart from words, pictures and sound.
@@ -97,6 +99,9 @@ pub struct MediaStatus {
     /// not one of the person's files.
     #[serde(default)]
     pub app_sound: bool,
+    /// The stretches of the file whose words are made. Words are made when someone asks.
+    #[serde(default)]
+    pub words_heard: Vec<Span>,
 }
 
 /// Which file the players should use.
@@ -118,9 +123,15 @@ pub const PIECE_SECONDS: i64 = 10;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum WordsStatus {
+    /// No words made yet. They are made when the person or Claude asks.
     #[default]
     NotStarted,
+    /// Being made for something that was asked for. `percent` is of that stretch.
     Working {
+        percent: u8,
+    },
+    /// Some stretches are made, nothing is being made. `percent` of the file.
+    Partial {
         percent: u8,
     },
     Done,

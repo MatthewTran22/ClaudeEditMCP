@@ -91,8 +91,11 @@ pub fn state_of(status: &MediaStatus, has_sound: bool, music: bool) -> Option<St
         return None;
     }
     match &status.words {
-        WordsStatus::Working { percent } => state(&format!("Writing down words {percent}%")),
-        WordsStatus::NoSpeech | WordsStatus::NotStarted => state("No words"),
+        WordsStatus::Working { percent } => state(&format!("Getting the words {percent}%")),
+        WordsStatus::Partial { percent } => state(&format!("Words made for {percent}%")),
+        // Made when someone asks. Never "No words" for what was not listened to.
+        WordsStatus::NotStarted => state("Words not made yet"),
+        WordsStatus::NoSpeech => state("No words"),
         WordsStatus::Done => None,
         WordsStatus::Failed { message } => Some(State {
             // Music without words is no problem: the reason stays on hover, quietly.
@@ -103,20 +106,20 @@ pub fn state_of(status: &MediaStatus, has_sound: bool, music: bool) -> Option<St
             },
             bad: !music,
             more: Some(format!(
-                "{message} To try again, right-click and choose Write down the words."
+                "{message} To try again, right-click and choose Get all the words."
             )),
         }),
     }
 }
 
-/// "Writing down words 34%" for the first of these files whose words are being written, so that the
+/// "Getting the words 34%" for the first of these files whose words are being made, so that the
 /// Words tab can say why a list is short.
 pub fn words_progress(
     statuses: &HashMap<MediaId, MediaStatus>,
     files: &[MediaId],
 ) -> Option<String> {
     files.iter().find_map(|id| match &statuses.get(id)?.words {
-        WordsStatus::Working { percent } => Some(format!("Writing down words {percent}%")),
+        WordsStatus::Working { percent } => Some(format!("Getting the words {percent}%")),
         _ => None,
     })
 }
@@ -188,6 +191,7 @@ mod tests {
             ready,
             words,
             app_sound: false,
+            words_heard: Vec::new(),
         }
     }
 
@@ -200,7 +204,7 @@ mod tests {
             state_of(&words(WordsStatus::Working { percent: 34 }), true, false)
                 .unwrap()
                 .text,
-            "Writing down words 34%"
+            "Getting the words 34%"
         );
         assert_eq!(
             state_of(&status(40, WordsStatus::Done, false), true, false)
@@ -220,6 +224,25 @@ mod tests {
         .unwrap();
         assert_eq!(failed.text, "Speech model missing");
         assert!(failed.bad && failed.more.is_some());
+        // Words are made when asked for. What nobody asked for is "not made yet", never "No words".
+        assert_eq!(
+            state_of(&words(WordsStatus::NotStarted), true, false)
+                .unwrap()
+                .text,
+            "Words not made yet"
+        );
+        assert_eq!(
+            state_of(&words(WordsStatus::Partial { percent: 12 }), true, false)
+                .unwrap()
+                .text,
+            "Words made for 12%"
+        );
+        assert_eq!(
+            state_of(&words(WordsStatus::NoSpeech), true, false)
+                .unwrap()
+                .text,
+            "No words"
+        );
         let music = state_of(
             &words(WordsStatus::Failed {
                 message: "Whisper wrote no words.".into(),
@@ -243,7 +266,7 @@ mod tests {
         assert_eq!(words_progress(&all, &[MediaId(1), MediaId(3)]), None);
         assert_eq!(
             words_progress(&all, &[MediaId(1), MediaId(2)]).as_deref(),
-            Some("Writing down words 34%")
+            Some("Getting the words 34%")
         );
     }
 
@@ -304,7 +327,7 @@ mod tests {
         let job = |state, seconds_left| Job {
             id: JobId(1),
             kind: JobKind::Words { media: MediaId(1) },
-            title: "Writing down words".into(),
+            title: "Getting the words".into(),
             percent: 62,
             seconds_left,
             state,
@@ -312,7 +335,7 @@ mod tests {
         let (short, long) = job_line(&job(JobState::Running, Some(230)));
         assert_eq!(
             (short.as_str(), long.as_deref()),
-            ("Writing down words, 62%", Some(", about 4 min left"))
+            ("Getting the words, 62%", Some(", about 4 min left"))
         );
         assert_eq!(
             job_line(&job(JobState::Running, Some(40))).1.as_deref(),
@@ -320,7 +343,7 @@ mod tests {
         );
         assert_eq!(
             job_line(&job(JobState::Paused, Some(40))).0,
-            "Writing down words, 62%, paused"
+            "Getting the words, 62%, paused"
         );
         let all = [job(JobState::Waiting, None), job(JobState::Running, None)];
         assert_eq!(shown_job(&all).unwrap().state, JobState::Running);
