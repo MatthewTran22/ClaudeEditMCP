@@ -39,3 +39,17 @@ Real mouse and key events through the DevTools protocol, one script per kind: cl
 - "Deleted N clips and M things" notes stay on screen after Undo (kit report list, not changed).
 - Claude's tools do not know `RemoveRaw` yet (crates/claude).
 - Four media tests and the two-guides test fail only in a worktree (git-ignored sounds and Whisper tools missing, CRLF in the plan text).
+
+## crates/draw (slice D2): the drawer for characters and props
+One drawer for export (native) and page (wasm), on `tiny-skia` 0.12 only. No files, threads, fonts, clock or randomness. API:
+- `draw_figure(&Figure, &Pose, w, h) -> Option<Pixmap>`; `draw_figure_into(&mut Pixmap, ..)` draws over a picture already there (a figure with `picture`: the caller draws the picture first).
+- `draw_prop(PropKind, &Pose, w, h)`; `draw_bubble(kind, w, h, body [l,t,w,h], tip, line_width)` is the white shape with its tail (the words are a separate text layer).
+- `samples::{all, stressed, props, case_names, render_case}` is the table of test poses; `fingerprint(&Pixmap)` is the golden hash.
+Pixels are premultiplied RGBA (`Pixmap::data()`); a canvas wants `demultiply()` first.
+Rules of the drawing (core's K2 must match them):
+- A figure is fitted into the middle of the box from its own bounds united with the unit square (-1..1), the same for every pose, so poses never change its size. Drops use the same units; they are not turned or flipped with the body (core puts them where they go). Keep drops inside -1..1 or they are cut off.
+- `Pose::turn` and stretch are round the middle of those bounds. A part turns round its own middle; a `Line` part round its first end (shoulder/hip), so put the joint first. The face goes with the `Head` part, or with the body if there is none.
+- Rectangles and ovals get their outline as a larger dark fill underneath (cheap); polygons and lines are stroked.
+Tests: `cargo test -p editor-draw` (golden fingerprints in `tests/golden.txt` for 4 characters x 8 faces x 2 sizes, 12 poses, 10 props; accept new art with `DRAW_BLESS=1` after looking at `examples/sheets`). Native against wasm: `examples/dump`, `examples/wasm_probe` (feature `wasm-probe`, target wasm32) and `node tools/compare.mjs`: all 108 pictures are identical byte for byte, release and debug, without wasm SIMD. Speed: `cargo run --release -p editor-draw --example speed` (about 0.3 ms resting, 0.6 ms shaking with 3 drops at 256 px).
+Not done: bubble tail placement rules (K2 decides the tip), `Paint::Bubble`, drawing the person's picture (caller's job), props with moves.
+- crates/draw, art fix: every part has a light rim (RIM 0.035) outside its dark outline so characters read on dark footage; arms and legs are at least 0.16 wide with a dark edge. `examples/limbs` shows all four on dark, light and busy pictures at 64 and 256 px. `draw_prop` already uses the pose's turn, squash and flip (test added).

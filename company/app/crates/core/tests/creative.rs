@@ -1216,6 +1216,7 @@ fn a_character_needs_a_real_figure_and_sane_numbers() {
             from: Anchor::Timeline(Frames(0)),
             until: None,
             strength: 9.0,
+            speed: 1.0,
         });
     }
     let error = put(&mut project, &library, LaneKind::Overlay, what, 0, 30, None).unwrap_err();
@@ -1771,6 +1772,7 @@ fn check_says_gently_when_fills_crowd_each_other_and_never_about_a_picture() {
             from: Anchor::Timeline(Frames(0)),
             until: None,
             strength: 1.0,
+            speed: 1.0,
         });
         *face = Some((
             Face {

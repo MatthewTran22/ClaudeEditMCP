@@ -15,6 +15,7 @@ pub mod layout;
 pub mod library;
 pub mod figure;
 pub mod pauses;
+pub mod pose;
 pub mod project;
 pub mod refused;
 pub mod review;

@@ -1433,6 +1433,7 @@ fn a_reframe_or_zoom_that_cuts_words_printed_on_the_picture_warns() {
         media,
         Facts {
             words_on_picture: Some(true),
+            ..Default::default()
         },
     );
     let ids = add_slices(&mut project, &library, &["the alarm"]);

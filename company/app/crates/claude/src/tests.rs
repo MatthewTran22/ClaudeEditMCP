@@ -2100,6 +2100,7 @@ fn the_streams_own_captions_are_warned_about_when_the_picture_is_zoomed() {
         id,
         editor_core::Facts {
             words_on_picture: Some(true),
+            ..Default::default()
         },
     );
     let answer = run(

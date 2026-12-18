@@ -212,6 +212,12 @@ impl Edit<'_> {
         {
             return Err(refused("bad_strength", "A move's strength is 0 to 3."));
         }
+        if moves
+            .iter()
+            .any(|m| !m.speed.is_finite() || !(0.25..=4.0).contains(&m.speed))
+        {
+            return Err(refused("bad_speed", "A move's speed is 0.25 to 4."));
+        }
         if path
             .iter()
             .any(|k| !finite(&[k.x, k.y, k.size, k.turn]) || k.size <= 0.0)
