@@ -118,7 +118,7 @@ pub fn Stage() -> impl IntoView {
                 .and_then(|w| w.performance())
                 .map_or(0.0, |p| p.now());
             if moving && raw.is_none() && source.is_none() {
-                let ahead = upcoming_clips(&project, &**library, &t, &layout, &captions, frame);
+                let ahead = upcoming_clips(&project, &library, &t, &layout, &captions, frame);
                 scene::warm(&ahead, &show);
             }
             let seen = match direct_of(e, source) {
