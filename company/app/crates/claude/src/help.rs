@@ -3,15 +3,20 @@
 pub const EXECUTE: &str = include_str!("execute.txt");
 const STORY: &str = include_str!("guide_story.txt");
 const EDIT: &str = include_str!("guide_edit.txt");
+const CREATIVE: &str = include_str!("guide_creative.txt");
+/// Said first in guide("creative") until the split, character and chat commands are merged (slices C1 to C3):
+/// remove this line then.
+const NOT_YET: &str = "Not built yet in this version: t.split, character(), t.character, t.prop, t.animate and t.chat. Use only commands that search finds.\n";
 
 /// `guide("story")` and `guide("edit")`: the know-how of the two jobs, written once, here.
 pub fn guide(topic: &serde_json::Value) -> Result<serde_json::Value, editor_core::Refused> {
     match topic.as_str().map(str::trim) {
         Some("story") => Ok(STORY.into()),
         Some("edit") => Ok(EDIT.into()),
+        Some("creative") => Ok(format!("{NOT_YET}{CREATIVE}").into()),
         _ => Err(editor_core::refused(
             "no_such_guide",
-            "guide(\"story\") is for turning a recording into a reel, guide(\"edit\") for editing one.",
+            "guide(\"story\") is for turning a recording into a reel, guide(\"edit\") for editing one, guide(\"creative\") for split screens, characters and chat.",
         )),
     }
 }
@@ -30,7 +35,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "moment add many order highlight cut together story",
-        "t.add(m, {from:\"first words\", to:\"last words\", near:\"1:12:40\"}) puts a moment at the end. Call it for each moment, in the order of the story: const parts = [...]; parts.map(p => t.add(m, p)). {after:\"c3\"} puts it after a clip, {first:true} at the start. Cuts land between words by themselves, with air before and after. Read the answer's warn: it says when a moment starts or ends inside a sentence.",
+        "t.add(m, {from:\"first words\", to:\"last words\", near:\"1:12:40\"}) puts a moment at the end. Call it for each moment, in the order of the story: const parts = [...]; parts.map(p => t.add(m, p)). {after:\"c3\"} puts it after a clip, {before:\"c3\"} before one, {first:true} at the start, order:\"recording\" where its time in the recording belongs among the clips of the file. A time as from moves back to the start of its sentence, as to forward to its end (the answer says so; {exact:true} keeps it). Cuts land between words by themselves, with air before and after. Read the answer's warn: it says when a moment starts or ends inside a sentence.",
     ),
     (
         "edit edits open timeline new create make name t1 reopen",
@@ -70,7 +75,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "jump cut reframe same framing hide join",
-        "Two pieces of one shot that meet look like a mistake. t.reframe(undefined, {scale:1.25, alternate:true}) alternates wide and a little closer on ALL clips; name only some and the warning moves along. t.sound_early(c, 0.2) lets the sound lead the picture. Or put a zoom, a flash or a picture over the join.",
+        "Two pieces of one shot that meet look like a mistake. t.hide_jumps() (= t.reframe(undefined, {scale:1.25, alternate:true})) alternates wide and a little closer on ALL clips; name only some and the warning moves along. t.sound_early(c, 0.2) lets the sound lead the picture. Or put a zoom, a flash or a picture over the join.",
     ),
     (
         "check warnings review verify heard",
@@ -78,7 +83,15 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "export finish video job wait render",
-        "t.export({name:\"Best of\"}) makes the video after the script is saved and waits up to 200 s. A slower video goes on, and the answer names it: j7. Next script: wait_for(\"j7\"). Videos per hour and low disk are limited; the answer says when.",
+        "t.export({name:\"Best of\"}) makes the video after the script is saved and waits up to 200 s. A slower video goes on, and the answer names it: j7. Next script: wait_for(\"j7\"); the answer says percent and time left. stop(\"j7\") stops one you started (it then says Cancelled). Export only when the person asked for it; the video is as large as the footage, size:\"1080p\" is a most, upscale:true goes above. Videos per hour and low disk are limited; the answer says when.",
+    ),
+    (
+        "story plan acts premise understand whole recording skim outline ending goal",
+        "Story first, in three readings: outline(m, {story:true}) one line per 10 minutes of the whole recording (it asks for all its words and says the wait: call again until complete), skim(m, from, to) one sentence a minute for what is unclear, words(m, from, to) only around the moments you cut. Then t.story({premise, goal, ending, length, acts:[{name, from, to, change, beats:[[\"2:10\", \"first build fails\", \"turn\"]]}], threads}) and tell the person in five lines, ask, stop. t.story() reads it back. guide(\"story\").",
+    ),
+    (
+        "leftover edits bin remove edit clutter stop export cancel",
+        "remove_edit(\"t2\") moves an edit to the bin (restore(\"t2\") brings it back). stop(\"j7\") stops a video you started; jobs() then says Cancelled.",
     ),
     (
         "words search read find outline stream long",
@@ -90,7 +103,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "time at until near which words twice",
-        "at and until: words said on the edit (\"pull up\"), seconds on the edit (12.5 or \"0:12\"), or {clip:\"c3\", at:3723.4} in the footage. If words are said twice the error lists the times: add near:seconds or which:2. In t.add, near is a time in the file.",
+        "at and until: words said on the edit (\"pull up\"), seconds on the edit (12.5 or \"0:12\"), or {clip:\"c3\", at:3723.4} in the footage. If words are said twice, the one nearest the clip you work on is used and the answer says which; with no such clip the error lists the times: add near:seconds or which:2. In t.add, near is a time in the file.",
     ),
     (
         "shape tall vertical square settings fit",

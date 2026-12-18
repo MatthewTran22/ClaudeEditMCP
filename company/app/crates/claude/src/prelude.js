@@ -23,11 +23,22 @@
   const methods = ["add", "cut", "bring_back", "remove", "move", "trim", "split", "freeze", "speed", "volume", "sound_early", "fade", "reframe", "shorten_pauses",
     "zoom", "flash", "shake", "black", "grey", "cover", "text", "sound", "music", "place", "captions", "settings", "hide_words",
     "check", "export", "clips", "items", "rename",
+    "hide_jumps", "story",
     "stretch", "done", "slices", "keep", "drop", "good", "open_again", "order", "show", "look"];
   const timeline = (name, opts) => {
     const made = run("timeline", name, opts ?? {});
     const t = { id: made.id, name: made.name, toString: () => made.id };
     for (const m of methods) t[m] = (...a) => run("t." + m, made.id, ...a);
+    // "" + t.add(...) is one line, not [object Object]; JSON.stringify leaves it out.
+    const add = t.add;
+    t.add = (...a) => {
+      const r = add(...a);
+      if (isObject(r) && Array.isArray(r.clips)) {
+        const warn = r.warn ? `, ${r.warn.length} warning${r.warn.length === 1 ? "" : "s"}` : "";
+        Object.defineProperty(r, "toString", { value: () => `${r.clips.join(",")} at ${r.at}, ${r.length}${warn}` });
+      }
+      return r;
+    };
     return t;
   };
   const id = (x) => (isObject(x) ? x.id : x);
@@ -41,10 +52,13 @@
     guide: (topic) => run("guide", topic),
     outline: (m, o) => run("outline", id(m), o ?? {}),
     words: (m, a, b) => run("words", id(m), a, b),
+    skim: (m, a, b) => run("skim", id(m), a, b),
     find: (m, p, o) => run("find", id(m), p, o ?? {}),
     sounds: (q) => run("sounds", q ?? ""),
     history: () => run("history"),
     jobs: () => run("jobs"),
+    stop: (j) => run("stop", String(id(j))),
+    remove_edit: (t) => run("remove_edit", Array.isArray(t) ? t.map((x) => String(id(x))) : String(id(t))),
     wait_for: (j) => run("wait_for", j),
     // Pictures of a file at its times, or of an edit as it will be exported: the same as t.look(times).
     look: (what, times) => (/^t\d+$/.test(String(id(what))) ? run("t.look", id(what), times === undefined ? {} : times) : run("look", id(what), times)),

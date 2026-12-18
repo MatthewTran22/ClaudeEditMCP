@@ -18,6 +18,7 @@ mod reel;
 mod sandbox;
 mod slices;
 mod store;
+mod story;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -363,5 +364,7 @@ mod slice_tests;
 
 #[cfg(test)]
 mod tools_tests;
+#[cfg(test)]
+mod fix_tests;
 #[cfg(test)]
 mod allow_tests;

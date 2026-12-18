@@ -1,10 +1,9 @@
-STORY: turning a long recording into one reel, stretch by stretch
-1. Do not ask what you can assume. "Make me a highlight video" is enough to start. Say in one line what you assume about mood and length.
-2. Start with the first stretch of raw footage: 30 minutes, or what the person said. t.stretch({minutes:30}).
-3. Read that whole stretch with words() before you choose anything.
-4. Take what is good and leave the rest. Good is a setup, a payoff (a laugh, a reveal, an answer, a fail) and a breath after it, and a stranger must get it. A dull stretch may give one clip or none. Say so; never fill up.
-5. Keep the order of the recording, unless the person asks for another. The reel must make sense from left to right, so leave in the one line that explains what comes next.
-6. Watch for things that come back: the same joke, object, name or mistake. Keep the first time and the best later one. Remember them for the next stretches.
-7. Edit it: guide("edit"). Then t.done(slice).
-8. Tell the person in two or three short sentences what is in it and what you left out that they may miss. Ask: change something, or go on with the next stretch? Then stop and wait. If they said "just make it" or "do all of it", go on without stopping.
-9. When nothing raw is left, look at the reel as a whole. Offer, do not just do it: a strong moment as a cold open at the start, and cuts where it drags. End on a finished line. Export when the person says so.
+STORY FIRST: a long recording becomes one video with a story, not the best moments in a row.
+1. Do not ask what you can assume. Say in one line what you assume: mood, and length. The length follows the story: if the person gave one, use it; if not, propose one in your plan with the reason. Always shorter than the recording, never over 2 hours.
+2. Understand the whole recording before you cut anything. outline(m, {story:true}) gives one line per 10 minutes: topics, what they say they will do, how it went, laughs, quiet. It asks for the words of the whole recording and says how long they take: tell the person that wait in one line, and call again until it is complete. Then skim(m, from, to) the parts you do not understand yet. Read words() only around the moments you will cut.
+3. Find the story: who this is and what they set out to do (the premise), what is at stake (the goal), 3 to 6 acts where something changes, and how it ends (did they make it, and the last good line). Note running jokes and things that come back.
+4. Write it down with t.story({...}). Tell the person in five short lines and ask: cut to this plan, or change it? Then stop and wait. If they said "just make it" or "do all of it", go on.
+5. Cut act by act with t.stretch() and guide("edit"). Each act opens with the line that tells a stranger what is happening now, and ends on a turn or a result. Leave out what does not move the story, however funny, unless it is a breather between acts.
+6. Between acts and over dull stretches the story needs, be creative: a split screen, a little character reacting, a chat burst, a title card, a quick montage with a label. guide("creative").
+7. After each act: two or three sentences on what is in it and what you left out, then ask and stop.
+8. When nothing raw is left, play it through with t.check(). Offer a cold open. End on the story's ending. Export only when the person asks for it.

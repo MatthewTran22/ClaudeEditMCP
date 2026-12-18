@@ -716,6 +716,7 @@ fn after_saved(
                 }
             }
             Post::Wait { job } => text.push_str(&follow_job(open, JobId(*job), began, &[], who)),
+            Post::Stop { job } => text.push_str(&stop_job(claude, open, JobId(*job))),
             Post::Show { timeline, slice } => {
                 text.push_str(&crate::slices::show(claude, open, *timeline, *slice, began))
             }
@@ -757,13 +758,17 @@ fn follow_job(
                     .unwrap_or_default()
             )
         }
+        Some(JobState::Failed { message }) if message.to_lowercase().contains("cancel") => {
+            tell(false);
+            format!("\nj{} Cancelled.", job.0)
+        }
         Some(JobState::Failed { message }) => {
             tell(false);
             format!("\nj{} failed: {}", job.0, crate::host::short(&message))
         }
         Some(JobState::Cancelled) => {
             tell(false);
-            format!("\nj{} was cancelled.", job.0)
+            format!("\nj{} Cancelled.", job.0)
         }
         // Still going: it goes on, and a later script can wait for it.
         _ => {
@@ -786,11 +791,49 @@ fn follow_job(
                 .iter()
                 .find(|j| j.id == job)
                 .map_or(0, |j| j.percent);
+            let left = open
+                .media
+                .jobs()
+                .iter()
+                .find(|j| j.id == job)
+                .map_or(String::new(), |j| crate::host::left_text(j.seconds_left));
             format!(
-                "\nj{} is still being made ({percent}%). It goes on. Run wait_for(\"j{}\") in a later script to wait for it.",
+                "\nj{} is still running, {percent}%{left}. It goes on. Call wait_for(\"j{}\") again in a later script.",
                 job.0, job.0
             )
         }
+    }
+}
+
+/// What `stop("j1")` does. Only a video that Claude itself started is stopped; the person's own are theirs.
+pub(crate) fn stop_words(job: u32, mine: bool, state: Option<&JobState>) -> Option<String> {
+    match state {
+        None => Some(format!("There is no video j{job}. jobs() lists them.")),
+        Some(JobState::Done { .. } | JobState::Failed { .. } | JobState::Cancelled) => {
+            Some(format!("j{job} is already over: nothing to stop. jobs() says how it ended."))
+        }
+        Some(_) if !mine => Some(format!(
+            "j{job} was not started by you, so you cannot stop it. The person can stop it in the editor."
+        )),
+        Some(_) => None,
+    }
+}
+
+fn stop_job(claude: &Claude, open: &editor_engine::Open, job: JobId) -> String {
+    let state = open
+        .media
+        .jobs()
+        .into_iter()
+        .find(|j| j.id == job)
+        .map(|j| j.state);
+    let mine = lock(&claude.started_jobs).contains(&job);
+    if let Some(sentence) = stop_words(job.0, mine, state.as_ref()) {
+        return format!("\n{sentence}");
+    }
+    open.media.cancel(job);
+    match open.media.wait_for_job(job, Duration::from_secs(5)) {
+        Some(_) => format!("\nj{} stopped: Cancelled.", job.0),
+        None => format!("\nj{} is being stopped. jobs() says when it is Cancelled.", job.0),
     }
 }
 
