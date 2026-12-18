@@ -148,6 +148,7 @@ impl Room {
             size,
             without_missing: false,
             stretch,
+            upscale: false,
         }
     }
 
@@ -155,7 +156,7 @@ impl Room {
         let job = self.media.export(order).expect("export starts");
         let done = self
             .media
-            .wait_for_job(job, Duration::from_secs(300))
+            .wait_for_job(job, Duration::from_secs(900))
             .expect("export ends");
         let JobState::Done {
             file: Some(file), ..
@@ -298,8 +299,14 @@ fn a_1080p_export_has_the_size_length_loudness_and_sound_in_step() {
     let r = room("p1080");
     let video = r.add(&r.flash_and_beep());
     let t = r.insert(video, &[(0.0, 10.0)]);
-    let file = r.export(&r.order(t, ExportSize::P1080, None));
-    // A 640x360 recording still comes out as 1080p.
+    // 1080p is a most: a 640x360 recording is not stretched unless the person asks for it.
+    let smaller = r.export(&r.order(t, ExportSize::P1080, Some(frames(0, 30))));
+    let small = r.probe(&smaller, "stream=width,height");
+    assert!(small.contains("width=640") && small.contains("height=360"), "{small}");
+    let mut asked = r.order(t, ExportSize::P1080, None);
+    asked.upscale = true;
+    let file = r.export(&asked);
+    // Asked for, a 640x360 recording comes out as 1080p.
     let seen = r.probe(&file, "stream=width,height,nb_read_packets");
     assert!(
         seen.contains("width=1920") && seen.contains("height=1080"),

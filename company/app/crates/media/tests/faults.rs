@@ -129,6 +129,7 @@ fn a_file_changed_after_import_is_noticed_and_not_exported() {
         size: ExportSize::Preview,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let message = match lab.media.export(&order) {
         Err(refused) => refused.message,

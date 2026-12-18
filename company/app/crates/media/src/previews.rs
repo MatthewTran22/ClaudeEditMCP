@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use editor_core::layers::layers_at;
+use editor_core::layers::layers_at_in;
 use editor_core::{
     Anchor, End, Frames, Library, Project, Refused, SliceId, Source, Timeline, TimelineId,
     captions::captions, lay_out, refused,
@@ -118,7 +118,7 @@ impl Shared {
             ));
         }
         let words = captions(&then.project, &then.library, t, &layout);
-        let (width, height) = output_size(&then.project, t, ExportSize::Preview);
+        let (width, height) = output_size(&then.project, t, ExportSize::Preview, false);
         let key = fingerprint(
             &then.project,
             &then.library,
@@ -173,6 +173,7 @@ impl Shared {
                 size: ExportSize::Preview,
                 without_missing: true,
                 stretch: Some(stretch),
+                upscale: false,
             },
             several: false,
             preview: Some(key),
@@ -287,7 +288,7 @@ fn fingerprint(
     ));
     // What is drawn.
     for f in stretch.from.0..stretch.to.0 {
-        add(&layers_at(project, t, layout, words, Frames(f)));
+        add(&layers_at_in(project, Some(library), t, layout, words, Frames(f)));
     }
     // What is heard, and the files it comes from.
     let mut files = Vec::new();

@@ -11,7 +11,10 @@ use std::sync::mpsc::{Receiver, sync_channel};
 use editor_core::layers::{Layer, LayerKey, Paint};
 use editor_core::{Frames, MediaId, MediaKind, Project, Rate, Refused, Ticks, refused};
 use editor_messages::TextPicture;
-use tiny_skia::{FilterQuality, IntRect, Paint as Brush, Pixmap, PixmapPaint, Rect, Transform};
+use tiny_skia::{
+    FillRule, FilterQuality, IntRect, Mask, Paint as Brush, PathBuilder, Pixmap, PixmapPaint, Rect,
+    Transform,
+};
 
 use crate::work::Shared;
 
@@ -27,6 +30,8 @@ pub struct Renderer {
     decoders: HashMap<LayerKey, Decoder>,
     held: HashMap<(MediaId, Ticks), Arc<Pixmap>>,
     words: HashMap<String, Arc<Pixmap>>,
+    /// Layers of one frame that share a decoder (cells of one video at one moment), and the size it decodes at.
+    shared_by: HashMap<LayerKey, (LayerKey, (u32, u32))>,
 }
 
 /// A running ffmpeg that gives the frames of one stretch of one file, one after the other.
@@ -66,29 +71,110 @@ impl Renderer {
             decoders: HashMap::new(),
             held: HashMap::new(),
             words: HashMap::new(),
+            shared_by: HashMap::new(),
         }
     }
 
     /// How many pixels a layer's picture is decoded at: as large as it is drawn, so that the common case
-    /// (a video filling the frame) is copied, not scaled, here. Never more than twice the frame.
+    /// (a video filling the frame) is copied, not scaled, here. A crop shows a part of the picture, so the
+    /// whole picture is that much larger. Never more than twice the frame. Cells that share a decoder
+    /// use the largest of their sizes.
     fn target(&self, l: &Layer) -> (u32, u32) {
-        let (mut w, mut h) = (l.width * self.width as f32, l.height * self.height as f32);
+        self.shared_by
+            .get(&l.key)
+            .map_or_else(|| self.own_target(l), |(_, size)| *size)
+    }
+
+    fn own_target(&self, l: &Layer) -> (u32, u32) {
+        let c = l.crop;
+        let (kept_w, kept_h) = (
+            (1.0 - c.left - c.right).max(0.05),
+            (1.0 - c.top - c.bottom).max(0.05),
+        );
+        let (mut w, mut h) = (
+            l.width * self.width as f32 / kept_w,
+            l.height * self.height as f32 / kept_h,
+        );
         let over = (w / (2.0 * self.width as f32))
             .max(h / (2.0 * self.height as f32))
             .max(1.0);
         (w, h) = (w / over, h / over);
+        // Not decoded larger than the file is: the drawing scales it (the preview scales the same
+        // pixels the same way), and ffmpeg's enlarging would shift the picture by half a pixel.
+        let from_file = match &l.paint {
+            Paint::Video { media, .. } | Paint::Frozen { media, .. } | Paint::Loop { media, .. } => {
+                self.project.media(*media).and_then(|m| m.kind.size())
+            }
+            _ => None,
+        };
+        if let Some((fw, fh)) = from_file {
+            let less = (fw as f32 / w).min(fh as f32 / h).min(1.0);
+            (w, h) = (w * less, h * less);
+        }
         (
             (w.round() as u32).max(2) & !1,
             (h.round() as u32).max(2) & !1,
         )
     }
 
+    /// The decoder a layer uses.
+    fn decoder_of(&self, l: &Layer) -> LayerKey {
+        self.shared_by
+            .get(&l.key)
+            .map_or_else(|| decoder_key(l.key), |(key, _)| *key)
+    }
+
+    /// Cells that show the same video at the same moment share one decoder, decoded once at the size the
+    /// largest needs, and each is cut from it.
+    fn group(&mut self, layers: &[&Layer]) {
+        self.shared_by.clear();
+        let mut firsts: Vec<(&Layer, LayerKey)> = Vec::new();
+        for l in layers {
+            let is_cell = matches!(l.key, LayerKey::Cell(..) | LayerKey::CellBehind(..));
+            let Paint::Video { media, at, speed_percent } = with_speed(&l.paint) else {
+                continue;
+            };
+            if !is_cell {
+                continue;
+            }
+            let same = firsts.iter().find(|(f, _)| {
+                matches!(with_speed(&f.paint), Paint::Video { media: m, at: a, speed_percent: p }
+                    if m == media && a == at && p == speed_percent)
+            });
+            let key = match same {
+                Some((_, key)) => *key,
+                None => {
+                    let key = decoder_key(l.key);
+                    firsts.push((l, key));
+                    key
+                }
+            };
+            let size = self.own_target(l);
+            let entry = self.shared_by.entry(l.key).or_insert((key, size));
+            entry.1 = size;
+        }
+        // Every layer of a group decodes at the largest size in it.
+        let mut biggest: HashMap<LayerKey, (u32, u32)> = HashMap::new();
+        for (key, size) in self.shared_by.values() {
+            let b = biggest.entry(*key).or_insert(*size);
+            b.0 = b.0.max(size.0);
+            b.1 = b.1.max(size.1);
+        }
+        for (key, size) in self.shared_by.values_mut() {
+            if let Some(b) = biggest.get(key) {
+                *size = *b;
+            }
+        }
+    }
+
     /// Start the decoders that the next frames will need, and let go of those that are not needed.
     pub fn prepare(&mut self, now: &[Layer], soon: &[Layer]) {
-        let needed: Vec<LayerKey> = now.iter().chain(soon).map(|l| decoder_key(l.key)).collect();
+        let all: Vec<&Layer> = now.iter().chain(soon).collect();
+        self.group(&all);
+        let needed: Vec<LayerKey> = all.iter().map(|l| self.decoder_of(l)).collect();
         self.decoders.retain(|key, _| needed.contains(key));
         for layer in soon {
-            let key = decoder_key(layer.key);
+            let key = self.decoder_of(layer);
             if let Paint::Video {
                 media,
                 at,
@@ -114,6 +200,7 @@ impl Renderer {
         let mut canvas = Pixmap::new(self.width, self.height)
             .ok_or_else(|| refused("too_large", "The video is too large to draw."))?;
         canvas.fill(tiny_skia::Color::BLACK);
+        self.group(&layers.iter().collect::<Vec<_>>());
         for layer in layers {
             self.draw_layer(&mut canvas, layer)?;
         }
@@ -126,6 +213,7 @@ impl Renderer {
         let mut canvas = Pixmap::new(self.width, self.height)
             .ok_or_else(|| refused("too_large", "The video is too large to draw."))?;
         canvas.fill(tiny_skia::Color::BLACK);
+        self.group(&layers.iter().collect::<Vec<_>>());
         for layer in layers {
             let from_file = matches!(
                 layer.paint,
@@ -144,13 +232,24 @@ impl Renderer {
 
     fn draw_layer(&mut self, canvas: &mut Pixmap, l: &Layer) -> Result<(), Refused> {
         let (w, h) = (self.width as f32, self.height as f32);
+        let mask = window_mask(l, self.width, self.height);
         match &l.paint {
             Paint::Colour { colour } => {
-                let (r, g, b) = parse_colour(colour);
-                let mut brush = Brush::default();
-                brush.set_color_rgba8(r, g, b, (l.opacity.clamp(0.0, 1.0) * 255.0) as u8);
-                if let Some(all) = Rect::from_xywh(0.0, 0.0, w, h) {
-                    canvas.fill_rect(all, &brush, Transform::identity(), None);
+                let (r, g, b, a) = parse_colour_alpha(colour);
+                let mut brush = Brush {
+                    anti_alias: true,
+                    ..Brush::default()
+                };
+                brush.set_color_rgba8(
+                    r,
+                    g,
+                    b,
+                    (l.opacity.clamp(0.0, 1.0) * f32::from(a)) as u8,
+                );
+                // Inside its own box (a full frame colour has the whole frame for a box).
+                let (bw, bh) = (l.width * w, l.height * h);
+                if let Some(rect) = Rect::from_xywh(l.x * w - bw / 2.0, l.y * h - bh / 2.0, bw, bh) {
+                    canvas.fill_rect(rect, &brush, Transform::identity(), mask.as_ref());
                 }
             }
             // Characters and props are drawn from slice P2 on; until then nothing.
@@ -171,7 +270,9 @@ impl Renderer {
                 text,
                 look,
                 highlight,
-                ..
+                lead,
+                one_line,
+                round,
             } => {
                 let asked = TextPicture {
                     text: text.clone(),
@@ -180,6 +281,9 @@ impl Renderer {
                     widest: l.width,
                     frame_width: self.width,
                     frame_height: self.height,
+                    lead: lead.clone(),
+                    one_line: *one_line,
+                    round: *round,
                 };
                 let key = serde_json::to_string(&asked).unwrap_or_default();
                 if !self.words.contains_key(&key) {
@@ -210,16 +314,17 @@ impl Renderer {
                         (pw * l.scale, ph * l.scale),
                         l.opacity,
                         false,
+                        mask.as_ref(),
                     );
                 }
             }
             Paint::Image { media } => {
                 let picture = self.image(*media)?;
-                self.put(canvas, &picture, l, false)?;
+                self.put(canvas, &picture, l, false, mask.as_ref())?;
             }
             Paint::Frozen { media, at } => {
                 let picture = self.frozen(*media, *at)?;
-                self.put(canvas, &picture, l, false)?;
+                self.put(canvas, &picture, l, false, mask.as_ref())?;
             }
             Paint::Video {
                 media,
@@ -227,11 +332,11 @@ impl Renderer {
                 speed_percent,
             } => {
                 let picture = self.moving(l, *media, *at, *speed_percent)?;
-                self.put(canvas, &picture, l, true)?;
+                self.put(canvas, &picture, l, true, mask.as_ref())?;
             }
             Paint::Loop { media, at } => {
                 let picture = self.moving(l, *media, *at, 100)?;
-                self.put(canvas, &picture, l, true)?;
+                self.put(canvas, &picture, l, true, mask.as_ref())?;
             }
         }
         Ok(())
@@ -244,6 +349,7 @@ impl Renderer {
         picture: &Pixmap,
         l: &Layer,
         opaque: bool,
+        mask: Option<&Mask>,
     ) -> Result<(), Refused> {
         let (w, h) = (self.width as f32, self.height as f32);
         let grey;
@@ -261,8 +367,9 @@ impl Renderer {
             (l.width * w, l.height * h),
             l.opacity,
             opaque,
+            mask,
         );
-        if matches!(l.key, LayerKey::Behind(_))
+        if matches!(l.key, LayerKey::Behind(_) | LayerKey::CellBehind(..))
             && let Some(all) = IntRect::from_xywh(0, 0, self.width, self.height)
         {
             blur_region(canvas, all, (l.blur * h) as usize);
@@ -277,7 +384,7 @@ impl Renderer {
         at: Ticks,
         speed: u32,
     ) -> Result<Arc<Pixmap>, Refused> {
-        let key = decoder_key(l.key);
+        let key = self.decoder_of(l);
         if !self.decoders.contains_key(&key) {
             let started = Decoder::start(
                 &self.shared,
@@ -357,6 +464,7 @@ impl Renderer {
 fn decoder_key(key: LayerKey) -> LayerKey {
     match key {
         LayerKey::Behind(clip) => LayerKey::Clip(clip),
+        LayerKey::CellBehind(split, n) => LayerKey::Cell(split, n),
         other => other,
     }
 }
@@ -528,6 +636,7 @@ pub fn to_pixmap(bytes: &[u8], width: u32, height: u32) -> Option<Pixmap> {
     Some(pixmap)
 }
 
+#[allow(clippy::too_many_arguments)]
 /// Draw a picture centred at `at`, `size` pixels large, turned by the layer's angle and cut by its crop.
 fn place(
     canvas: &mut Pixmap,
@@ -537,6 +646,7 @@ fn place(
     size: (f32, f32),
     opacity: f32,
     opaque: bool,
+    mask: Option<&Mask>,
 ) {
     let (mut sw, mut sh) = (picture.width() as f32, picture.height() as f32);
     let c = l.crop;
@@ -549,6 +659,7 @@ fn place(
         && in_place
         && l.turn == 0.0
         && opacity >= 0.999
+        && mask.is_none()
         && c.left + c.top + c.right + c.bottom == 0.0
     {
         // The usual case, a video filling the frame: no drawing needed, only copying.
@@ -581,7 +692,7 @@ fn place(
         quality: FilterQuality::Bilinear,
         ..PixmapPaint::default()
     };
-    canvas.draw_pixmap(0, 0, source.as_ref(), &paint, transform, None);
+    canvas.draw_pixmap(0, 0, source.as_ref(), &paint, transform, mask);
 }
 
 /// Copy a picture onto the canvas with its top left at `x`, `y`, as far as it fits.
@@ -609,6 +720,55 @@ fn greyed(picture: &Pixmap) -> Pixmap {
         p[2] = y;
     }
     out
+}
+
+/// "#rrggbb" or "#rrggbbaa": the colour and how see-through-not it is.
+pub fn parse_colour_alpha(text: &str) -> (u8, u8, u8, u8) {
+    let hex = text.trim_start_matches('#');
+    let (r, g, b) = parse_colour(text);
+    let a = hex
+        .get(6..8)
+        .and_then(|h| u8::from_str_radix(h, 16).ok())
+        .unwrap_or(255);
+    (r, g, b, a)
+}
+
+/// The part of the frame a layer may draw in: its window, with rounded corners. None: all of it.
+fn window_mask(l: &Layer, width: u32, height: u32) -> Option<Mask> {
+    let win = l.window?;
+    let (w, h) = (width as f32, height as f32);
+    let path = rounded_path(
+        win.x * w,
+        win.y * h,
+        win.width * w,
+        win.height * h,
+        l.round * h,
+    )?;
+    let mut mask = Mask::new(width, height)?;
+    mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+    Some(mask)
+}
+
+/// A rectangle with circular corners of radius `r`, as a CSS `border-radius` draws it.
+fn rounded_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
+    let r = r.max(0.0).min(w / 2.0).min(h / 2.0);
+    let mut b = PathBuilder::new();
+    if r < 0.5 {
+        b.push_rect(Rect::from_xywh(x, y, w, h)?);
+        return b.finish();
+    }
+    let k = r * 0.552_284_8;
+    b.move_to(x + r, y);
+    b.line_to(x + w - r, y);
+    b.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
+    b.line_to(x + w, y + h - r);
+    b.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
+    b.line_to(x + r, y + h);
+    b.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
+    b.line_to(x, y + r);
+    b.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    b.close();
+    b.finish()
 }
 
 pub fn parse_colour(text: &str) -> (u8, u8, u8) {
@@ -766,6 +926,7 @@ mod speed {
                     (1920.0, 1080.0),
                     1.0,
                     opaque,
+                    None,
                 );
             }
             eprintln!(
@@ -783,6 +944,7 @@ mod speed {
                 (1940.0, 1091.0),
                 1.0,
                 true,
+                None,
             );
         }
         eprintln!(
@@ -820,6 +982,7 @@ mod speed {
             (4.0, 4.0),
             1.0,
             true,
+            None,
         );
         // Its top left is at 2, 1; the bottom row falls off the canvas.
         let at = |x: usize, y: usize| canvas.data()[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();

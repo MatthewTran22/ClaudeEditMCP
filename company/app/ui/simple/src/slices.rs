@@ -264,6 +264,7 @@ fn export(e: Editor) {
             size: ExportSize::P1080,
             without_missing: false,
             stretch: None,
+            upscale: false,
         },
     });
 }

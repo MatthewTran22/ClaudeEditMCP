@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::sync_channel;
 use std::time::Instant;
 
-use editor_core::layers::layers_at;
+use editor_core::layers::layers_at_in;
 use editor_core::{
     Frames, MediaId, Refused, Ticks, Timeline, captions::captions, lay_out, refused,
 };
@@ -182,7 +182,10 @@ impl Shared {
             self.set_job(job.id, |j| j.state = JobState::Running);
             let started = Instant::now();
             let result = self.export_one(&job, started);
-            let cancelled = self.lock().cancelled.contains(&job.id);
+            // Stopped by the person or by Claude, or the app was closing: never "Failed". The error the
+            // stopped work gives (an encoder whose pipe closed, a mixer that was told to stop) does not matter.
+            let cancelled = self.cancelled(job.id)
+                || matches!(&result, Err(problem) if problem.code == "cancelled");
             self.set_job(job.id, |j| {
                 j.seconds_left = None;
                 match &result {
@@ -244,7 +247,7 @@ impl Shared {
             .ok_or_else(|| refused("no_such_timeline", "That edit is gone."))?;
         let layout = lay_out(&t);
         let words = captions(&project, &job.then.library, &t, &layout);
-        let (width, height) = output_size(&project, &t, job.order.size);
+        let (width, height) = output_size(&project, &t, job.order.size, job.order.upscale);
         let skipped = self.check_files(&project, &t, job.order.without_missing)?;
         let folder = PathBuf::from(&job.order.folder);
         let work = folder.join(format!(".making-{}-{}", std::process::id(), job.id.0));
@@ -455,7 +458,14 @@ impl Shared {
                 self.set_job(job.id, |j| j.state = JobState::Running);
             }
             if (f - begin) % 5 == 0 {
-                soon = layers_at(&project, t, layout, words, Frames((f + 20).min(end - 1)));
+                soon = layers_at_in(
+                    &project,
+                    Some(&job.then.library),
+                    t,
+                    layout,
+                    words,
+                    Frames((f + 20).min(end - 1)),
+                );
                 if (f - begin) % 60 == 0 {
                     self.progress(
                         job.id,
@@ -471,7 +481,8 @@ impl Shared {
                     }
                 }
             }
-            let mut layers = layers_at(&project, t, layout, words, Frames(f));
+            let mut layers =
+                layers_at_in(&project, Some(&job.then.library), t, layout, words, Frames(f));
             layers.retain(|l| !uses(&l.paint, skipped));
             let began = Instant::now();
             let step = renderer.prepare_and_draw(&layers, &soon);
@@ -509,6 +520,24 @@ impl Shared {
         let status = child.wait();
         self.procs.finished(process);
         let said = said.join().unwrap_or_default();
+        // The encoder's own last words say why it stopped (a full card, a refused size). They were thrown
+        // away, so a failure at 47% could not be told from anything else.
+        if let Err(problem) = &drawn
+            && problem.code == "encoder"
+        {
+            drawn = Err(refused(
+                "encoder",
+                format!(
+                    "The encoder stopped early{}: {}",
+                    status
+                        .as_ref()
+                        .ok()
+                        .and_then(|s| s.code())
+                        .map_or(String::new(), |c| format!(" (exit {c})")),
+                    crate::procs::last_lines(&said)
+                ),
+            ));
+        }
         drawn?;
         if !wrote || !status.map(|s| s.success()).unwrap_or(false) {
             return Err(refused(
@@ -722,29 +751,50 @@ fn uses(paint: &editor_core::layers::Paint, skipped: &[MediaId]) -> bool {
 }
 
 /// The size of the finished video, even in both directions.
-pub fn output_size(project: &editor_core::Project, t: &Timeline, size: ExportSize) -> (u32, u32) {
+pub fn output_size(
+    project: &editor_core::Project,
+    t: &Timeline,
+    size: ExportSize,
+    upscale: bool,
+) -> (u32, u32) {
+    // The footage that fills most of the edit (by time used), not the first clip.
+    let mut used: Vec<(editor_core::MediaId, i64)> = Vec::new();
+    for clip in t.main.iter().filter(|c| c.is_live()) {
+        let Some(id) = clip.media() else { continue };
+        match used.iter_mut().find(|u| u.0 == id) {
+            Some(u) => u.1 += clip.length.0,
+            None => used.push((id, clip.length.0)),
+        }
+    }
+    let footage = used
+        .iter()
+        .max_by_key(|u| u.1)
+        .and_then(|u| project.media(u.0))
+        .and_then(|m| m.kind.size());
     let short = match size {
         ExportSize::Preview => 360,
         ExportSize::P720 => 720,
         ExportSize::P1080 => 1080,
-        ExportSize::SameAsVideo => {
-            let first = t
-                .main
-                .iter()
-                .filter(|c| c.is_live())
-                .filter_map(|c| c.media())
-                .filter_map(|id| project.media(id))
-                .find_map(|m| m.kind.size());
-            first.map_or(1080, |(w, h)| w.min(h).clamp(360, 1080))
-        }
+        ExportSize::SameAsVideo => footage.map_or(1080, |(w, h)| w.min(h).clamp(360, 2160)),
     };
     let ratio = t.shape.ratio();
-    let (w, h) = if ratio >= 1.0 {
-        ((short as f32 * ratio).round() as u32, short)
+    let (mut w, mut h) = if ratio >= 1.0 {
+        ((short as f32 * ratio).round(), short as f32)
     } else {
-        (short, (short as f32 / ratio).round() as u32)
+        (short as f32, (short as f32 / ratio).round())
     };
-    ((w + 1) & !1, (h + 1) & !1)
+    // 1080p and 720p are a most: a picture is not stretched past the footage that fills it, unless asked.
+    if !upscale
+        && let Some((fw, fh)) = footage
+        && !matches!(size, ExportSize::Preview)
+    {
+        let scale = (w / fw as f32).max(h / fh as f32);
+        if scale > 1.0 {
+            (w, h) = (w / scale, h / scale);
+        }
+    }
+    let (w, h) = (w.round() as u32, h.round() as u32);
+    ((w.max(2) + 1) & !1, (h.max(2) + 1) & !1)
 }
 
 pub fn free_space(folder: &Path) -> u64 {
@@ -835,6 +885,79 @@ fn shorten_failure(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use editor_core::Shape;
+
+    fn footage(id: u32, width: u32, height: u32) -> Arc<Media> {
+        Arc::new(Media {
+            id: MediaId(id),
+            name: format!("m{id}.mp4"),
+            path: String::new(),
+            fingerprint: String::new(),
+            kind: MediaKind::Video {
+                length: Ticks::from_seconds(600.0),
+                rate: Rate::THIRTY,
+                width,
+                height,
+                has_sound: true,
+            },
+            word_fixes: Vec::new(),
+        })
+    }
+
+    /// An edit of clips `(file, seconds)` of files of these sizes.
+    fn edit(files: &[(u32, u32)], clips: &[(u32, f64)]) -> (Project, Timeline) {
+        let mut project = Project::new("t");
+        for (i, (w, h)) in files.iter().enumerate() {
+            project.media.push(footage(i as u32 + 1, *w, *h));
+        }
+        let mut t = Timeline::new(editor_core::TimelineId(1), "Edit");
+        for (n, (file, seconds)) in clips.iter().enumerate() {
+            t.main.push(Clip::new(
+                ClipId(n as u32 + 1),
+                Source::Media(MediaId(*file)),
+                Ticks::ZERO,
+                Frames((*seconds * 30.0) as i64),
+            ));
+        }
+        (project, t)
+    }
+
+    #[test]
+    fn the_sizes_1080p_and_720p_are_a_most_never_more_than_the_footage() {
+        let (project, t) = edit(&[(1280, 720)], &[(1, 10.0)]);
+        assert_eq!(output_size(&project, &t, ExportSize::P1080, false), (1280, 720));
+        assert_eq!(output_size(&project, &t, ExportSize::P720, false), (1280, 720));
+        // Asked for, it goes above.
+        assert_eq!(output_size(&project, &t, ExportSize::P1080, true), (1920, 1080));
+        // Bigger footage gives the size asked for, and no more.
+        let (project, t) = edit(&[(3840, 2160)], &[(1, 10.0)]);
+        assert_eq!(output_size(&project, &t, ExportSize::P1080, false), (1920, 1080));
+        assert_eq!(output_size(&project, &t, ExportSize::P720, false), (1280, 720));
+        assert_eq!(output_size(&project, &t, ExportSize::SameAsVideo, false), (3840, 2160));
+        // The small preview is what it says.
+        assert_eq!(output_size(&project, &t, ExportSize::Preview, false), (640, 360));
+    }
+
+    #[test]
+    fn the_size_follows_the_footage_that_fills_most_of_the_edit() {
+        // A short clip of a small file comes first; most of the time is a big file.
+        let (project, t) = edit(&[(640, 360), (1920, 1080)], &[(1, 1.0), (2, 10.0)]);
+        assert_eq!(output_size(&project, &t, ExportSize::SameAsVideo, false), (1920, 1080));
+        assert_eq!(output_size(&project, &t, ExportSize::P1080, false), (1920, 1080));
+        // The other way round: the small file is most of it.
+        let (project, t) = edit(&[(640, 360), (1920, 1080)], &[(1, 10.0), (2, 1.0)]);
+        assert_eq!(output_size(&project, &t, ExportSize::P1080, false), (640, 360));
+    }
+
+    #[test]
+    fn a_tall_edit_of_wide_footage_is_not_stretched_either() {
+        let (project, mut t) = edit(&[(1280, 720)], &[(1, 10.0)]);
+        t.shape = Shape::Tall;
+        let (w, h) = output_size(&project, &t, ExportSize::P1080, false);
+        // The footage is 720 high, and fills the tall frame by its height.
+        assert_eq!(h, 720, "{w}x{h}");
+        assert_eq!(w, 406);
+    }
     use editor_core::{Clip, ClipId, Library, Media, MediaKind, Project, Rate, Source, TimelineId};
 
     #[test]

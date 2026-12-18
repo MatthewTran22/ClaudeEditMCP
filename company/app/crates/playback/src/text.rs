@@ -142,14 +142,35 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
         (0.0, 0.0)
     };
     let margin = outline_width / 2.0 + 2.0;
-    let room = (what.widest * what.frame_width as f32 - 2.0 * (pad_x + margin)).max(em);
+    let room = if what.one_line {
+        f32::MAX
+    } else {
+        (what.widest * what.frame_width as f32 - 2.0 * (pad_x + margin)).max(em)
+    };
+    let lead = what
+        .lead
+        .as_ref()
+        .map(|(word, c)| colour(c).map(|c| (word.clone(), c)))
+        .transpose()?;
 
     // Break into lines. A new line in the text stays one, and a word too long for a line stands alone.
     let mut lines: Vec<Vec<Placed>> = Vec::new();
     let mut number = 0;
-    for paragraph in what.text.split('\n') {
+    for (at, paragraph) in what.text.split('\n').enumerate() {
         let mut line: Vec<Placed> = Vec::new();
         let mut used = 0.0;
+        // The lead word stands first, in its own colour. It is not counted among the words of the text.
+        if at == 0
+            && let Some((word, _)) = &lead
+        {
+            let width = measure(word);
+            used += width;
+            line.push(Placed {
+                number: usize::MAX,
+                text: word.clone(),
+                width,
+            });
+        }
         for word in paragraph.split_whitespace() {
             let width = measure(word);
             if !line.is_empty() && used + space + width > room {
@@ -186,7 +207,11 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
         .ok_or_else(|| broken("no room for the picture"))?;
 
     if let Some(c) = background {
-        let corner = em * 0.25;
+        let corner = if what.round > 0.0 {
+            what.round * line_height
+        } else {
+            em * 0.25
+        };
         if let Some(path) = rounded_box(0.0, 0.0, width, height, corner) {
             pixmap.fill_path(
                 &path,
@@ -222,8 +247,9 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
                 }
                 at += advance(c);
             }
-            let colour = match highlight {
-                Some((number, colour)) if number == word.number => colour,
+            let colour = match (&highlight, &lead) {
+                (_, Some((_, lead_colour))) if word.number == usize::MAX => *lead_colour,
+                (Some((number, colour)), _) if *number == word.number => *colour,
                 _ => fill,
             };
             if let Some(path) = shape.path.finish() {
@@ -372,6 +398,9 @@ mod tests {
             widest,
             frame_width: 1280,
             frame_height: 720,
+            lead: None,
+            one_line: false,
+            round: 0.0,
         }
     }
 

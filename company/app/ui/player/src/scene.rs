@@ -11,7 +11,9 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlElement, HtmlImageElement, HtmlVideoElement};
 
-use crate::pure::{layer_css, needs_seek, source_of, video_trouble};
+use crate::pure::{
+    inside_window, layer_css, needs_seek, source_of, video_trouble, window_css,
+};
 use crate::text;
 
 /// How long before a cut the next video starts running, hidden, in seconds.
@@ -72,6 +74,8 @@ pub struct Scene {
     spare: Vec<(String, HtmlVideoElement)>,
     on_load: Closure<dyn FnMut()>,
     redraw: RwSignal<u32>,
+    /// The boxes that cut off what lies outside a split's cell, one for each windowed layer.
+    windows: HashMap<LayerKey, HtmlElement>,
 }
 
 impl Scene {
@@ -84,6 +88,7 @@ impl Scene {
             // Words get their size from their picture, which is not known until it has loaded.
             on_load: Closure::new(move || redraw.update(|n| *n += 1)),
             redraw,
+            windows: HashMap::new(),
         }
     }
 
@@ -111,7 +116,62 @@ impl Scene {
                 self.put_away(entry);
             }
         }
+        let dropped: Vec<LayerKey> = self
+            .windows
+            .keys()
+            .filter(|k| !wanted.contains(k))
+            .copied()
+            .collect();
+        for key in dropped {
+            self.leave_window(key);
+        }
         seen
+    }
+
+    /// A windowed layer sits in a box of the window's size that cuts off the rest; one that has no window
+    /// any more goes back to the stage.
+    fn sit_in_window(&mut self, layer: &Layer, z: usize, height: f64) {
+        let Some(el) = self.entries.get(&layer.key).map(|e| e.el.clone()) else {
+            return;
+        };
+        let Some(css) = window_css(layer, height) else {
+            self.leave_window(layer.key);
+            if !is_child_of(&el, &self.root) {
+                self.root.append_child(&el).ok();
+            }
+            return;
+        };
+        let wrapper = match self.windows.get(&layer.key) {
+            Some(wrapper) => wrapper.clone(),
+            None => {
+                let made = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.create_element("div").ok())
+                    .and_then(|e| e.dyn_into::<HtmlElement>().ok());
+                let Some(made) = made else { return };
+                made.set_class_name("layer window");
+                self.windows.insert(layer.key, made.clone());
+                made
+            }
+        };
+        wrapper.style().set_css_text(&css);
+        wrapper.style().set_property("z-index", &z.to_string()).ok();
+        if !is_child_of(&el, &wrapper) {
+            wrapper.append_child(&el).ok();
+        }
+        if !is_child_of(&wrapper, &self.root) {
+            self.root.append_child(&wrapper).ok();
+        }
+    }
+
+    /// Takes the box away, and puts what was in it back on the stage.
+    fn leave_window(&mut self, key: LayerKey) {
+        if let Some(wrapper) = self.windows.remove(&key) {
+            while let Some(child) = wrapper.first_child() {
+                self.root.append_child(&child).ok();
+            }
+            wrapper.remove();
+        }
     }
 
     fn place(&mut self, layer: &Layer, z: usize, visible: bool, what: &Show, seen: &mut Seen) {
@@ -159,9 +219,16 @@ impl Scene {
         };
         let height = self.root.client_height() as f64;
         let mut shown = visible;
+        let windowed = layer.window.is_some();
         let style = entry.el.style();
-        style.set_css_text(&layer_css(layer, height));
-        style.set_property("z-index", &z.to_string()).ok();
+        style.set_css_text(&layer_css(&inside_window(layer), height));
+        style
+            .set_property("z-index", &if windowed { 0 } else { z }.to_string())
+            .ok();
+        self.sit_in_window(layer, z, height);
+        let Some(entry) = self.entries.get_mut(&layer.key) else {
+            return;
+        };
 
         match &layer.paint {
             Paint::Video {
@@ -223,10 +290,19 @@ impl Scene {
                 text,
                 look,
                 highlight,
-                ..
+                lead,
+                one_line,
+                round,
             } => {
-                let url =
-                    text::picture(text, look, highlight, layer.width, what.frame, what.redraw);
+                let url = text::picture(
+                    text,
+                    look,
+                    highlight,
+                    (lead, *one_line, *round),
+                    layer.width,
+                    what.frame,
+                    what.redraw,
+                );
                 match (url, entry.el.clone().dyn_into::<HtmlImageElement>()) {
                     (Some(url), Ok(img)) => {
                         if entry.url != url {
@@ -234,7 +310,10 @@ impl Scene {
                             entry.url = url;
                         }
                         // Its picture is as wide as it is, as a part of the frame the words were drawn for.
-                        let wide = img.natural_width() as f64 / what.frame.0.max(1) as f64;
+                        let mut wide = img.natural_width() as f64 / what.frame.0.max(1) as f64;
+                        if let Some(win) = layer.window {
+                            wide /= f64::from(win.width.max(1e-4));
+                        }
                         if wide > 0.0 {
                             entry
                                 .el
@@ -317,7 +396,7 @@ impl Scene {
                 let video: HtmlVideoElement = el.clone().dyn_into().ok()?;
                 // The sound is the sound of the whole edit, from the engine. A video makes none.
                 video.set_muted(true);
-                self.draw_again_on(&video, &["loadeddata", "error"]);
+                self.draw_again_on(&video, &["loadeddata", "canplay", "seeked", "error"]);
                 video.set_preload("auto");
                 video.set_attribute("playsinline", "").ok();
             }
@@ -344,6 +423,9 @@ impl Scene {
         for (_, entry) in self.entries.drain() {
             free(&entry);
         }
+        for (_, wrapper) in self.windows.drain() {
+            wrapper.remove();
+        }
         let status = what.media.get(&media);
         seen.missing = problem_with(media, status, what.project);
         let plays = status.map(|s| s.plays.clone()).unwrap_or_default();
@@ -359,7 +441,7 @@ impl Scene {
             video.set_class_name("layer direct");
             // The page draws again when the picture arrives or the file turns out not to play, so that
             // "Opening ..." or the reason is shown, and goes away.
-            self.draw_again_on(&video, &["loadeddata", "error"]);
+            self.draw_again_on(&video, &["loadeddata", "canplay", "seeked", "error"]);
             video.set_preload("auto");
             video.set_attribute("playsinline", "").ok();
             self.root.append_child(&video).ok();
@@ -451,6 +533,13 @@ fn set_image(entry: &mut Entry, url: String) {
         img.set_src(&url);
         entry.url = url;
     }
+}
+
+/// Whether `el` sits directly in `parent`.
+fn is_child_of(el: &HtmlElement, parent: &HtmlElement) -> bool {
+    let parent: &web_sys::Node = parent.as_ref();
+    el.parent_element()
+        .is_some_and(|p| p.is_same_node(Some(parent)))
 }
 
 fn free(entry: &Entry) {

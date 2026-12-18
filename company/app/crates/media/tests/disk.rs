@@ -87,6 +87,7 @@ fn inner() {
         size: ExportSize::Preview,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let job = media.export(&order).expect("starts");
     let done = media

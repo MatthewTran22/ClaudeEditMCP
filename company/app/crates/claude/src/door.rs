@@ -691,6 +691,7 @@ fn after_saved(
                     size: *size,
                     without_missing: false,
                     stretch: None,
+                    upscale: false,
                 };
                 // The id that the permit gave to this video, matched by place, never by its name.
                 let jobs: Vec<String> = ids.next().into_iter().collect();

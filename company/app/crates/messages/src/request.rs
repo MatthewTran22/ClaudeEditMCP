@@ -267,6 +267,9 @@ pub struct ExportOrder {
     /// Only this part of the edit. None: all of it.
     #[serde(default)]
     pub stretch: Option<Stretch>,
+    /// 1080p and 720p are a most: never larger than the footage, unless this is set.
+    #[serde(default)]
+    pub upscale: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +293,15 @@ pub struct TextPicture {
     /// The frame in pixels.
     pub frame_width: u32,
     pub frame_height: u32,
+    /// A first word in its own colour, such as a chat name: `(words, "#rrggbb")`.
+    #[serde(default)]
+    pub lead: Option<(String, String)>,
+    /// Never wraps: the picture is as wide as the words.
+    #[serde(default)]
+    pub one_line: bool,
+    /// Rounded corners of the background, as a part of the line's height. 0: the usual corner.
+    #[serde(default)]
+    pub round: f32,
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use editor_core::captions::captions;
-use editor_core::layers::layers_at;
+use editor_core::layers::layers_at_in;
 use editor_core::{Frames, Refused, lay_out, refused};
 use editor_messages::ExportSize;
 
@@ -79,7 +79,7 @@ impl Shared {
                         )
                     })?;
                     let layout = lay_out(t);
-                    let (w, h) = crate::export::output_size(&now.project, t, ExportSize::Preview);
+                    let (w, h) = crate::export::output_size(&now.project, t, ExportSize::Preview, false);
                     // The picture is drawn at the size of the sheet, not larger.
                     let (w, h) = (
                         width,
@@ -93,7 +93,14 @@ impl Shared {
                         Renderer::new(self.clone(), now.project.clone(), t.rate, w, h);
                     // A file that is gone is left out of the picture: the person is told by whoever asked.
                     let layers: Vec<_> =
-                        layers_at(&now.project, t, &layout, &words, at.max(Frames::ZERO))
+                        layers_at_in(
+                            &now.project,
+                            Some(&now.library),
+                            t,
+                            &layout,
+                            &words,
+                            at.max(Frames::ZERO),
+                        )
                             .into_iter()
                             .filter(|l| !uses_missing_file(&now.project, l))
                             .collect();
