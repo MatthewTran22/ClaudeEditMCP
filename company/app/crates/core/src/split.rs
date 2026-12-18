@@ -124,6 +124,7 @@ pub fn cells_at(
     t: &Timeline,
     layout: &Layout,
     frame: Frames,
+    anim: &crate::animation::Animated,
     item: &Item,
     placed: &PlacedItem,
     st: &State,
@@ -182,7 +183,10 @@ pub fn cells_at(
                 let Some(placed_clip) = layout.clip_at(frame) else {
                     continue;
                 };
-                let clip = &t.main[placed_clip.index];
+                let clip = anim
+                    .clips
+                    .get(&placed_clip.id)
+                    .unwrap_or(&t.main[placed_clip.index]);
                 let Some(file) = clip.media().and_then(|id| project.media(id)) else {
                     continue;
                 };

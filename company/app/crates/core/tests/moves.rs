@@ -22,6 +22,7 @@ fn mv(kind: MoveKind, from: i64, until: i64, strength: f32, speed: f32) -> Timed
         until,
         strength,
         speed,
+        angle: 0.0,
     }
 }
 
@@ -483,6 +484,7 @@ fn move_of(kind: MoveKind, from: i64, until: Option<i64>) -> Move {
         until: until.map(|u| Anchor::Timeline(Frames(u))),
         strength: 1.0,
         speed: 1.0,
+        angle: 0.0,
     }
 }
 

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::animation::Animation;
 use crate::change::Author;
 use crate::creative::*;
 use crate::library::Span;
@@ -142,6 +143,9 @@ pub struct Timeline {
     /// The plan of the video, written before cutting. Seen on the Story tab.
     #[serde(default)]
     pub story: Option<Story>,
+    /// Numbers that change over time: a split's dividing line, a crop, a place. See `animation.rs`.
+    #[serde(default)]
+    pub animations: Vec<Animation>,
 }
 
 /// A stretch of a recording that is waiting to be edited. Claude and the person work through it from
@@ -660,6 +664,7 @@ impl Timeline {
             slices: Vec::new(),
             raw: Vec::new(),
             story: None,
+            animations: Vec::new(),
         }
     }
 

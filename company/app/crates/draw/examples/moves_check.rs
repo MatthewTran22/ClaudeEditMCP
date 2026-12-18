@@ -21,6 +21,7 @@ fn main() {
         until: 1000,
         strength,
         speed: 1.0,
+        angle: 0.0,
     };
     // (file name, face, moves, walk across the cell)
     let cases: Vec<(&str, Expression, Vec<TimedMove>, bool)> = vec![
@@ -51,6 +52,7 @@ fn main() {
                 until: FRAMES,
                 strength: 1.0,
                 speed: 1.0,
+        angle: 0.0,
             }],
             false,
         ),

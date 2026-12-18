@@ -72,6 +72,13 @@ pub fn runs_on(a: &Clip, b: &Clip, rate: Rate) -> bool {
 }
 
 impl Layout {
+    /// `frame_of_anchor` for many anchors in a row: the table of clips is made once.
+    pub fn resolver<'a>(&'a self, t: &'a Timeline) -> impl Fn(&Anchor) -> Option<Frames> + 'a {
+        let places: HashMap<ClipId, usize> =
+            t.main.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+        move |anchor| resolve(t, self, &places, anchor).map(|(frame, _)| frame)
+    }
+
     /// The frame an anchor is at, or None if its clip is gone. A cut moment is the join.
     pub fn frame_of_anchor(&self, t: &Timeline, anchor: &Anchor) -> Option<Frames> {
         let places: HashMap<ClipId, usize> =
