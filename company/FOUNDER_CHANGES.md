@@ -234,3 +234,7 @@ These beat the recommendations in CREATIVE.md.
 3. **Chat pop-ups show the real Twitch chat**, with the real names and lines from that moment of the stream. Not made-up lines.
 4. **Built-in characters and props are fine as defaults, and nothing the person brings is blocked.** If they import Super Mario, their own art, or the ChatGPT, Claude or Gemini logo, the editor and Claude use it like any other picture and animate it the same way. No checks, no refusals, no warnings. (We just do not ship other companies' logos inside the app ourselves.)
 5. **Creative fill about every 30 seconds**, not once a minute.
+
+## Playback never pauses to save memory (17 December)
+
+Playing must be smooth: no stop in the picture or the sound, on raw footage or on the edit, however long the recording. A pause every 2 minutes "ruins the experience". Where it is a choice between a worse experience and more disk space, use the disk. Memory savings are wanted, but never paid for with stutter, waiting or pauses the person can notice.
