@@ -28,7 +28,7 @@ impl Cache {
         let limit = std::env::var("EDITOR_CACHE_GB")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(20);
+            .unwrap_or(60);
         Cache {
             root: project_folder.join("cache"),
             limit: limit * GIGABYTE,

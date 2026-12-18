@@ -15,5 +15,12 @@
     "page_mb": 10,
     "engine_mb": 5
   },
-  "window_keydown_listeners": 40
+  "window_keydown_listeners": 40,
+  "stops": {
+    "freeze_ms": 100,
+    "audio_gap_ms": 20,
+    "jump_ms": 250,
+    "sound_after_jump_ms": 400,
+    "waits": 0
+  }
 }

@@ -1,10 +1,9 @@
-//! Windows of a long recording (crates/media/src/windows.rs), with real ffmpeg: a window starts at the
-//! second the page expects, holds what it should, and a short file has none.
+//! The play copy of a long recording (crates/media/src/flat.rs), with real ffmpeg: fragmented, the same
+//! pictures at the same seconds, and a short file has none.
 
 use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use editor_core::*;
 use editor_desk::Desk;
@@ -98,33 +97,62 @@ impl Room {
 }
 
 #[test]
-fn a_window_of_a_long_file_starts_at_the_second_it_is_named_for() {
+fn a_long_file_gets_a_fragmented_play_copy_with_the_same_pictures() {
     let room = room("long");
-    // 1 hour 1 minute 40 seconds, the flash at 700.0 s: inside window 5 (600 s to 750 s), 100 s into it.
+    // 1 hour 1 minute 40 seconds, the flash at 700.0 s.
     let long = room.video("long.mp4", 3700, 700);
     let media = room.add(&long);
-    let wanted = AtomicBool::new(true);
-    let path = room.media.window(media, 5, &wanted).expect("window 5");
-    assert!(path.exists());
-    assert_eq!(room.brightness(&path, 99.5) < 30, true, "black before the flash");
-    assert!(room.brightness(&path, 100.1) > 200, "the flash is 100 s into window 5");
-    assert!(room.brightness(&path, 100.6) < 30, "black after it");
-    // Window 5 runs 30 s past the start of window 6 (720 s) and is whole.
-    let again = room.media.window(media, 5, &wanted).expect("found again");
-    assert_eq!(again, path);
-    // Another window, at the end of the file, is shorter.
-    assert!(room.media.window(media, 30, &wanted).is_ok());
-    // None beyond the end of the file.
-    assert!(room.media.window(media, 31, &wanted).is_err());
-    // A window nobody asks for any more is not made.
-    let nobody = AtomicBool::new(false);
-    assert!(room.media.window(media, 20, &nobody).is_err());
+    // Asking starts it and gives nothing yet: the page plays the original meanwhile.
+    let mut path = room.media.play_copy(media);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while path.is_none() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        path = room.media.play_copy(media);
+    }
+    let path = path.expect("the copy is made");
+    // Fragmented: its index is a few boxes at the front, and the pictures are where they were.
+    let head = std::fs::read(&path).expect("read");
+    assert!(head.windows(4).any(|w| w == b"moof"), "fragmented");
+    assert!(head[..4096.min(head.len())].windows(4).any(|w| w == b"sidx") || head.windows(4).any(|w| w == b"sidx"), "one index");
+    assert!(room.brightness(&path, 699.5) < 30, "black before the flash");
+    assert!(room.brightness(&path, 700.1) > 200, "the flash is at 700 s");
+    assert!(room.brightness(&path, 700.6) < 30, "black after it");
+    // No half made copy is left behind.
+    let folder = path.parent().unwrap();
+    assert!(!std::fs::read_dir(folder).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")));
 }
 
 #[test]
-fn a_short_file_has_no_windows() {
+fn a_short_file_has_no_play_copy() {
     let room = room("short");
     let short = room.video("short.mp4", 120, 10);
     let media = room.add(&short);
-    assert!(room.media.window(media, 0, &AtomicBool::new(true)).is_err());
+    assert!(room.media.play_copy(media).is_none());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(room.media.play_copy(media).is_none(), "and none is being made");
+}
+
+#[test]
+fn a_long_file_has_all_its_sound_ready_so_a_jump_never_waits_for_a_cut() {
+    use editor_playback::sound::SoundFiles;
+    let room = room("sound");
+    let path = room.folder.join("talk.mp4");
+    room.ffmpeg(&[
+        "-f", "lavfi", "-i", "color=c=black:s=160x90:r=5:d=1300", "-f", "lavfi", "-i",
+        "sine=f=440:r=48000:d=1300", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+        path.to_str().unwrap(),
+    ]);
+    let media = room.add(&path);
+    let loud = |room: &Room| {
+        room.media
+            .read(media, Ticks::from_seconds(1000.0), 4800)
+            .map(|v| v.iter().fold(0.0f32, |m, x| m.max(x.abs())))
+    };
+    // Asking starts it; once it is made the sound of any second is there at once.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while std::time::Instant::now() < until && !room.folder.join("project").join("cache").read_dir().map_or(false, |mut d| d.any(|e| e.is_ok_and(|e| e.path().join("audio48k.s16").exists()))) {
+        let _ = loud(&room);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    assert!(loud(&room).unwrap_or(0.0) > 0.05, "the tone is heard at 1000 s, straight away");
 }

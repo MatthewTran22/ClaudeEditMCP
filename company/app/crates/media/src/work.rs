@@ -727,6 +727,11 @@ impl Shared {
         }
         let length = file.kind.length().unwrap_or_default();
         let first = from.0.div_euclid(14_700);
+        // The whole sound of a long file, made once in the background: any place is a read, no waiting.
+        let whole = self.dir(&file).join(crate::flat::FULL_SOUND);
+        if first >= 0 && whole.exists() {
+            return read_samples(&whole, first as u64, samples);
+        }
         let per_part = SOUND_SECONDS * 48_000;
         let parts = i64::from(sound_parts(length));
         let mut out = vec![0.0f32; samples * 2];
