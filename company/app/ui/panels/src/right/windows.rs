@@ -7,8 +7,8 @@ use editor_messages::{
     AssistantOrder, AssistantState, ExportOrder, ExportSize, FinishedVideo, JobKind, JobState,
     RecentProject, Reply, Request,
 };
-use editor_ui_kit::{Icon, Picture};
 use editor_ui_kit::on_window;
+use editor_ui_kit::{Icon, Picture};
 use editor_ui_state::{Dialog, editor};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -171,6 +171,10 @@ fn ProjectMenu() -> impl IntoView {
             .take(5)
             .collect::<Vec<_>>()
     };
+    let older_count = move || {
+        e.project
+            .with(|p| editor_ui_state::edits::older_edits(p, e.open_timeline.get()).len())
+    };
     view! {
         <Item label="New project" on_click=move || e.send(Request::NewProject { name: "New project".into() })/>
         <Item label="Open project..." on_click=move || e.send(Request::OpenProject { folder: None })/>
@@ -184,6 +188,8 @@ fn ProjectMenu() -> impl IntoView {
         <Item label="Rename..." on_click=move || local.open_window(Window::Rename)/>
         <Item label="Show in folder" on_click=move || e.send(Request::ShowInFolder { path: e.folder.get_untracked() })/>
         <Item label="Finished videos..." on_click=move || local.open_window(Window::Finished)/>
+        <Item label=Signal::derive(move || format!("Older edits ({})...", older_count()))
+            disabled=Signal::derive(move || older_count() == 0) on_click=move || local.open_window(Window::Older)/>
         <Item label="Bin..." on_click=move || local.open_window(Window::Bin)/>
         <Item label="How to connect Claude..." disabled=Signal::derive(move || e.assistant.read().is_none()) on_click=move || local.open_window(Window::Connect)/>
     }
@@ -286,6 +292,7 @@ fn Windows() -> impl IntoView {
             (_, Some(Window::Connect)) => Some(view! { <ConnectWindow/> }.into_any()),
             (_, Some(Window::Finished)) => Some(view! { <FinishedWindow/> }.into_any()),
             (_, Some(Window::Bin)) => Some(view! { <BinWindow/> }.into_any()),
+            (_, Some(Window::Older)) => Some(view! { <OlderWindow/> }.into_any()),
             (_, Some(Window::Rename)) => Some(view! { <RenameWindow/> }.into_any()),
             _ => None,
         }}
@@ -469,39 +476,46 @@ fn BinWindow() -> impl IntoView {
     }
 }
 
+/// The other edits of an old project: open one instead (it becomes the project's edit) or move it to the
+/// bin. Nothing here deletes for good.
+#[component]
+fn OlderWindow() -> impl IntoView {
+    let e = editor();
+    let close = move || Local::get().close_all();
+    let older = move || {
+        e.project
+            .with(|p| editor_ui_state::edits::older_edits(p, e.open_timeline.get()))
+    };
+    view! {
+        <Frame title="Older edits" close=close>
+            <div class="in">
+                <Show when=move || older().is_empty()><p class="none">"There are no older edits."</p></Show>
+                <div class="list" hidden=move || older().is_empty()>
+                    <For each=older key=|o| o.0 let((id, name))>
+                        <label>
+                            <span>{name}</span>
+                            <button class="b box" on:click=move |_| {
+                                // It goes to the end of the list, where the project's edit lives.
+                                let last = e.project.read_untracked().timelines.len().saturating_sub(1);
+                                e.edit("Open older edit", vec![Command::MoveTimeline { timeline: id, to: last }]);
+                                e.open_timeline.set(id);
+                            }>"Open this one instead"</button>
+                            <button class="b" on:click=move |_| e.edit("Move edit to the bin", vec![Command::DeleteTimeline { timeline: id }])>"Move to bin"</button>
+                        </label>
+                    </For>
+                </div>
+            </div>
+        </Frame>
+    }
+}
+
 #[component]
 fn ExportWindow() -> impl IntoView {
     let e = editor();
     let close = move || Local::get().close_all();
     let open = e.open_timeline.get_untracked();
-    let edits = move || {
-        e.project
-            .read()
-            .timelines
-            .iter()
-            .filter(|t| !t.main.is_empty())
-            .map(|t| {
-                let length = lay_out(t).length.seconds(t.rate);
-                (t.id, t.name.clone(), say::clock_seconds(length))
-            })
-            .collect::<Vec<_>>()
-    };
-    let all_names = move || {
-        edits()
-            .into_iter()
-            .map(|(_, name, length)| format!("{name} {length}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    // "This edit" or "All edits", as in the mock.
-    let all = RwSignal::new(false);
-    let chosen = Memo::new(move |_| {
-        if all.get() {
-            edits().into_iter().map(|(id, ..)| id).collect()
-        } else {
-            vec![open]
-        }
-    });
+    // The project has one edit: that is what is exported.
+    let chosen = Memo::new(move |_| vec![open]);
     let name = RwSignal::new(say::file_name(&e.timeline.get_untracked().name));
     let folder = RwSignal::new(format!("{}/exports", e.folder.get_untracked()));
     let size = RwSignal::new(ExportSize::P1080);
@@ -538,7 +552,7 @@ fn ExportWindow() -> impl IntoView {
         }
     };
     let count = move || chosen.read().len();
-    let several = move || count() > 1;
+    let several = move || false;
     let go = move || {
         let timelines = chosen.get_untracked();
         if timelines.is_empty() {
@@ -590,13 +604,6 @@ fn ExportWindow() -> impl IntoView {
                         }
                     }
                 </For>
-                <div class="ask"><span>"Which"</span>
-                    <div class="choice">
-                        <button aria-pressed=move || (!all.get()).to_string() on:click=move |_| all.set(false)>"This edit"</button>
-                        <button aria-pressed=move || all.get().to_string() disabled=move || edits().len() < 2
-                            title=all_names
-                            on:click=move |_| all.set(true)>"All edits"</button>
-                    </div></div>
                 <div class="ask"><span>"Name"</span>
                     <input class="value left" aria-label="Name" prop:value=move || name.get() disabled=several
                         on:input=move |ev| name.set(event_target_value(&ev))/></div>

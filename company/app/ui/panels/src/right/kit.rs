@@ -32,6 +32,8 @@ pub enum Window {
     Shortcuts,
     Finished,
     Bin,
+    /// The other edits of an old project that held several.
+    Older,
     Rename,
 }
 

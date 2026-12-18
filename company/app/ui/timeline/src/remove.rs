@@ -168,7 +168,7 @@ pub fn can_delete() -> bool {
 pub fn remove_all_label(lane: LaneKind) -> &'static str {
     match lane {
         LaneKind::Captions => "Remove all captions",
-        LaneKind::Text => "Remove all text",
+        LaneKind::Text => "Remove all titles",
         LaneKind::Overlay => "Remove all overlays",
         LaneKind::Effects => "Remove all effects",
         LaneKind::Main => "Remove all",
