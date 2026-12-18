@@ -242,3 +242,9 @@ Playing must be smooth: no stop in the picture or the sound, on raw footage or o
 ## One project, one edit: no tabs (17 December)
 
 A project holds ONE edit of the video. There are no tabs of different edit versions. The founder opened the app, was on one tab while Claude had changed another, saw nothing, and called the tabs "really dumb". Claude never makes a second edit to try something: it changes the one edit, and the person goes back with undo and the history if they do not like it. The "+" for a new edit and the row of edit tabs go away. Old projects that hold several edits open on the one changed last; the others go to the bin, never deleted for good.
+
+## Animation is its own thing, with a tab (17 December)
+
+Things change over time, and that is animation: a split screen's dividing line pushing over on each yell, a panel growing until it fills the screen, a character being pushed out. The editor has an **Animations** tab where a person can add and change these by hand, and they apply to what is on the timeline (a split screen, a clip's crop, a character, a picture, a text). Claude makes the same animations through the tools; what Claude made, the person can open in that tab and adjust. Claude can tell where someone is yelling from the words themselves (and the app's loudness, where it has it): that is enough to time a push.
+
+Also decided: the Text row is called Titles. In the founder's test project the one edit is "xQc Vibe Coding v3 story".
