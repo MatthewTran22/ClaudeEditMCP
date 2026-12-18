@@ -1040,7 +1040,7 @@ fn the_five_clip_job_on_the_long_stream_stays_under_40000_tokens() {
     step(format!("return outline(\"{m}\", {{step: 300}})"));
     // Reads three minutes around eight places that looked good in the outline.
     step(format!(
-        "return [1500, 2400, 3300, 4200, 5100, 6000, 6900, 7800].map(s => words(\"{m}\", s, s + 180).join(\"\\n\")).join(\"\\n\")"
+        "return [1500, 2400, 3300, 4200, 5100, 6000, 6900, 7800].map(s => words(\"{m}\", s, s + 180)).join(\"\\n\")"
     ));
     step(format!("return find(\"{m}\", \"moment3 one is here\")"));
     // Five clips, two moments each from across the stream, with zooms, a sound and a label.

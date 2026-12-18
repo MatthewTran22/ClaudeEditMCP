@@ -24,14 +24,15 @@ fn blocks_of(plan: &str) -> Vec<String> {
         .collect()
 }
 
-/// The two texts: the story of REEL.md, and the edit of SLICES.md with the three changes REEL.md names.
-fn texts_of_the_plan() -> Vec<String> {
-    let story = blocks_of(include_str!("../../../../REEL.md")).remove(0);
+/// The edit guide: the one of SLICES.md with the changes REEL.md names, and since 17 December (CREATIVE.md,
+/// section D) line 5 on creative fills, and a line 9: never export unasked.
+fn edit_guide_of_the_plan() -> String {
     let edit = blocks_of(include_str!("../../../../SLICES.md")).remove(1);
-    let edit: Vec<String> = edit
+    let lines: Vec<String> = edit
         .lines()
         .filter(|l| !l.starts_with("9. "))
         .map(|l| match l {
+            l if l.starts_with("5. ") => "5. Effects: few in a slice, each for one reason. A slow push in builds up to a line. A snap zoom or a sound lands on the turn, after the words, never over them. A label only if the joke is lost without it. Creative fills (split, character, chat) go between beats, not over the punchline. Unsure? Leave it out.".to_string(),
             l if l.starts_with("6. ") => l.replace("t.show(slice)", "t.done(slice)"),
             l if l.starts_with("8. ") => l.replace(
                 "They said good: t.good(slice), then the next one.",
@@ -40,7 +41,7 @@ fn texts_of_the_plan() -> Vec<String> {
             l => l.to_string(),
         })
         .collect();
-    vec![story, edit.join("\n")]
+    format!("{}\n9. Never export unless the person asks for it in this chat.", lines.join("\n"))
 }
 
 fn slices(lab: &Lab) -> Vec<(SliceId, String, SliceState)> {
@@ -67,14 +68,32 @@ fn state_of(lab: &Lab, id: SliceId) -> SliceState {
 }
 
 #[test]
-fn the_two_guides_are_the_words_of_the_plan() {
+fn the_guides_are_the_words_of_the_plan() {
     let lab = lab("guides");
-    let plan = texts_of_the_plan();
-    assert_eq!(plan.len(), 2);
-    let answer = run(&lab, r#"return [guide("story"), guide("edit")]"#);
+    let answer = run(&lab, r#"return [guide("story"), guide("edit"), guide("creative")]"#);
     assert!(!answer.failed(), "{}", answer.text);
-    for text in &plan {
-        assert!(answer.text.contains(text.as_str()), "{}", answer.text);
+    let text = answer.text.replace('\r', "");
+    assert!(text.contains(edit_guide_of_the_plan().as_str()), "{text}");
+    // The story first: three readings, the plan, stop and ask, export only when asked.
+    for must in [
+        "STORY FIRST",
+        "outline(m, {story:true})",
+        "skim(m, from, to)",
+        "t.story({...})",
+        "Then stop and wait",
+        "never over 2 hours",
+        "Export only when the person asks for it",
+        "Never export unless the person asks for it in this chat.",
+        "CREATIVE:",
+        "the stream's real chat",
+        "never make up chat lines",
+        "every 30 seconds",
+    ] {
+        assert!(text.contains(must), "{must}: {text}");
+    }
+    // The founder's answers of 17 December: no fixed length, no refusing what the person brings.
+    for never in ["a tenth", "25 minutes", "imitat", "never draw", "Made-up names"] {
+        assert!(!text.contains(never), "{never}: {text}");
     }
     // An unknown topic says what exists.
     let answer = run(&lab, r#"return guide("cooking")"#);

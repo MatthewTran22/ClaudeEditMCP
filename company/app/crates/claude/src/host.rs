@@ -46,6 +46,8 @@ pub enum Post {
     },
     /// Wait until a job named by an earlier script is over.
     Wait { job: u32 },
+    /// Stop a video that is being made.
+    Stop { job: u32 },
     /// The person said good: what Claude did so far is theirs, as after "Keep all", so its marks go and
     /// only what comes next is marked (REEL.md).
     Kept,
@@ -90,6 +92,8 @@ pub struct Session {
     pub reads: crate::store::Reads,
     /// `reads` has grown: the door writes it down.
     pub reads_grew: bool,
+    /// The clip a script last added or trimmed: a phrase said twice is taken nearest to it.
+    pub working: Option<ClipId>,
 }
 
 /// One script may not make more changes than this, or more edits. A loop that never stops would fill the
@@ -122,6 +126,7 @@ impl Session {
             undo_wanted: false,
             reads: crate::store::read_reads(engine.open().desk.folder()),
             reads_grew: false,
+            working: None,
         }
     }
 
@@ -194,10 +199,39 @@ impl Session {
     fn call_inner(&mut self, name: &str, args: &[Value]) -> Res<Value> {
         let arg = |n: usize| args.get(n).unwrap_or(&Value::Null);
         too_big(name, args)?;
+        // undo() takes effect when the script ends: what is read after it would be from before it.
+        if self.undo_wanted
+            && (matches!(name, "project" | "history" | "look")
+                || matches!(name, "t.check" | "t.clips" | "t.items" | "t.look" | "t.show" | "t.slices"))
+        {
+            return Err(bad(
+                "undo() takes back the last step when this script ends, so what is read after it is still from before it. Read in the next script.",
+            ));
+        }
         match name {
             "project" => Ok(self.project_text()),
             "outline" => self.outline(media_id(arg(0))?, arg(1)),
             "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2)),
+            "skim" => self.skim(media_id(arg(0))?, arg(1), arg(2)),
+            "remove_edit" => {
+                // The bin, as for the person: it can be brought back with restore("t2").
+                for id in match arg(0) {
+                    Value::Array(list) => list.clone(),
+                    one => vec![one.clone()],
+                } {
+                    self.apply(Command::DeleteTimeline {
+                        timeline: timeline_id(&id)?,
+                    })?;
+                }
+                Ok(json!(
+                    "moved to the bin. Nothing is deleted for good: restore(\"t2\") brings an edit back, and so can the person."
+                ))
+            }
+            "stop" => {
+                let job = id_number(arg(0), 'j')?;
+                self.post.push(Post::Stop { job });
+                Ok(json!(format!("j{job} is stopped after this script is saved.")))
+            }
             "find" => self.find_text(media_id(arg(0))?, arg(1), arg(2)),
             "guide" => crate::help::guide(arg(0)),
             "sounds" => Ok(self.sounds(arg(0))),
@@ -537,11 +571,16 @@ impl Session {
             .kind
             .length()
             .ok_or_else(|| bad(format!("{} is a picture: it has no words.", media.name)))?;
+        let story = opts.get("story").and_then(Value::as_bool) == Some(true);
         let step = opts
             .get("step")
             .and_then(Value::as_f64)
-            .unwrap_or(120.0)
+            .unwrap_or(if story { crate::story::STORY_STEP } else { 120.0 })
             .max(20.0);
+        // Asking for the story is the request for the words of the whole recording (and says the wait).
+        if story && self.words_failure(id).is_none() {
+            self.need_words(id, Ticks::ZERO, length)?;
+        }
         let words = self.all_words(id)?;
         let heard = self.speech(id).map_or(0.0, |s| heard_seconds(&s));
         if let Some(message) = self.words_failure(id) {
@@ -549,6 +588,10 @@ impl Session {
                 "The words of {} could not be written down: {message} Cuts by time still work.",
                 media.name
             )]));
+        }
+        if story {
+            self.seconds_read += length.seconds();
+            return Ok(json!(crate::story::outline_lines(&words, length.seconds(), step)));
         }
         let mut lines = Vec::new();
         let mut from = 0.0;
@@ -632,7 +675,25 @@ impl Session {
         if !line.is_empty() {
             lines.push(line.trim_end().to_string());
         }
-        Ok(json!(lines))
+        // One plain text, so that .replace and .includes work in a script.
+        Ok(json!(lines.join("\n")))
+    }
+
+    /// One sentence a minute, for the parts of a long recording that the outline does not make clear.
+    fn skim(&mut self, id: MediaId, from: &Value, to: &Value) -> Res<Value> {
+        let (from, to) = (ticks(from)?, ticks(to)?);
+        if to <= from {
+            return Err(bad("skim(m, from, to): `to` must be after `from`."));
+        }
+        if (to - from).seconds() > crate::story::MOST_SKIM {
+            return Err(refused(
+                "too_much",
+                "Skim at most 3 hours at a time. Use outline(m, {story:true}) to choose where.",
+            ));
+        }
+        self.need_words(id, from, to)?;
+        let words = self.all_words(id)?;
+        Ok(json!(crate::story::skim_text(&words, from, to)))
     }
 
     fn find_text(&mut self, id: MediaId, phrase: &Value, opts: &Value) -> Res<Value> {
@@ -728,39 +789,7 @@ impl Session {
     }
 
     fn jobs(&self) -> Value {
-        let jobs = self.open.media.jobs();
-        let lines: Vec<String> = jobs
-            .iter()
-            .map(|j| match &j.state {
-                editor_messages::JobState::Failed { message } => {
-                    format!(
-                        "j{} {} {}% Failed: {}",
-                        j.id.0,
-                        j.title,
-                        j.percent,
-                        short(message)
-                    )
-                }
-                // Plain words, and only the file's name: Claude is never told where it is kept.
-                editor_messages::JobState::Done { file, length } => format!(
-                    "j{} {} done: {} ({:.0}s)",
-                    j.id.0,
-                    j.title,
-                    crate::door::file_name(file.clone()),
-                    length.map_or(0.0, |l| l.seconds())
-                ),
-                editor_messages::JobState::Waiting => format!("j{} {} waiting", j.id.0, j.title),
-                editor_messages::JobState::Running => {
-                    format!("j{} {} {}%", j.id.0, j.title, j.percent)
-                }
-                editor_messages::JobState::Paused => {
-                    format!("j{} {} paused at {}%", j.id.0, j.title, j.percent)
-                }
-                editor_messages::JobState::Cancelled => {
-                    format!("j{} {} cancelled", j.id.0, j.title)
-                }
-            })
-            .collect();
+        let lines: Vec<String> = self.open.media.jobs().iter().map(job_line).collect();
         if lines.is_empty() {
             json!("No jobs.")
         } else {
@@ -952,6 +981,47 @@ impl Session {
 }
 
 // ---- Reading what a script wrote ----
+
+/// How long a job has left, in plain words.
+pub fn left_text(seconds: Option<u32>) -> String {
+    match seconds {
+        Some(s) if s >= 60 => format!(", about {} min left", s.div_ceil(60)),
+        Some(s) => format!(", about {s} s left"),
+        None => String::new(),
+    }
+}
+
+/// One line of `jobs()`. A stopped video says Cancelled, never Failed.
+pub fn job_line(j: &editor_messages::Job) -> String {
+    use editor_messages::JobState;
+    match &j.state {
+        JobState::Failed { message } if message.to_lowercase().contains("cancel") => {
+            format!("j{} {} Cancelled", j.id.0, j.title)
+        }
+        JobState::Failed { message } => {
+            format!("j{} {} {}% Failed: {}", j.id.0, j.title, j.percent, short(message))
+        }
+        // Plain words, and only the file's name: Claude is never told where it is kept.
+        JobState::Done { file, length } => format!(
+            "j{} {} done: {} ({:.0}s)",
+            j.id.0,
+            j.title,
+            crate::door::file_name(file.clone()),
+            length.map_or(0.0, |l| l.seconds())
+        ),
+        JobState::Waiting => format!("j{} {} waiting", j.id.0, j.title),
+        JobState::Running => format!(
+            "j{} {} still running, {}%{}; call wait_for(\"j{}\") again",
+            j.id.0,
+            j.title,
+            j.percent,
+            left_text(j.seconds_left),
+            j.id.0
+        ),
+        JobState::Paused => format!("j{} {} paused at {}%", j.id.0, j.title, j.percent),
+        JobState::Cancelled => format!("j{} {} Cancelled", j.id.0, j.title),
+    }
+}
 
 pub fn timeline_line(t: &Timeline) -> String {
     let layout = editor_core::lay_out(t);

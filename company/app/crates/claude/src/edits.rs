@@ -140,6 +140,14 @@ const SHORTEST_PIECE: f64 = 2.0;
 /// A moment longer than this whose end was given by words gets a warning: the end may be a later
 /// "maybe" than the one meant.
 const FARTHEST_END: f64 = 120.0;
+/// A trim that leaves less than this is refused.
+const SHORTEST_TRIM: f64 = 0.5;
+/// Words of a trim are looked for in the clip's footage and this many seconds each side of it.
+const TRIM_REACH: f64 = 60.0;
+/// A pause this long ends a thought, whatever the punctuation says.
+const PAUSE: f64 = 1.5;
+/// A sentence longer than this many words is not looked for further: the words have no full stops.
+const MOST_SENTENCE_WORDS: usize = 25;
 
 impl Session {
     pub fn timeline_call(&mut self, method: &str, tid: TimelineId, args: &[Value]) -> Res<Value> {
@@ -174,6 +182,12 @@ impl Session {
                 Ok(json!("brought back"))
             }
             "remove" => self.remove(tid, arg(0)),
+            "hide_jumps" => self.reframe(
+                tid,
+                &Value::Null,
+                &json!({ "scale": 1.25, "alternate": true }),
+            ),
+            "story" => self.story(tid, arg(0)),
             "move" => self.move_clips(arg(0), arg(1)),
             "trim" => self.trim(arg(0), arg(1)),
             "split" => {
@@ -242,23 +256,28 @@ impl Session {
                     .and_then(Value::as_str)
                     .unwrap_or(&t.name)
                     .to_string();
-                let size = match arg(0).get("size").and_then(Value::as_str) {
-                    None | Some("1080p") => editor_messages::ExportSize::P1080,
-                    Some("source") => editor_messages::ExportSize::SameAsVideo,
-                    Some(other) => {
-                        return Err(bad(format!(
-                            "size \"{other}\" is not known. Leave it out for 1080p, or size:\"source\" for the recording's own size."
-                        )));
-                    }
-                };
+                let upscale = arg(0).get("upscale").and_then(Value::as_bool) == Some(true);
+                let (size, note) = export_size(
+                    arg(0).get("size").and_then(Value::as_str),
+                    upscale,
+                    self.source_short_side(&t),
+                )?;
                 self.post.push(Post::Export {
                     timeline: tid,
                     name,
                     size,
                 });
-                Ok(json!(
-                    "The video is made after this script is saved. The answer names the job."
-                ))
+                let mut said = String::from(
+                    "The video is made after this script is saved. The answer names the job.",
+                );
+                if let Some(note) = note {
+                    said.push(' ');
+                    said.push_str(&note);
+                }
+                if !self.by.person_asked {
+                    said.push_str(" Reminder: export only when the person asked for it in this chat; person_asked(true) at the top of the script says they did.");
+                }
+                Ok(json!(said))
             }
             "slices" | "keep" | "drop" | "good" | "open_again" | "order" | "show" | "look" => {
                 self.slice_call(method, tid, args)
@@ -409,6 +428,23 @@ impl Session {
                         .take(5)
                         .map(|h| format!("{:.1}s", h.frame.seconds(t.rate)))
                         .collect();
+                    // The clip being worked on is the clue: the phrase is most likely said there.
+                    if let Some(p) = self.working.and_then(|c| layout.clip(c)) {
+                        let (a, b) = (p.from.seconds(t.rate), p.to.seconds(t.rate));
+                        let far = |h: &Spot| {
+                            let s = h.frame.seconds(t.rate);
+                            (if s < a { a - s } else if s > b { s - b } else { 0.0 } * 1000.0) as i64
+                        };
+                        let mut hits = hits;
+                        hits.sort_by_key(far);
+                        self.log.push(format!(
+                            "\"{phrase}\" is said at {}: used {:.1}s, the nearest to c{}. For another add which:2 or near.",
+                            places.join(", "),
+                            hits[0].frame.seconds(t.rate),
+                            p.id.0
+                        ));
+                        return Ok(hits[0]);
+                    }
                     return Err(refused(
                         "words_found_twice",
                         format!(
@@ -583,14 +619,8 @@ impl Session {
     fn add(&mut self, tid: TimelineId, m: editor_core::MediaId, o: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
         let media = self.media(m)?.clone();
-        let at = if let Some(c) = o.get("after") {
-            InsertAt::After(clip_id(c)?)
-        } else if o.get("first").and_then(Value::as_bool) == Some(true) {
-            InsertAt::Start
-        } else {
-            InsertAt::End
-        };
         let before = t.main.len();
+        let mut notes: Vec<String> = Vec::new();
         // Into a slice: with no from and to, the moment is where the slice says it is.
         let slice = match o.get("slice") {
             Some(v) => Some(self.slice_for_add(&t, m, v, o.get("from").is_some())?),
@@ -629,7 +659,11 @@ impl Session {
                     from: span.from.max(Ticks::ZERO),
                     to: span.to.min(length),
                 },
-                None => self.moment(m, length, o)?,
+                None => {
+                    let (span, said) = self.moment_noted(m, length, o, Some(tid))?;
+                    notes.extend(said);
+                    span
+                }
             },
             editor_core::MediaKind::Image { .. } | editor_core::MediaKind::Loop { .. } => Span {
                 from: Ticks::ZERO,
@@ -642,6 +676,7 @@ impl Session {
                 ));
             }
         };
+        let at = self.place_for(&t, m, span, o)?;
         let made = self.apply(Command::Insert {
             timeline: tid,
             pieces: vec![NewPiece {
@@ -656,6 +691,7 @@ impl Session {
             .clips
             .first()
             .ok_or_else(|| refused("not_made", "Nothing was added."))?;
+        self.working = Some(first);
         let mut warn = self.start_end_warnings(m, span)?;
         // A common word for the end is found again minutes later when the one meant is written another way.
         let to_by_words = matches!(o.get("to"), Some(Value::String(to)) if !looks_like_time(to));
@@ -743,10 +779,117 @@ impl Session {
         if let Some(s) = &slice {
             out["slice"] = json!(format!("s{}", s.id.0));
         }
+        if !notes.is_empty() {
+            out["notes"] = json!(notes);
+        }
         if !warn.is_empty() {
             out["warn"] = json!(warn);
         }
         Ok(out)
+    }
+
+    /// Where `t.add` puts the moment: after a clip, before one, first, in the order of the recording, or last.
+    fn place_for(
+        &self,
+        t: &Timeline,
+        m: editor_core::MediaId,
+        span: Span,
+        o: &Value,
+    ) -> Res<InsertAt> {
+        let before_clip = |c: ClipId| -> Res<InsertAt> {
+            let at = t
+                .main
+                .iter()
+                .position(|x| x.id == c)
+                .ok_or_else(|| refused("no_such_clip", format!("There is no clip c{}.", c.0)))?;
+            Ok(match at.checked_sub(1) {
+                Some(i) => InsertAt::After(t.main[i].id),
+                None => InsertAt::Start,
+            })
+        };
+        if let Some(c) = o.get("after") {
+            return Ok(InsertAt::After(clip_id(c)?));
+        }
+        if let Some(c) = o.get("before") {
+            return before_clip(clip_id(c)?);
+        }
+        if o.get("first").and_then(Value::as_bool) == Some(true) {
+            return Ok(InsertAt::Start);
+        }
+        match o.get("order").and_then(Value::as_str) {
+            None => Ok(InsertAt::End),
+            Some("recording") => {
+                // Among the clips of this file: after the last one that starts before this moment.
+                let same = |c: &&Clip| c.is_live() && c.media() == Some(m);
+                if let Some(prev) = t.main.iter().filter(same).rfind(|c| c.start <= span.from) {
+                    Ok(InsertAt::After(prev.id))
+                } else if let Some(next) = t.main.iter().find(same) {
+                    before_clip(next.id)
+                } else {
+                    Ok(InsertAt::End)
+                }
+            }
+            Some(other) => Err(bad(format!(
+                "order:\"{other}\" is not known. Use order:\"recording\" to put the moment where its time in the recording belongs."
+            ))),
+        }
+    }
+
+    /// The smaller side of the picture of the footage that most of the edit shows, in pixels.
+    fn source_short_side(&self, t: &Timeline) -> Option<u32> {
+        let mut used: Vec<(editor_core::MediaId, f64)> = Vec::new();
+        for c in t.main.iter().filter(|c| c.is_live()) {
+            if let Some(m) = c.media() {
+                let s = c.length.seconds(t.rate);
+                match used.iter_mut().find(|u| u.0 == m) {
+                    Some(u) => u.1 += s,
+                    None => used.push((m, s)),
+                }
+            }
+        }
+        let (best, _) = used.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        match self.draft.project.media(best)?.kind {
+            editor_core::MediaKind::Video { width, height, .. } => Some(width.min(height)),
+            _ => None,
+        }
+    }
+
+    /// `t.story({...})` writes the plan, `t.story()` reads it back.
+    fn story(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
+        let folder = self.engine.open().desk.folder().to_path_buf();
+        let name = self.timeline(tid)?.name.clone();
+        if o.is_null() {
+            return Ok(match crate::story::plan_get(&folder, tid.0, &name) {
+                Some(plan) => json!(crate::story::plan_text(&plan)),
+                None => json!(
+                    "No plan yet. t.story({premise, goal, ending, length:\"20:00\", acts:[{name, from, to, change, beats:[[\"2:10\", \"what happens\", \"turn\"]]}], threads:[]}) writes it. guide(\"story\") says how."
+                ),
+            });
+        }
+        if let Some(length) = o.get("length").filter(|v| !v.is_null()) {
+            let wanted = ticks(length)?;
+            let longest = self
+                .draft
+                .project
+                .media
+                .iter()
+                .filter_map(|m| m.kind.length())
+                .max()
+                .unwrap_or(Ticks::ZERO);
+            if wanted.seconds() > 7200.0 {
+                return Err(bad("The video may never be over 2 hours: length is the length of the video you will make."));
+            }
+            if longest > Ticks::ZERO && wanted >= longest {
+                return Err(bad("The video must be shorter than the recording: length is the length of the video you will make."));
+            }
+        }
+        let plan = crate::story::plan_from(o)?;
+        crate::story::plan_set(&folder, tid.0, &name, &plan)?;
+        Ok(json!(format!(
+            "{}\n{}",
+            crate::story::plan_text(&plan),
+            crate::story::after_plan(&plan)
+        )))
     }
 
     /// The slice that `t.add(m, {slice})` puts footage in. A dropped one must be kept again first.
@@ -818,6 +961,43 @@ impl Session {
         length: Ticks,
         o: &Value,
     ) -> Res<Span> {
+        Ok(self.moment_noted(m, length, o, None)?.0)
+    }
+
+    /// A time in the file that a phrase said twice is taken nearest to: the slice's own place, or the clip
+    /// of this file that was added last.
+    fn clue_in_file(
+        &self,
+        tid: Option<TimelineId>,
+        m: editor_core::MediaId,
+        o: &Value,
+    ) -> Option<(Ticks, Ticks, bool)> {
+        let t = self.draft.project.timeline(tid?)?;
+        if let Some(v) = o.get("slice")
+            && let Ok(id) = crate::slices::slice_id(v)
+            && let Some((source, span)) = t.slice(id).and_then(|s| s.source)
+            && source == m
+        {
+            return Some((span.from, span.to, true));
+        }
+        let clip = self
+            .working
+            .and_then(|c| t.clip(c))
+            .filter(|c| c.media() == Some(m))
+            .or_else(|| t.main.iter().rev().find(|c| c.is_live() && c.media() == Some(m)))?;
+        Some((clip.start, clip.end(t.rate), false))
+    }
+
+    /// The same as `moment`, with what was moved or chosen for the script, said in words.
+    pub(crate) fn moment_noted(
+        &mut self,
+        m: editor_core::MediaId,
+        length: Ticks,
+        o: &Value,
+        tid: Option<TimelineId>,
+    ) -> Res<(Span, Vec<String>)> {
+        let mut notes: Vec<String> = Vec::new();
+        let exact = o.get("exact").and_then(Value::as_bool) == Some(true);
         let (from, to) = (o.get("from"), o.get("to"));
         let (Some(from), Some(to)) = (from, to) else {
             return Err(bad(
@@ -858,13 +1038,35 @@ impl Session {
                 hits.sort_by_key(|h| (h.from.0 - n.0).abs());
             } else if hits.len() > 1 && o.get("which").is_none() {
                 let places: Vec<String> = hits.iter().take(5).map(|h| clock(h.from)).collect();
-                return Err(refused(
-                    "words_found_twice",
-                    format!(
-                        "\"{phrase}\" is said at {}. Add near: \"{}\".",
-                        places.join(", "),
-                        places[0]
-                    ),
+                // The clip being worked on, or the slice, says which one is meant.
+                let Some((a, b, in_slice)) = self.clue_in_file(tid, m, o) else {
+                    return Err(refused(
+                        "words_found_twice",
+                        format!(
+                            "\"{phrase}\" is said at {}. Add near: \"{}\".",
+                            places.join(", "),
+                            places[0]
+                        ),
+                    ));
+                };
+                // Moments already in the edit are not added again: look outside the clip last worked on.
+                let outside = |h: &Hit| h.to <= a || h.from >= b;
+                if !in_slice && hits.iter().any(outside) {
+                    hits.retain(outside);
+                }
+                hits.sort_by_key(|h| {
+                    if h.from < a {
+                        (a - h.from).0
+                    } else if h.from > b {
+                        (h.from - b).0
+                    } else {
+                        0
+                    }
+                });
+                notes.push(format!(
+                    "\"{phrase}\" is said at {}: used {}, the nearest to what you are working on. For another add which:2 or near.",
+                    places.join(", "),
+                    clock(hits[0].from)
                 ));
             }
             let pick = o
@@ -877,12 +1079,22 @@ impl Session {
             (hit.from, self.cut_start(m, Some(hit.first), hit.from))
         } else {
             let t = ticks(from)?;
-            // Never start inside a word: start where the word begins, in the quiet before it.
-            let inside = words.iter().find(|w| w.start <= t && t < w.end);
-            (
-                inside.map_or(t, |w| w.start),
-                self.cut_start(m, inside.map(|w| w.key), t),
-            )
+            // Never start inside a word, and not in the middle of a sentence: back to where it begins.
+            let word = if exact {
+                words.iter().find(|w| w.start <= t && t < w.end)
+            } else {
+                sentence_start(&words, t)
+                    .map(|i| &words[i])
+                    .or_else(|| words.iter().find(|w| w.start <= t && t < w.end))
+            };
+            let start = self.cut_start(m, word.map(|w| w.key), t);
+            if !exact && (t - start).seconds() > 0.3 {
+                notes.push(format!(
+                    "from moved to {}, start of sentence. {{exact:true}} keeps the time.",
+                    precise(start)
+                ));
+            }
+            (word.map_or(t, |w| w.start), start)
         };
         let end = if by_words(to) {
             let phrase = to.as_str().unwrap_or("");
@@ -896,17 +1108,33 @@ impl Session {
             self.cut_end(m, Some(hit.last), hit.to)
         } else {
             let t = ticks(to)?;
-            let inside = words.iter().find(|w| w.start < t && t <= w.end);
-            self.cut_end(m, inside.map(|w| w.key), t)
+            let word = if exact {
+                words.iter().find(|w| w.start < t && t <= w.end)
+            } else {
+                sentence_end(&words, t)
+                    .map(|i| &words[i])
+                    .or_else(|| words.iter().find(|w| w.start < t && t <= w.end))
+            };
+            let end = self.cut_end(m, word.map(|w| w.key), t);
+            if !exact && (end - t).seconds() > 0.3 {
+                notes.push(format!(
+                    "to moved to {}, end of sentence. {{exact:true}} keeps the time.",
+                    precise(end)
+                ));
+            }
+            end
         };
         let (start, end) = (start.max(Ticks::ZERO), end.min(length));
         if end <= start {
             return Err(bad("The moment ends before it starts."));
         }
-        Ok(Span {
-            from: start,
-            to: end,
-        })
+        Ok((
+            Span {
+                from: start,
+                to: end,
+            },
+            notes,
+        ))
     }
 
     /// Where a piece that starts at a word begins: the quiet place before it, found in the sound by core.
@@ -1215,11 +1443,23 @@ impl Session {
             t.clip(clip)
                 .map(|c| (c.start, c.end(t.rate), c.length.seconds(t.rate)))
         });
+        // A clip trimmed to nothing is a mistake of the words or the time, never what was meant. A refusal
+        // leaves the edit as it was.
+        if let Some((_, _, len)) = c
+            && len < SHORTEST_TRIM
+        {
+            return Err(bad(format!(
+                "t.trim would leave c{} only {len:.1}s. Nothing was changed. Give an edge that keeps at least {SHORTEST_TRIM} s, or t.remove(\"c{}\").",
+                clip.0, clip.0
+            )));
+        }
+        self.working = Some(clip);
         Ok(c.map_or(json!("trimmed"), |(a, b, len)| json!({ "start": format!("{:.2}", a.seconds()), "end": format!("{:.2}", b.seconds()), "length": format!("{len:.1}s") })))
     }
 
     /// `t.trim(c, {end: "though."})`: the edge right after the words, or right before them for the start,
-    /// found in the sound like a cut. Times of whole seconds cannot land between two words.
+    /// found in the sound like a cut. Only words in the clip's own footage, or a minute either side of it,
+    /// count; of several, the one nearest the edge that moves.
     fn edge_at_words(&mut self, clip: ClipId, words: &str, edge: Edge) -> Res<Ticks> {
         let (m, from, to) = self
             .draft
@@ -1230,18 +1470,34 @@ impl Session {
                 Some((c.media()?, c.start, c.end(t.rate)))
             })
             .ok_or_else(|| refused("no_such_clip", format!("There is no clip c{}.", clip.0)))?;
-        // Within the clip's footage, or a little past its end, since trimming may lengthen it.
-        let reach = Ticks::from_seconds(30.0);
-        let hit = self
+        let reach = Ticks::from_seconds(TRIM_REACH);
+        let mut hits: Vec<Hit> = self
             .find_hits(m, words)?
             .into_iter()
-            .find(|h| h.from >= from - reach && h.to <= to + reach)
-            .ok_or_else(|| {
-                refused(
-                    "words_not_found",
-                    format!("\"{words}\" is not said in c{} or near it.", clip.0),
-                )
-            })?;
+            .filter(|h| h.from >= from - reach && h.to <= to + reach)
+            .collect();
+        let edge_time = if edge == Edge::Start { from } else { to };
+        hits.sort_by_key(|h| {
+            let at = if edge == Edge::Start { h.from } else { h.to };
+            (at.0 - edge_time.0).abs()
+        });
+        let Some(hit) = hits.first().copied() else {
+            return Err(refused(
+                "words_not_found",
+                format!(
+                    "\"{words}\" is not said in c{} or within a minute of it. Nothing was changed. Use find() for where it is said, or a time.",
+                    clip.0
+                ),
+            ));
+        };
+        if hits.len() > 1 {
+            self.log.push(format!(
+                "\"{words}\" is said {} times near c{}: used {}, the nearest to the edge.",
+                hits.len(),
+                clip.0,
+                clock(hit.from)
+            ));
+        }
         Ok(match edge {
             Edge::Start => self.cut_start(m, Some(hit.first), hit.from),
             Edge::End => self.cut_end(m, Some(hit.last), hit.to),
@@ -2047,7 +2303,9 @@ impl Session {
             let where_ = match who.len() {
                 0 => String::new(),
                 1 => format!(" {}", who[0]),
-                n => format!(" {n} places: {}", who.join(",")),
+                n if n <= 6 => format!(" {n} places: {}", who.join(",")),
+                // 106 jump cuts are one line, not a list of 106 names.
+                n => format!(" {n} places, first {}", who[..4].join(",")),
             };
             warnings.push(format!(
                 "{}{where_}: {message} Fix: {}",
@@ -2125,6 +2383,77 @@ impl Session {
             ));
         }
         Ok(out)
+    }
+}
+
+/// The start of the sentence that the time `at` is in, as an index into `words`. None when it cannot
+/// be told (a long silence, or no full stop for 25 words): the time then stays as it is.
+pub(crate) fn sentence_start(words: &[ShownWord], at: Ticks) -> Option<usize> {
+    let j = words.partition_point(|w| w.end <= at);
+    let first = words.get(j)?;
+    if (first.start - at).seconds() > PAUSE {
+        return None;
+    }
+    let mut i = j;
+    for _ in 0..=MOST_SENTENCE_WORDS {
+        if i == 0
+            || ends_sentence(&words[i - 1].text)
+            || (words[i].start - words[i - 1].end).seconds() >= PAUSE
+        {
+            return Some(i);
+        }
+        i -= 1;
+    }
+    None
+}
+
+/// The last word of the sentence that the time `at` is in.
+pub(crate) fn sentence_end(words: &[ShownWord], at: Ticks) -> Option<usize> {
+    let j = words.partition_point(|w| w.start < at).checked_sub(1)?;
+    // Silence after the word, or after a finished sentence: a cut chosen in a pause stays.
+    if (at - words[j].end).seconds() > PAUSE || (ends_sentence(&words[j].text) && at > words[j].end)
+    {
+        return None;
+    }
+    (j..words.len().min(j + MOST_SENTENCE_WORDS + 1)).find(|&k| {
+        ends_sentence(&words[k].text)
+            || k + 1 == words.len()
+            || (words[k + 1].start - words[k].end).seconds() >= PAUSE
+    })
+}
+
+/// "1:02:07.4"
+fn precise(t: Ticks) -> String {
+    format!("{}.{}", clock(t), (t.seconds().fract() * 10.0) as u32)
+}
+
+/// The size of an exported video. Never larger than the footage unless `upscale:true`: "1080p" and "720p"
+/// are the most it may be. Gives the size and a sentence when it was lowered.
+pub(crate) fn export_size(
+    asked: Option<&str>,
+    upscale: bool,
+    source_short: Option<u32>,
+) -> Res<(editor_messages::ExportSize, Option<String>)> {
+    use editor_messages::ExportSize::*;
+    let most = match asked {
+        None | Some("source") => return Ok((SameAsVideo, None)),
+        Some("1080p") => (P1080, 1080),
+        Some("720p") => (P720, 720),
+        Some(other) => {
+            return Err(bad(format!(
+                "size \"{other}\" is not known. Leave it out for the recording's own size, or use \"1080p\" or \"720p\" as the most it may be."
+            )));
+        }
+    };
+    match source_short {
+        Some(s) if s < most.1 && !upscale => Ok((
+            SameAsVideo,
+            Some(format!(
+                "The footage is only {s}p, so the video is made at its own size, not {}p. upscale:true makes it larger.",
+                most.1
+            )),
+        )),
+        _ => Ok((most.0, None)),
     }
 }
 
@@ -2224,7 +2553,7 @@ fn hint_for(kind: editor_core::check::WarningKind) -> &'static str {
         Choppy => "fewer, longer moments, or t.shorten_pauses(clips, \"gentle\") less.",
         MidSentence => "t.trim(c, {start|end}) to the sentence edge, or pick other words.",
         JumpCut => {
-            "t.reframe(undefined, {scale:1.25, alternate:true}) for all clips in one call (good slices are left as they are): naming only some moves the warning along."
+            "t.hide_jumps() (the same as t.reframe(undefined, {scale:1.25, alternate:true}): a closer framing on every other clip, for all clips in one call; good slices are left as they are): naming only some clips moves the warning along."
         }
         ShortText => "t.text(..., {for: 2}).",
         Soft => {
