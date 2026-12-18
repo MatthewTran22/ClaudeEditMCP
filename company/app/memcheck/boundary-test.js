@@ -5,7 +5,7 @@
 const fs = require('fs'); const { connect, sleep, OUT } = require('./cdp'); const { key, click } = require('./act'); const { analyze, audioGaps, waits } = require('./stops');
 const B = JSON.parse(fs.readFileSync(require('path').join(__dirname, 'budget.json'), 'utf8')).stops;
 const LIMITS = { freezeMs: B.freeze_ms, audioGapMs: B.audio_gap_ms, jumpMs: B.jump_ms, soundMs: B.sound_after_jump_ms, waits: B.waits };
-const ruler = 546;
+const ruler = Number(process.env.RULER_Y) || 546; // y of the ruler: 546 in the old layout, 612 in a 1600x900 window of the one-edit screen
 const clock = async c => { const t = await c.ev(`(document.body.innerText.match(/\\d+:\\d\\d:\\d\\d\\.\\d\\d/)||[])[0]`); if (!t) return null; const [h, m, s] = t.split(':'); return Number(h) * 3600 + Number(m) * 60 + Number(s); };
 const mark = (c, n) => c.ev(`window.__mem.mark(${JSON.stringify(n)})`);
 const results = []; const fails = [];
@@ -76,7 +76,7 @@ async function audiojumps(c) {
   results.push({ name: 'sound after jumps', rows });
 }
 (async () => {
-  const mode = process.argv[2] || 'all'; const c = await connect('http://127.0.0.1:' + (process.env.ENGINE_PORT || 4460));
+  const mode = process.argv[2] || 'all'; const c = await connect('http://127.0.0.1:' + (process.env.ENGINE_PORT || 4460)); if (process.env.VIEW_W) await c.send('Emulation.setDeviceMetricsOverride', { width: Number(process.env.VIEW_W), height: Number(process.env.VIEW_H || 900), deviceScaleFactor: 1, mobile: false });
   if (mode === 'raw' || mode === 'all') await raw(c);
   if (mode === 'jumps' || mode === 'all') await jumps(c);
   if (mode === 'reel' || mode === 'all') await reel(c);
