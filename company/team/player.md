@@ -10,6 +10,11 @@ Owns how a video is taken in and made ready: crates/media (ffmpeg, ffprobe, shee
 - **Sheets in 6 parallel ranges** (`thumb_ranges`, `thumbs_range`), numbered over the file, one ffmpeg thread each.
 - **Progress:** `parts()` gives each part (sound, pictures, preview copy) its own fraction, counts ("140 of 309 sheets") and time left; the ticker refreshes running work once a second.
 
+## Limits (branch player-play)
+- `crates/media/src/limits.rs`: one Whisper on the whole computer (lock file in temp, exclusive open), sheet ffmpeg count from free memory and cores (`EDITOR_MEMORY_MB` overrides). Whisper runs below normal priority and reads only its part of the audio.
+- Page: `Play` with an empty reel plays the recording; the probe must never call `editor()` after an `await`; sheet and wave caches in the timeline are bounded.
+- Never restart dev engines on a project with a file in it without killing their children: old builds start Whisper by themselves.
+
 ## Watch for
 - A part of the file with no `done` marker: the page shows sheets as they appear; only `done` makes pictures 100%.
 - `seconds_left` for Words comes from `words_speed` (audio seconds per wall second of the last part): None until the first part is done.

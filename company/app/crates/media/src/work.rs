@@ -1275,8 +1275,22 @@ pub const THUMB_RANGES: u32 = 6;
 /// Shorter videos than this are one pass.
 const THUMB_SPLIT_FROM: f64 = 600.0;
 
-/// Cut the sheets of a file into stretches of whole sheets.
+/// Cut the sheets of a file into stretches of whole sheets, as many as the free memory and the cores allow.
 pub fn thumb_ranges(media: &Media) -> Vec<ThumbRange> {
+    let (width, height) = media.kind.size().unwrap_or((1280, 720));
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let most = crate::limits::sheet_programs(
+        THUMB_RANGES,
+        cores,
+        crate::limits::free_memory_mb(),
+        width,
+        height,
+    );
+    thumb_ranges_with(media, most)
+}
+
+/// The same with the number of ffmpegs given.
+pub fn thumb_ranges_with(media: &Media, most: u32) -> Vec<ThumbRange> {
     let total = Shared::sheets_total(media);
     let long = matches!(media.kind, MediaKind::Video { .. })
         && media.kind.length().is_some_and(|l| l.seconds() > THUMB_SPLIT_FROM);
@@ -1287,8 +1301,9 @@ pub fn thumb_ranges(media: &Media) -> Vec<ThumbRange> {
             first_sheet: 0,
         }];
     }
-    let each = total.div_ceil(THUMB_RANGES);
-    (0..THUMB_RANGES)
+    let most = most.clamp(1, THUMB_RANGES);
+    let each = total.div_ceil(most);
+    (0..most)
         .map(|n| n * each)
         .take_while(|first| *first < total)
         .map(|first| ThumbRange {
@@ -1396,11 +1411,11 @@ mod tests {
 
     #[test]
     fn a_short_video_is_one_picture_pass_and_a_long_one_is_side_by_side_ranges() {
-        assert_eq!(thumb_ranges(&video(300.0)).len(), 1);
+        assert_eq!(thumb_ranges_with(&video(300.0), 6).len(), 1);
         // The 8 h 35 min stream: 309 sheets, six ranges that meet exactly and are numbered over the file.
         let media = video(30_898.944);
         assert_eq!(Shared::sheets_total(&media), 309);
-        let ranges = thumb_ranges(&media);
+        let ranges = thumb_ranges_with(&media, THUMB_RANGES);
         assert_eq!(ranges.len(), THUMB_RANGES as usize);
         assert_eq!(ranges[0].first_sheet, 0);
         for pair in ranges.windows(2) {
@@ -1412,11 +1427,25 @@ mod tests {
     }
 
     #[test]
+    fn low_memory_makes_the_sheets_in_one_piece() {
+        let media = video(30_898.944);
+        assert_eq!(thumb_ranges_with(&media, 1).len(), 1);
+        assert_eq!(thumb_ranges_with(&media, 1)[0].seconds, None);
+        // The number asked for is what is made, up to the most there is.
+        assert_eq!(thumb_ranges_with(&media, 3).len(), 3);
+        assert_eq!(thumb_ranges_with(&media, 50).len(), THUMB_RANGES as usize);
+        let mut low = crate::limits::sheet_programs(THUMB_RANGES, 20, Some(300), 1280, 720);
+        assert_eq!(low, 1);
+        low = crate::limits::sheet_programs(THUMB_RANGES, 20, Some(32_000), 1280, 720);
+        assert_eq!(thumb_ranges_with(&media, low).len(), 6);
+    }
+
+    #[test]
     fn ranges_never_leave_a_sheet_out_or_make_one_twice() {
         for length in [601.0, 999.0, 1250.0, 5000.0, 31_000.0] {
             let media = video(length);
             let total = Shared::sheets_total(&media);
-            let ranges = thumb_ranges(&media);
+            let ranges = thumb_ranges_with(&media, THUMB_RANGES);
             let mut next = 0;
             for r in &ranges {
                 assert_eq!(r.first_sheet, next, "{length}");

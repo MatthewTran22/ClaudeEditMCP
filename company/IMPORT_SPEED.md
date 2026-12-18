@@ -185,3 +185,39 @@ Import is done in about 1 minute (sound pass 44 s, sheets in parallel beside it,
 - No "work ahead" setting (the founder has not decided). A Stop button for a words ask. Asking from the timeline for a chosen stretch (the Words tab asks for the footage of the open edit, or the whole file). Hardware decode for sheets and Whisper flags for the RTX card are untried.
 - Not seen in a page: no release build was made (the integrator builds). Everything is checked by tests, clippy native and wasm.
 - Four tests in media/tests/real.rs, `sounds::every_sound_is_listed_and_exists`, `the_model_message_names_a_real_folder_without_dots` and `the_two_guides_are_the_words_of_the_plan` fail in this worktree because they need untracked files (sounds, the speech model, bed_light_ragtime.wav) at paths outside it. They do not touch the changed code.
+
+## 10. Memory (17 December, after the founder saw a lot of memory under "Editor")
+
+### What the four whispers were
+They were mine, not the app's. rel-next starts words by itself when a project with a file in it opens. While testing the black screen I started and restarted dev engines (rel-next's `editor-dev-claude.exe`, each with its own project folder) and killed each engine without its children. Every restart began a new Whisper (and a sheet ffmpeg) before my "pause" request arrived. Evidence:
+- The part files in my test project are named after the engine that made them: `part.wav.37168-0.part` and `part.wav.38812-0.part` in `scratchpad/editor/play-check/home3/.../words/`, and the parents of the orphaned whisper-cli.exe processes were 37168, 38812, 21860, 14292 and 19244: all my engines (now dead).
+- The founder's project (`show-home/New project`) was not written to after 15:41:10 (the words file `m2.json` was finished then); nothing between 16:35 and 16:50, and editor.log has no line after 23:20 UTC. The founder's own app ran no Whisper in that time.
+- One app has exactly one Whisper thread (`whisper_thread`, one per project opened), so one app alone can never run two. Nothing stopped two apps, two projects' engines, or a leftover process from doing it: the limit was in the thread, not on the computer.
+I stopped all of them by process id. The one whisper-cli still listed afterwards belonged to the integrator's rel-4 engine.
+
+### Why one Whisper is big (measured and estimated)
+Command line: `-m turbo.bin -dtw large.v3.turbo -nfa -ojf -np -l auto --carry-initial-prompt`, no `-t`, `-bs`, `-bo`, `-fa`, `-ng` (so: whisper.cpp defaults, GPU on, 4 threads, beam 5, flash attention on in current builds). The model file is 574 MB, but the process also maps the CUDA libraries (ggml-cuda.dll 681 MB, cublasLt 474 MB, cublas 100 MB, nvrtc 45 MB: 1.3 GB on disk, mapped into the process), its CUDA context, the compute buffers, and the DTW alignment memory, and keeps the part's wave and text. Working set measured 0.74 to 0.81 GB; private commit 2.3 GB (Task Manager, reported); GPU memory 4.8 GB with desktop included (nvidia-smi). Four at once is 3.2 GB of working set, 9 GB of commit and about 19 GB of video memory, which does not fit a 12 GB card: they fight over it.
+
+### Budget
+| Part | Idle | Importing | Words | Playing | Exporting |
+|---|---|---|---|---|---|
+| Editor (engine) process | 82 MB (measured) | + 1 GB spike per Whisper part on an 8 h file (read the whole 989 MB 16 kHz file: fixed now) | about 20 to 40 MB for the words (estimate) | sound pieces are read in small pieces (estimate under 50 MB) | estimate under 100 MB |
+| WebView2 (page, GPU, browser) | 391 MB (measured) | sheets decoded in the page: 0.4 MB each, up to 128 MB for 309 (estimate; now capped at about 100 MB) | list of words, small | each video element 50 to 150 MB (estimate), one direct, a few spare | page idle |
+| ffmpeg | none | sound pass 3 programs (about 100 MB each, estimate) + sheets 1 to 6 programs at about 160 MB each at 720p, about 280 MB at 1080p, about 940 MB at 4K (720p measured 158 MB, the rest estimated) | none | 1 short ffmpeg per 60 s of sound (estimate 50 MB) | 1 to 2 programs, 300 to 800 MB (estimate) |
+| whisper-cli | none | none (no longer starts by itself) | 1 only: 0.8 GB working set, 2.3 GB commit, 4.8 GB video memory | none | none |
+| Disk, not memory | 0 | 989 MB audio + 7 MB sheets for 8.5 h | 12 MB words | "playing sound capped at 691 MB" is disk (60 parts of 11.5 MB in the project's cache), not RAM | the exported file |
+The founder's idle total is 571 MB (measured): the app itself is modest. Everything big was Whisper and ffmpeg.
+
+### Hard limits built (branch player-play)
+- One Whisper on the whole computer (`crates/media/src/limits.rs`, used by `whisper_thread` in `hear.rs`): an in-program flag plus a lock file `editor-whisper.lock` in the temp folder, opened exclusively on Windows (the lock goes by itself if the program dies), so two projects, two apps or a restart cannot start a second. A second waits and tries again every second. Tested.
+- Whisper runs at below-normal priority, so a game or the editor's own picture comes first on the processor.
+- Sheet programs: `sheet_programs(most, cores, free_memory, width, height)`: at most 6, at most half the cores, together at most a quarter of the free memory, never fewer than one. Free memory is read from Windows (`GlobalMemoryStatusEx`) or from `EDITOR_MEMORY_MB` for a person with a small computer. 16 GB free at 720p: 6 programs; 400 MB free: 1; 4K at 3 GB free: fewer than 720p. Tested.
+- Whisper reads only the part it listens to (was: the whole file for each part).
+- The page keeps at most 250 decoded sheets (about 100 MB) and drops the older steps of a growing wave (they were never freed: up to 100 steps of up to 3 MB while the sound pass runs).
+
+### Tunable, not changed
+Whisper flags: `-t` threads (default 4), `-bs`/`-bo` beam and candidates (5 by default on the card: 1 is several times faster and a little less careful), `-fa` flash attention, `-ng` no graphics card, `-mc` context. The card cannot be limited by a percentage from a program; what can be set: one Whisper at a time (done), smaller parts (300 s on the card), a lower processor priority (done), and a pause while the person streams or exports (not built: needs a way to see that, for example the NVENC load from nvidia-smi).
+
+### Not done
+- A global cap on all ffmpeg programs (the sound pass still starts 3 beside the sheets), memory limits for export, and the page's video elements.
+- Words work ahead and a Stop button are still not built.

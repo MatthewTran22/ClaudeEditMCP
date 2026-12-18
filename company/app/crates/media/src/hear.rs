@@ -34,9 +34,17 @@ impl Shared {
                 let _ = self.wake.wait_timeout(state, Duration::from_millis(1000));
                 continue;
             };
+            // One Whisper on the whole computer: another one running, here in another project or in a
+            // second copy of the app, makes this one wait. Each takes about 0.8 GB and 5 GB of the card.
+            let Some(slot) = crate::limits::try_whisper_slot() else {
+                let state = self.lock();
+                let _ = self.wake.wait_timeout(state, Duration::from_millis(1000));
+                continue;
+            };
             self.lock().words_running = Some(media.id);
             self.mark_jobs();
             let result = self.hear_part(&media, from, to);
+            drop(slot);
             let mut state = self.lock();
             state.words_running = None;
             if let Err(message) = result
@@ -128,12 +136,14 @@ impl Shared {
         let length = media.kind.length().map_or(0.0, |l| l.seconds());
         // Whisper hears a little more on each side, and only the words that start inside the part are kept.
         let (pad_from, pad_to) = ((from - PAD).max(0.0), (to + PAD).min(length));
-        let raw = std::fs::read(dir.join("audio16k.s16"))
-            .map_err(|e| format!("Can't read the sound: {e}"))?;
-        let (a, b) = (
-            ((pad_from * 16_000.0) as usize * 2).min(raw.len()),
-            ((pad_to * 16_000.0) as usize * 2).min(raw.len()),
-        );
+        // Only this part is read: the whole file is 1 GB for a stream of 8 hours.
+        let raw = read_part(
+            &dir.join("audio16k.s16"),
+            (pad_from * 16_000.0) as u64 * 2,
+            (pad_to * 16_000.0) as u64 * 2,
+        )
+        .map_err(|e| format!("Can't read the sound: {e}"))?;
+        let (a, b) = (0, raw.len());
         std::fs::create_dir_all(dir.join("words")).map_err(|e| e.to_string())?;
         let wav = temp_name(&dir.join("words").join("part.wav"));
         std::fs::write(&wav, wav_16k(&raw[a..b]))
@@ -161,6 +171,15 @@ impl Shared {
         // No --vad: with it these times were off by seconds.
         let started = std::time::Instant::now();
         let result = crate::tools::quiet_command(command)
+            .map(|mut c| {
+                // Below normal priority: a game, a stream or this editor's own picture comes first.
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000 | 0x0000_4000);
+                }
+                c
+            })
             .and_then(|c| self.procs.run_ok(c).map_err(|e| e.message));
         if result.is_ok() {
             let speed = (pad_to - pad_from) / started.elapsed().as_secs_f64().max(0.1);
@@ -244,6 +263,18 @@ impl Shared {
         };
         speech.finished || covered(speech, from.seconds(), to.seconds())
     }
+}
+
+/// The bytes from `from` to `to` of a file, cut short at its end.
+fn read_part(path: &Path, from: u64, to: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    let (from, to) = (from.min(size), to.min(size));
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::with_capacity((to - from) as usize);
+    file.take(to - from).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn covered(speech: &Speech, from: f64, to: f64) -> bool {
@@ -403,6 +434,17 @@ mod tests {
             Some((3500.0, 3600.0))
         );
         assert_eq!(next_part_in(&[(1700.0, 3600.0)], 1800.0, 3600.0, 300.0), None);
+    }
+
+    #[test]
+    fn only_the_part_asked_for_is_read() {
+        let path = std::env::temp_dir().join(format!("editor-read-part-{}", std::process::id()));
+        std::fs::write(&path, (0u8..100).collect::<Vec<_>>()).unwrap();
+        assert_eq!(read_part(&path, 10, 14).unwrap(), vec![10, 11, 12, 13]);
+        // Past the end: cut short, not an error.
+        assert_eq!(read_part(&path, 98, 500).unwrap(), vec![98, 99]);
+        assert!(read_part(&path, 200, 300).unwrap().is_empty());
+        std::fs::remove_file(path).ok();
     }
 
     #[test]
