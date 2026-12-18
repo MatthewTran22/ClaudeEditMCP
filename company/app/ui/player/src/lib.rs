@@ -120,7 +120,16 @@ pub fn Stage() -> impl IntoView {
                 p.scene.pause_all();
             }
             drop((p, media));
-            missing.set(seen.missing);
+            // Never a black stage without a reason.
+            let empty_reel = raw.is_none() && source.is_none() && layout.length == editor_core::Frames::ZERO;
+            let empty_note = empty_reel.then(|| {
+                if t.raw.is_empty() {
+                    "Nothing here yet. Add a video from the Media list.".to_string()
+                } else {
+                    "The reel is empty. Press Play to watch the recording, or click it in the timeline.".to_string()
+                }
+            });
+            missing.set(seen.missing.or(seen.note).or(empty_note));
             for media in seen.to_try {
                 probe::check(media);
             }

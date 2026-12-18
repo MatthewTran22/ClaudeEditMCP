@@ -68,11 +68,20 @@ fn play(e: Editor, speed: f64) {
     }
     e.play_until.set(None);
     e.play_speed.set(speed);
-    // Forward at the very end starts again from the beginning, in the reel.
-    if speed > 0.0
+    let from_raw = (speed > 0.0 && e.raw_at.get_untracked().is_none())
+        .then(|| {
+            let length = e.layout.read_untracked().length;
+            crate::pure::raw_to_play(&e.timeline.get_untracked(), length)
+        })
+        .flatten();
+    if let Some((media, at)) = from_raw {
+        // Nothing in the reel yet, only the recording: Play shows the recording, not a black stage.
+        e.seek_raw(media, at);
+    } else if speed > 0.0
         && e.raw_at.get_untracked().is_none()
         && e.playhead.get_untracked() >= e.layout.read_untracked().length
     {
+        // Forward at the very end starts again from the beginning, in the reel.
         e.seek(Default::default());
     }
     // Already playing: a new speed starts the run again from where the playhead is.
