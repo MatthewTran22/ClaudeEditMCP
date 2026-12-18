@@ -75,3 +75,12 @@ Merged branch `worktree-agent-a69e8ad49ed7d0b0e` (850e70d) without conflicts. Te
 - t.add with a time: "to moved to 20:56.6, end of sentence", "from moved to 19:58.5" ({exact:true} keeps times); trim to a phrase far away is refused (words_not_found); remove_edit puts an edit in the bin and restore("t62") brings it back.
 - Export of a 12 s edit: 640x360 like the footage (the old 1080p export of an earlier build stays 1920x1080), 1.5 MB. A 2:38 and a 19 min export finished in under 3 s, so no running export could be stopped; stop() then says "already over". The Cancelled path is only seen in the unit test.
 - Empty reel: Play plays the recording (currentTime 0.8 to 4.8 s, picture not black), no console error; caption click picks one.
+
+## 17 Dec 2026: characters and memory merged, seen in a page (integrator)
+
+Merged core 1ac1fe8, bridge 61ddcb0 (with player-p2) and memory 3305f15. Conflicts only in the third: `ui/player/src/lib.rs`, `scene.rs`, `team/player.md`; kept both (the player's split-cell boxes `windows`, and the memory work's `moving`, `warm`, `drop_spares`, windows and one spare video). Joins: `upcoming_clips` reads the library (`layers_at_in`), `bigproject.rs` fills the new `inside` and `figures` fields. Tests (whole workspace): 572 passed, 0 failed, 17 ignored; clippy native and wasm clean apart from 2 test-only warnings from the memory branch (`media/tests/windows.rs:109`, `ui/player/src/pure.rs:413`). Release: scratchpad `rel-8`.
+- Scene through MCP (Nervy, left_right split, character in the right cell, scared, shake and sweat, bubble, walk across the frame, an exclaim prop): the character sits in the right cell, shakes (two shots 100 ms apart differ), the bubble is a rounded white shape with "not the database..." inside and its tail to the head; the walk is mid-frame at 0:21.9; `t.look` and the exported frame at 11 s match the page.
+- `look(t, ["0:11"], {grid:true})` returns a picture. 20 s and 1 min of Play: no console errors; stage frame time 0.4 to 2.4 ms average, 3.3 ms worst.
+- Memory (this 2.5 h project, headless Chrome): engine 33 to 42 MB; biggest page process 194 MB idle, 250 MB after 1 minute of play; 1 video element idle, 2 while playing; 0 ffmpeg.
+- Raw footage plays at 3 places; long files open in 150 s windows (`/media/2/window/N`, one every 120 s). Playing across the boundary at 2:00:00 (window 59 to 60): no stall over 250 ms at 40 ms sampling, no black frame, no error.
+- Export of the reel with the scene: 640x360, same as the footage.
