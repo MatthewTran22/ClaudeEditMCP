@@ -12,7 +12,7 @@ use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use web_sys::{AudioBufferSourceNode, AudioContext, AudioContextState, GainNode};
 
-use crate::pure::{chunk_frames, sample_at};
+use crate::pure::{self, chunk_frames, sample_at};
 use crate::scene::Scene;
 
 /// How much sound is kept ready ahead of the playhead, in seconds.
@@ -43,7 +43,9 @@ struct Run {
     /// Samples handed to the audio context so far, and where in the edit the next piece begins.
     scheduled: i64,
     next: Frames,
-    nodes: Vec<AudioBufferSourceNode>,
+    /// Each piece of sound given to the audio context, and the second of the context at which it ends.
+    /// A piece that has been heard is let go: it holds its samples (23 MB for every minute of stereo).
+    nodes: Vec<(AudioBufferSourceNode, f64)>,
 }
 
 /// What is shown as a file of its own, not as the reel: raw footage or the source view.
@@ -197,7 +199,7 @@ impl Player {
     #[allow(deprecated)]
     fn stop_run(&mut self) {
         if let Some(run) = self.run.take() {
-            for node in run.nodes {
+            for (node, _) in run.nodes {
                 node.stop_with_when(0.0).ok();
                 node.disconnect().ok();
             }
@@ -395,7 +397,15 @@ impl Player {
         }
         run.scheduled += samples as i64;
         run.next = to;
-        run.nodes.push(node);
+        run.nodes.retain(|(heard, end)| {
+            let keep = pure::still_needed(*end, now);
+            if !keep {
+                heard.disconnect().ok();
+            }
+            keep
+        });
+        run.nodes
+            .push((node, when + samples as f64 / address::SAMPLE_RATE as f64));
     }
 }
 

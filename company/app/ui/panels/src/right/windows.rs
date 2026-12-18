@@ -8,6 +8,7 @@ use editor_messages::{
     RecentProject, Reply, Request,
 };
 use editor_ui_kit::{Icon, Picture};
+use editor_ui_kit::on_window;
 use editor_ui_state::{Dialog, editor};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -20,7 +21,7 @@ pub fn Overlays() -> impl IntoView {
     let e = editor();
     let local = Local::get();
     // Esc closes whatever floats, one thing at a time, innermost first.
-    window_event_listener(leptos::ev::keydown, move |ev| {
+    on_window(leptos::ev::keydown, move |ev| {
         if ev.key() == "Escape"
             && (local.menu.get_untracked().is_some()
                 || local.window.get_untracked().is_some()

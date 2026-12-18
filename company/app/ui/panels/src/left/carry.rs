@@ -4,6 +4,7 @@
 
 use editor_ui_state::{Carried, editor};
 use leptos::ev;
+use editor_ui_kit::on_window;
 use leptos::prelude::*;
 
 /// Mouse moves of this many pixels or less are a click, not the start of a carry.
@@ -43,7 +44,7 @@ pub fn start() -> Carry {
     };
     provide_context(carry);
 
-    window_event_listener(ev::pointermove, move |m| {
+    on_window(ev::pointermove, move |m| {
         let Some((x, y, what, text)) = carry.armed.get_value() else {
             return;
         };
@@ -69,12 +70,12 @@ pub fn start() -> Carry {
             e.carrying.set(None);
         });
     };
-    window_event_listener(ev::pointerup, move |_| {
+    on_window(ev::pointerup, move |_| {
         if carry.armed.get_value().is_some() || carry.label.get_untracked().is_some() {
             drop_it();
         }
     });
-    window_event_listener(ev::keydown, move |k| {
+    on_window(ev::keydown, move |k| {
         if k.key() == "Escape" && carry.label.get_untracked().is_some() {
             carry.armed.set_value(None);
             carry.label.set(None);

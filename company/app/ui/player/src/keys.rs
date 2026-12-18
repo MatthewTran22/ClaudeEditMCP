@@ -2,6 +2,7 @@
 //! someone types in. Space never presses the button that has the focus: in an editor it plays.
 
 use editor_ui_kit::typing;
+use editor_ui_kit::on_window;
 use editor_ui_state::Editor;
 use leptos::ev;
 use leptos::prelude::*;
@@ -25,7 +26,7 @@ pub fn shuttle(key: &str, playing: bool, speed: f64) -> Option<(bool, f64)> {
 }
 
 pub fn install(e: Editor) {
-    window_event_listener(ev::keydown, move |k| {
+    on_window(ev::keydown, move |k| {
         if typing(&k) || k.ctrl_key() || k.meta_key() || k.alt_key() {
             return;
         }

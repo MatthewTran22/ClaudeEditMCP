@@ -78,6 +78,7 @@ pub async fn serve(
         .route("/media/{id}/original", get(original))
         .route("/preview/{key}", get(preview))
         .route("/media/{id}/piece/{number}", get(piece))
+        .route("/media/{id}/window/{number}", get(window))
         .route("/media/{id}/thumbs/{sheet}", get(thumbs))
         .route("/media/{id}/wave/{level}", get(wave))
         .route("/media/{id}/still", get(still))
@@ -274,6 +275,35 @@ async fn piece(
     headers: HeaderMap,
 ) -> Response {
     send_file(s.engine.open().media.piece(MediaId(id), number), &headers).await
+}
+
+async fn window(
+    State(s): State<Serving>,
+    Path((id, number)): Path<(u32, u32)>,
+    headers: HeaderMap,
+) -> Response {
+    // Made on the first ask, which takes about half a second: not on the thread that answers the page. When
+    // the page goes on to another place it drops the request, and a window still waiting for its turn is
+    // then not made at all: scrubbing across a long file must not leave a queue of windows nobody wants.
+    let wanted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let _asked = Asked(wanted.clone());
+    let made = away_from_async(move || {
+        s.engine.open().media.window(MediaId(id), number, &wanted)
+    })
+    .await;
+    match made {
+        Ok(path) => send_file(Some(path), &headers).await,
+        Err(problem) => (StatusCode::NOT_FOUND, Json(problem)).into_response(),
+    }
+}
+
+/// Says "not wanted any more" when the request that made it is dropped.
+struct Asked(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 async fn thumbs(

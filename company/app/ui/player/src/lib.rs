@@ -23,6 +23,8 @@ use scene::{Scene, Show};
 
 /// How soon before a cut the next clip is made ready, in seconds.
 const LOOK_AHEAD: f64 = 1.5;
+/// How many seconds before a cut the engine is asked to have the next clips' videos ready.
+const WARM_AHEAD: f64 = 20.0;
 /// Words are drawn for a frame this high, whatever the size of the stage: sizes are parts of it.
 const WORDS_FRAME_HEIGHT: u32 = 1080;
 
@@ -34,6 +36,8 @@ pub fn Stage() -> impl IntoView {
     let moving = RwSignal::new(false);
     let missing = RwSignal::new(None::<String>);
     let player: Rc<RefCell<Option<Rc<RefCell<Player>>>>> = Rc::new(RefCell::new(None));
+    // A timer is waiting to let go of videos that are kept but not used.
+    let idle_timer = Rc::new(std::cell::Cell::new(false));
     keys::install(e);
 
     // The player is made once the element is on the page; then the page's clock starts.
@@ -113,6 +117,10 @@ pub fn Stage() -> impl IntoView {
             let began = web_sys::window()
                 .and_then(|w| w.performance())
                 .map_or(0.0, |p| p.now());
+            if moving && raw.is_none() && source.is_none() {
+                let ahead = upcoming_clips(&project, &**library, &t, &layout, &captions, frame);
+                scene::warm(&ahead, &show);
+            }
             let seen = match direct_of(e, source) {
                 Some(d) => {
                     p.scene
@@ -122,6 +130,25 @@ pub fn Stage() -> impl IntoView {
             };
             if !playing {
                 p.scene.pause_all();
+                // Standing still: after a moment the videos kept for the next jump are let go.
+                if !idle_timer.get() {
+                    idle_timer.set(true);
+                    let (shared, flag) = (shared.clone(), idle_timer.clone());
+                    let later = Closure::once_into_js(move || {
+                        flag.set(false);
+                        if let Ok(mut p) = shared.try_borrow_mut() {
+                            p.scene.release_idle();
+                        }
+                    });
+                    if let Some(window) = web_sys::window() {
+                        window
+                            .set_timeout_with_callback_and_timeout_and_arguments_0(
+                                later.unchecked_ref(),
+                                pure::IDLE_RELEASE_MS,
+                            )
+                            .ok();
+                    }
+                }
             }
             drop((p, media, library));
             record_cost(began);
@@ -179,6 +206,34 @@ fn coming_clips(
                 && matches!(l.paint, Paint::Video { .. })
         })
         .collect()
+}
+
+/// The first pictures of the next two clips, when they start within `WARM_AHEAD` seconds: their videos are
+/// asked for early (a long file opens in a window that is made when first asked for).
+fn upcoming_clips(
+    project: &editor_core::Project,
+    library: &editor_core::Library,
+    t: &editor_core::Timeline,
+    layout: &editor_core::layout::Layout,
+    captions: &[editor_core::captions::Caption],
+    frame: editor_core::Frames,
+) -> Vec<editor_core::layers::Layer> {
+    let horizon = editor_core::Frames::from_seconds(WARM_AHEAD, t.rate);
+    let mut out = Vec::new();
+    let mut at = frame;
+    for _ in 0..2 {
+        let Some(placed) = layout.clip_at(at) else { break };
+        if placed.to - frame > horizon || placed.to >= layout.main_length {
+            break;
+        }
+        out.extend(
+            layers_at_in(project, Some(library), t, layout, captions, placed.to)
+                .into_iter()
+                .filter(|l| matches!(l.paint, Paint::Video { .. })),
+        );
+        at = placed.to;
+    }
+    out
 }
 
 /// The step of the clock, kept so that it can ask for itself again.

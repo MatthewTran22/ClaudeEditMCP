@@ -20,3 +20,12 @@ Owns how a video is taken in and made ready, and how it is drawn twice: crates/m
 
 ## Open
 - A speech bubble of a character inside a cell is drawn flat (core's bubble body/tip for `inside` items). One `<video>` plus canvas copies for same-file cells. `look(...,{grid:true})` in sheet.rs. Whisper work-ahead, Stop for words.
+- No work-ahead setting (founder has not decided). A "Stop" for a words ask. Asking for the chosen stretch from the timeline (only "this edit" and "whole file" exist). Hardware decode for sheets is untried. Whisper flags for RTX are untried.
+
+## Memory (17 Dec; numbers, method and the budget in company/MEMORY.md)
+- **A video element on a long recording costs the page about 190 MB** (the browser indexes every frame of an 8 h file). Files of 1 hour or more are therefore opened in **windows**: `crates/media/src/windows.rs`, route `/media/{id}/window/{n}`, `address::window`. A stream copy (no decoding, about 0.5 s) of 120 s plus 30 s overlap, starting at second `n * 120` exactly; 48 kept per file in `cache/<file>/windows-120/`. The page maps a second to a window (`pure.rs source_of`, `start_of`), asks for the next clips' windows 20 s ahead (`scene.rs warm`), falls back to the original if one fails, and a request it drops is not made.
+- One spare video, let go after 3 s standing still. `t.show()` renders nothing now. Heard sound is freed while playing. Window listeners must go through `editor_ui_kit::on_window` (Leptos' own never removes them).
+- Words, undo steps, sheets and idle growth are not memory problems (measured).
+- Check: `company/app/memcheck` (`scenario.sh`, `check-budget.js`, `budget.json`).
+- Trap: agents share `edbuild`, including Trunk's `wasm-bindgen/release/editor-ui_bg.wasm`: a page built there can be someone else's or an old one. Use your own `CARGO_TARGET_DIR` and `grep -a -c <new string>` in the wasm.
+- Open: the probe opens a whole long file once (190 MB for seconds); first jump to an unseen place waits 0.5 s; raw playback swaps window every 2 min.

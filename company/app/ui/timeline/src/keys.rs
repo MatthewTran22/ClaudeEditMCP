@@ -3,6 +3,7 @@
 
 use editor_core::Frames;
 use editor_ui_kit::typing;
+use editor_ui_kit::on_window;
 use editor_ui_state::{Selection, editor};
 use leptos::ev;
 use leptos::prelude::*;
@@ -13,7 +14,7 @@ use crate::mouse::{self, Parts};
 pub fn install(parts: Parts) {
     // A window listener runs outside the component, where `editor()` finds nothing: go back in.
     let owner = Owner::current().expect("the timeline has an owner");
-    window_event_listener(ev::keydown, move |ev| owner.with(|| on_key(ev, parts)));
+    on_window(ev::keydown, move |ev| owner.with(|| on_key(ev, parts)));
 }
 
 fn on_key(ev: web_sys::KeyboardEvent, parts: Parts) {

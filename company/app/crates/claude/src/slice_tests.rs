@@ -573,14 +573,11 @@ return [a.clips[0], t.clips()]"#,
 
 #[test]
 fn show_does_not_say_the_person_sees_it_while_the_window_is_closed() {
-    use editor_messages::PreviewState;
-    let open = crate::slices::after_show("s3", PreviewState::Ready, true);
+    let open = crate::slices::after_show("s3", true);
     assert!(open.contains("in front of the person"), "{open}");
-    let closed = crate::slices::after_show("s3", PreviewState::Ready, false);
+    let closed = crate::slices::after_show("s3", false);
     assert!(!closed.contains("in front of the person"), "{closed}");
     assert!(closed.contains("window is closed"), "{closed}");
-    let making = crate::slices::after_show("s3", PreviewState::Making { percent: 30 }, false);
-    assert!(making.contains("window is closed"), "{making}");
 }
 
 #[test]

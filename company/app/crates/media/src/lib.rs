@@ -24,6 +24,7 @@ mod sheet;
 mod sounds;
 pub mod tools;
 pub mod words;
+mod windows;
 mod work;
 
 use std::path::{Path, PathBuf};

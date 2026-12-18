@@ -15,8 +15,29 @@ pub fn sample_at(frame: Frames, rate: Rate) -> i64 {
     (frame.seconds(rate) * address::SAMPLE_RATE as f64).round() as i64
 }
 
-/// The file to give a player for this moment, and the second in that file.
-pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks) -> (String, f64) {
+/// How many videos that no layer uses are kept open: one, so that a jump to another clip reuses an element
+/// instead of making one and throwing one away at every step. A video of a long recording costs the page
+/// about 190 MB however short the piece is, because the browser reads the index of every frame of the
+/// file (measured on 8 h 35 min at 720p60: 190 MB for one element, 12 to 24 MB for a copy of 2 to 10
+/// minutes). Long files are opened in windows (`address::window`), which costs a tenth of that.
+pub const SPARE_VIDEOS: usize = 1;
+
+/// How long the page stands still before it lets go of the video it keeps for later, in milliseconds.
+pub const IDLE_RELEASE_MS: i32 = 3000;
+
+/// A piece of sound that ended before this many seconds ago is let go of: its samples are 23 MB for every
+/// minute of stereo, and keeping every piece of a long playing used up the page's memory.
+pub const KEEP_HEARD_SECONDS: f64 = 1.0;
+
+/// Whether a piece of sound that ends at `end` (seconds of the audio context) is still needed at `now`.
+pub fn still_needed(end: f64, now: f64) -> bool {
+    end > now - KEEP_HEARD_SECONDS
+}
+
+
+/// The file to give a player for this moment, and the second in that file. `windows`: the file is long,
+/// so the original is opened through a window of 2 minutes (see `address::window`) and not as a whole.
+pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks, windows: bool) -> (String, f64) {
     let seconds = at.seconds().max(0.0);
     if let PlayFrom::Pieces {
         ready,
@@ -30,7 +51,25 @@ pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks) -> (String, f64) {
             return (address::piece(media, number), into);
         }
     }
+    if windows {
+        let number = (seconds / address::WINDOW_SECONDS as f64) as u32;
+        let into = seconds - number as f64 * address::WINDOW_SECONDS as f64;
+        return (address::window(media, number), into);
+    }
     (address::original(media), seconds)
+}
+
+/// The second of the file at which the file a player has open begins: a window starts at its number times
+/// `WINDOW_SECONDS`, everything else at 0.
+pub fn start_of(url: &str) -> f64 {
+    url.rsplit_once("/window/")
+        .and_then(|(_, n)| n.split(['?', '/']).next()?.parse::<u32>().ok())
+        .map_or(0.0, |n| n as f64 * address::WINDOW_SECONDS as f64)
+}
+
+/// Whether a file is opened through windows: it is a long video, and its windows did work so far.
+pub fn opens_in_windows(length: Option<Ticks>, has_picture: bool, failed: bool) -> bool {
+    has_picture && !failed && length.is_some_and(|l| l.seconds() >= address::LONG_FILE_SECONDS)
 }
 
 /// Play with nothing in the reel but raw footage on the timeline: where in the recording to start, so that
@@ -265,21 +304,21 @@ mod tests {
     fn the_original_is_used_unless_a_piece_is_ready_or_the_original_does_not_play() {
         let m = MediaId(7);
         let at = Ticks::from_seconds(25.5);
-        let (url, s) = source_of(m, &PlayFrom::Original, at);
+        let (url, s) = source_of(m, &PlayFrom::Original, at, false);
         assert_eq!((url, s), (address::original(m), 25.5));
         let pieces = |ready: Vec<u32>, original_plays| PlayFrom::Pieces {
             ready,
             original_plays,
         };
-        let (url, s) = source_of(m, &pieces(vec![2], true), at);
+        let (url, s) = source_of(m, &pieces(vec![2], true), at, false);
         assert_eq!(url, address::piece(m, 2));
         assert!((s - 5.5).abs() < 1e-9);
         assert_eq!(
-            source_of(m, &pieces(vec![], true), at).0,
+            source_of(m, &pieces(vec![], true), at, false).0,
             address::original(m)
         );
         assert_eq!(
-            source_of(m, &pieces(vec![], false), at).0,
+            source_of(m, &pieces(vec![], false), at, false).0,
             address::piece(m, 2)
         );
     }
@@ -333,6 +372,60 @@ mod tests {
         );
         // A reel with something in it plays the reel.
         assert_eq!(raw_to_play(&t, Frames(300)), None);
+    }
+
+    #[test]
+    fn a_long_file_opens_in_a_window_of_two_minutes() {
+        let m = MediaId(2);
+        let (url, into) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(31_000.5), true);
+        assert_eq!(url, "/media/2/window/258");
+        assert!((into - 40.5).abs() < 1e-6, "{into}");
+        let (url, into) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(119.0), true);
+        assert_eq!((url.as_str(), into), ("/media/2/window/0", 119.0));
+        // A piece of the preview copy still wins, and a short file is opened as it is.
+        let made = PlayFrom::Pieces {
+            ready: vec![2],
+            original_plays: true,
+        };
+        let (url, _) = source_of(m, &made, Ticks::from_seconds(25.0), true);
+        assert_eq!(url, "/media/2/piece/2");
+        assert_eq!(source_of(m, &PlayFrom::Original, Ticks::from_seconds(5.0), false).0, "/media/2/original");
+        assert_eq!(start_of("/media/2/window/258"), 30_960.0);
+        assert_eq!(start_of("/media/2/original"), 0.0);
+        assert_eq!(start_of("/media/2/piece/7"), 0.0);
+        let hours = Some(Ticks::from_seconds(30_899.0));
+        assert!(opens_in_windows(hours, true, false));
+        assert!(!opens_in_windows(hours, true, true), "after a failed window the original plays");
+        assert!(!opens_in_windows(Some(Ticks::from_seconds(600.0)), true, false));
+        assert!(!opens_in_windows(hours, false, false), "sound has no picture to open");
+        // The window that the page asks for holds the second it asks for, with room to play on.
+        let overlap = address::WINDOW_OVERLAP as f64;
+        for second in [0.0, 119.9, 120.0, 12_345.6, 30_898.0] {
+            let (_, into) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(second), true);
+            assert!(into >= 0.0 && into < address::WINDOW_SECONDS as f64 + overlap);
+        }
+    }
+
+    #[test]
+    fn one_spare_video_is_kept_and_let_go_when_standing_still() {
+        // Every open video of a long recording costs about 190 MB, a window of it about 20: see `SPARE_VIDEOS`.
+        assert_eq!(SPARE_VIDEOS, 1);
+        assert!(IDLE_RELEASE_MS <= 5000);
+    }
+
+    #[test]
+    fn sound_that_was_heard_is_let_go_of() {
+        // Playing for an hour must not keep an hour of samples.
+        assert!(still_needed(10.0, 9.5));
+        assert!(still_needed(10.0, 10.5));
+        assert!(!still_needed(10.0, 12.0));
+        let mut held = 0;
+        for piece in 0..3600 {
+            let (start, now) = (piece as f64, piece as f64 + 0.5);
+            let _ = start;
+            held = held.max((0..=piece).filter(|p| still_needed(*p as f64 + 1.0, now)).count());
+        }
+        assert!(held <= 3, "held {held} pieces");
     }
 
     #[test]

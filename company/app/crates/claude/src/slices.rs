@@ -1,7 +1,7 @@
 //! Slices for Claude: list the moments, keep or drop them, show one to the person, and tell Claude
 //! what the person is watching and what comes next. See SLICES.md. The rules about a good slice are core's.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use editor_core::words::clock;
 use editor_core::{
@@ -9,7 +9,7 @@ use editor_core::{
     lay_out, refused,
 };
 use editor_engine::Open;
-use editor_messages::{Event, PreviewState};
+use editor_messages::Event;
 use serde_json::{Value, json};
 
 use crate::host::*;
@@ -19,8 +19,6 @@ use crate::store;
 const MOST_NEW_SLICES: usize = 60;
 /// At most this many pictures in `t.look({slice})`.
 const MOST_PICTURES: usize = 6;
-/// How long `t.show` waits for a preview to be playable.
-const PREVIEW_WAIT: Duration = Duration::from_secs(60);
 
 pub fn slice_id(v: &Value) -> Res<SliceId> {
     id_number(v, 's').map(SliceId)
@@ -414,7 +412,7 @@ impl Session {
             slice,
         });
         Ok(json!(
-            "When this script ends, its preview is made and opened in the app, and the answer says when it can be played. It never starts playing by itself: tell the person to press Play."
+            "When this script ends, it is opened in the app and stands still at its start; nothing is rendered. It never starts playing by itself: tell the person to press Play."
         ))
     }
 
@@ -734,14 +732,16 @@ pub(crate) fn nothing_to_play(s: &Slice) -> editor_core::Refused {
     })
 }
 
-/// After the script is saved: tell the page what to open, make the preview, wait until it can be played.
-/// It never starts playing: only the person's press on Play does.
+/// After the script is saved: tell the page what to open. No video is made for it: the main window plays
+/// the timeline itself, and the simple window asks for its own preview when it is told to watch. (A
+/// preview made here was a whole render of the edit, two ffmpeg programs of about 180 MB each, that
+/// nobody had asked for.) It never starts playing: only the person's press on Play does.
 pub fn show(
     claude: &crate::Claude,
     open: &Open,
     timeline: TimelineId,
     slice: Option<SliceId>,
-    began: Instant,
+    _began: Instant,
 ) -> String {
     let project = open.desk.now().project;
     let what = match (project.timeline(timeline), slice) {
@@ -754,46 +754,19 @@ pub fn show(
     }
     let window_open = claude.engine.is_seen();
     open.desk.tell(Event::Watch { timeline, slice });
-    let preview = match open.media.preview(timeline, slice) {
-        Ok(preview) => preview,
-        Err(problem) => {
-            return format!(
-                "\n{what} could not be shown: {} The edit is saved.",
-                short(&problem.message)
-            );
-        }
-    };
-    let left = crate::door::ANSWER_WITHIN
-        .saturating_sub(began.elapsed())
-        .min(PREVIEW_WAIT);
-    let preview = open
-        .media
-        .wait_for_preview(&preview.key, left)
-        .unwrap_or(preview);
-    after_show(&what, preview.state, window_open)
+    after_show(&what, window_open)
 }
 
-/// What `t.show` answers once the preview is made, or given up on. With the window closed (a test engine,
-/// or one that could not be brought up) the person sees nothing yet, so Claude must not say they do.
-pub(crate) fn after_show(what: &str, state: PreviewState, window_open: bool) -> String {
-    let closed = if window_open {
-        ""
-    } else {
-        " The app window is closed, so the person cannot see it yet: ask them to open the editor from the tray."
-    };
-    match state {
-        PreviewState::Ready if window_open => format!(
+/// What `t.show` answers. With the window closed (a test engine, or one that could not be brought up) the
+/// person sees nothing yet, so Claude must not say they do.
+pub(crate) fn after_show(what: &str, window_open: bool) -> String {
+    if window_open {
+        format!(
             "\n{what} is in front of the person in the app and can be played. It does not play by itself: ask them to press Play, then say good or what to change."
-        ),
-        PreviewState::Ready => format!(
-            "\n{what} is ready to play in the app.{closed} It does not play by itself: then ask them to press Play, and say good or what to change."
-        ),
-        PreviewState::Making { percent } => format!(
-            "\n{what} is still being made ({percent}%). It opens in the app by itself when it can be played.{closed} Run t.show() again in a minute if the person says it is not there."
-        ),
-        PreviewState::Failed { message } => format!(
-            "\n{what} could not be made for playing: {} Check it with t.check(); if that finds nothing, tell the person.",
-            short(&message)
-        ),
+        )
+    } else {
+        format!(
+            "\n{what} is ready to play in the app. The app window is closed, so the person cannot see it yet: ask them to open the editor from the tray. It does not play by itself: then ask them to press Play, and say good or what to change."
+        )
     }
 }

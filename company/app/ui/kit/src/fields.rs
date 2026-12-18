@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::number;
+use crate::on_window;
 
 /// The value shown while the hand is on the control, so that it follows the hand even before the
 /// project does.
@@ -71,7 +72,7 @@ pub fn ValueField(
         }
     };
 
-    window_event_listener(ev::keydown, move |e| {
+    on_window(ev::keydown, move |e| {
         if e.key() != "Escape" {
             return;
         }
@@ -227,7 +228,7 @@ pub fn Slider(
     let now = move || live.get().unwrap_or_else(|| value.get());
     let at = move || (now() - min) / (max - min).max(f64::EPSILON) * 100.0;
 
-    window_event_listener(ev::keydown, move |e| {
+    on_window(ev::keydown, move |e| {
         if e.key() == "Escape" && started.get_value() {
             started.set_value(false);
             cancelled.set_value(true);
