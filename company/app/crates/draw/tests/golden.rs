@@ -277,3 +277,51 @@ fn the_three_kinds_of_bubble_are_drawn_with_their_tails() {
         assert_eq!(&pix.data()[at..at + 4], &[255, 255, 255, 255], "{kind:?}");
     }
 }
+
+#[test]
+fn a_prop_turns_squashes_and_flips_with_its_pose() {
+    let rest = draw_prop(PropKind::Exclaim, &Pose::default(), 128, 128).unwrap();
+    let turned = draw_prop(
+        PropKind::Exclaim,
+        &Pose {
+            turn: 40.0,
+            ..Pose::default()
+        },
+        128,
+        128,
+    )
+    .unwrap();
+    assert_ne!(fingerprint(&turned), fingerprint(&rest));
+    // Squashed to half its height, the picture is lower than before.
+    let squashed = draw_prop(
+        PropKind::Exclaim,
+        &Pose {
+            stretch_y: 0.5,
+            ..Pose::default()
+        },
+        128,
+        128,
+    )
+    .unwrap();
+    let (_, ra, _, rb) = covered(&rest).unwrap();
+    let (_, sa, _, sb) = covered(&squashed).unwrap();
+    assert!(
+        sb - sa < (rb - ra) * 6 / 10,
+        "{} against {}",
+        sb - sa,
+        rb - ra
+    );
+    // The heart has no mirror twin, so a flip is a different picture.
+    let a = draw_prop(PropKind::Question, &Pose::default(), 64, 64).unwrap();
+    let b = draw_prop(
+        PropKind::Question,
+        &Pose {
+            flip: true,
+            ..Pose::default()
+        },
+        64,
+        64,
+    )
+    .unwrap();
+    assert_ne!(fingerprint(&a), fingerprint(&b));
+}
