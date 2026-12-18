@@ -177,6 +177,7 @@ pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout
     found.extend(sentence_edges(&names, library, layout));
     found.extend(cuts_printed_words(&names, library, layout));
     found.extend(creative(&names, t, layout));
+    found.extend(covers_printed_words(&names, library, t, layout));
     found.sort_by_key(|w| (w.at, w.to));
     found
 }
@@ -461,6 +462,95 @@ fn soft(names: &Names, t: &Timeline, layout: &Layout) -> Vec<Warning> {
 pub const FILL_EVERY: f64 = 30.0;
 /// The longest an edit should be. Over it is a warning, never a refusal.
 pub const LONGEST_VIDEO: f64 = 2.0 * 3600.0;
+
+/// Things on top that sit on the words the stream printed on its own picture (T9).
+fn covers_printed_words(
+    names: &Names,
+    library: &Library,
+    t: &Timeline,
+    layout: &Layout,
+) -> Vec<Warning> {
+    let mut found = Vec::new();
+    for placed in &layout.items {
+        let item = &t.items[placed.index];
+        if item.inside.is_some() {
+            continue;
+        }
+        let ratio = t.shape.ratio();
+        let (y, half) = match &item.what {
+            What::Text { place, look, .. } => (place.y, look.size * 0.7),
+            What::Chat { place, size, .. } => (place.y, size * 1.35 * 3.5),
+            What::Character { place, .. } => (place.y, place.width * ratio / 2.0),
+            _ => continue,
+        };
+        let Some(clip) = layout.clip_at(placed.from).map(|c| &t.main[c.index]) else {
+            continue;
+        };
+        let band = clip
+            .media()
+            .and_then(|m| library.facts.get(&m))
+            .and_then(|f| f.words_band);
+        if let Some((top, bottom)) = band
+            && y - half < bottom
+            && y + half > top
+        {
+            found.push(Warning {
+                at: placed.from,
+                to: placed.to,
+                kind: WarningKind::Creative,
+                message: format!(
+                    "The {} covers the words printed on the picture (at {:.2} to {:.2} of its height).",
+                    names.item(item.id),
+                    top,
+                    bottom
+                ),
+                clip: Some(clip.id),
+                item: Some(item.id),
+            });
+        }
+    }
+    found
+}
+
+/// All the warnings of one kind as one entry, for a list that stays short: "106 jump cuts" once, with
+/// where they start and end, the first message, and what they point at. In the order of first appearance.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub kind: WarningKind,
+    pub count: usize,
+    pub at: Frames,
+    pub to: Frames,
+    pub first: String,
+    pub clips: Vec<ClipId>,
+    pub items: Vec<ItemId>,
+}
+
+pub fn grouped(warnings: &[Warning]) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for w in warnings {
+        let group = match groups.iter().position(|g| g.kind == w.kind) {
+            Some(i) => &mut groups[i],
+            None => {
+                groups.push(Group {
+                    kind: w.kind,
+                    count: 0,
+                    at: w.at,
+                    to: w.to,
+                    first: w.message.clone(),
+                    clips: Vec::new(),
+                    items: Vec::new(),
+                });
+                groups.last_mut().expect("just pushed")
+            }
+        };
+        group.count += 1;
+        group.at = group.at.min(w.at);
+        group.to = group.to.max(w.to);
+        group.clips.extend(w.clip);
+        group.items.extend(w.item);
+    }
+    groups
+}
 
 fn creative(names: &Names, t: &Timeline, layout: &Layout) -> Vec<Warning> {
     let mut found = Vec::new();

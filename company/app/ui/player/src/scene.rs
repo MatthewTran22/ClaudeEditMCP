@@ -120,9 +120,12 @@ impl Scene {
             Paint::Image { .. } | Paint::Loop { .. } | Paint::Frozen { .. } => Kind::Image,
             Paint::Text { .. } => Kind::Text,
             // Characters and props are drawn from slice P2 on: an empty box until then.
-            Paint::Colour { .. } | Paint::BlurBox | Paint::Figure { .. } | Paint::Prop { .. } => {
-                Kind::Box
-            }
+            Paint::Colour { .. }
+            | Paint::BlurBox
+            | Paint::Figure { .. }
+            | Paint::Prop { .. }
+            | Paint::Bubble { .. }
+            | Paint::Decor { .. } => Kind::Box,
         };
         if self.entries.get(&layer.key).is_some_and(|e| e.kind != kind)
             && let Some(old) = self.entries.remove(&layer.key)
@@ -251,7 +254,11 @@ impl Scene {
             Paint::Colour { colour } => {
                 entry.el.style().set_property("background", colour).ok();
             }
-            Paint::BlurBox | Paint::Figure { .. } | Paint::Prop { .. } => {}
+            Paint::BlurBox
+            | Paint::Figure { .. }
+            | Paint::Prop { .. }
+            | Paint::Bubble { .. }
+            | Paint::Decor { .. } => {}
         }
         entry
             .el

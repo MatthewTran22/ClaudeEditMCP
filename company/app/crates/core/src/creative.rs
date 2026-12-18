@@ -385,6 +385,13 @@ pub struct Move {
     pub until: Option<Anchor>,
     /// 1 is the normal strength. 0 to 3.
     pub strength: f32,
+    /// 1 is the normal speed (see `pose.rs` for each move's period). 0.25 to 4.
+    #[serde(default = "one")]
+    pub speed: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 /// Where a thing is at one moment of its time on screen. Between two keys it eases (`Ease::Soft`).

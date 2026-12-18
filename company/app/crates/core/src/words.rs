@@ -458,6 +458,197 @@ pub fn outline(speech: &Speech, every: Ticks) -> Vec<OutlineLine> {
     lines
 }
 
+// ---- Safe cut places for a moment: whole sentences (T1) ----
+
+/// Most words a sentence is searched for, either way, before giving up on its edge.
+const LONGEST_SENTENCE: usize = 80;
+
+/// A moment `from` to `to` moved out to whole sentences: `from` back to where its sentence starts and
+/// `to` forward to where its sentence ends, at quiet places. Where no words are known there, or a time
+/// is outside all words, it stays. `from_moved` and `to_moved` say how far each went, for the answer
+/// ("to moved to 1:02:07, end of sentence").
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapped {
+    pub span: Span,
+    pub from_moved: Ticks,
+    pub to_moved: Ticks,
+}
+
+pub fn snap_to_sentences(speech: &Speech, from: Ticks, to: Ticks) -> Snapped {
+    let words = &speech.words;
+    let mut span = Span { from, to };
+    // The word being said at `from` (or the next one), and at `to` (or the one before).
+    let first = words.partition_point(|w| w.end < from);
+    let last = words.partition_point(|w| w.start <= to).checked_sub(1);
+    if let (Some(first), Some(last)) = (Some(first).filter(|i| *i < words.len()), last) {
+        // A start already at a sentence start stays; else it goes back to it.
+        let mut start = first;
+        while start > 0
+            && first - start < LONGEST_SENTENCE
+            && !ends_sentence(&words[start - 1].text)
+        {
+            start -= 1;
+        }
+        if start < first || words[first].start < from {
+            span.from = cut_before(speech, start).min(from);
+        }
+        // An end that already is a sentence end stays; else it goes on to it.
+        let mut end = last.max(first);
+        while end + 1 < words.len()
+            && end - last.max(first) < LONGEST_SENTENCE
+            && !ends_sentence(&words[end].text)
+        {
+            end += 1;
+        }
+        if !(end == last && ends_sentence(&words[last].text)) || words[last].end > to {
+            span.to = cut_after(speech, end).max(to);
+        }
+    }
+    Snapped {
+        span,
+        from_moved: from - span.from,
+        to_moved: span.to - to,
+    }
+}
+
+// ---- A map of a whole recording, for the story (T12) ----
+
+/// Words that say what someone is about to do, and how it went. Lower case; `'` for every apostrophe.
+const PLANS: [&str; 7] = [
+    "i'm gonna",
+    "i am going to",
+    "let's",
+    "we need to",
+    "the plan",
+    "i want to",
+    "how do i",
+];
+const RESULTS: [&str; 7] = [
+    "it works",
+    "it doesn't",
+    "finally",
+    "we did it",
+    "i give up",
+    "what the",
+    "it's working",
+];
+const LAUGHS: [&str; 5] = ["lol", "haha", "hahaha", "lmao", "[laughter]"];
+/// A quiet stretch this long is someone away from the keyboard.
+pub const AFK: f64 = 60.0;
+
+/// One line for a stretch of a recording, for working out its story: what the words are about, what
+/// they say they are doing, how it went, laughs and long quiet. No ranking: facts only.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoryLine {
+    pub at: Ticks,
+    pub words: usize,
+    pub rare: Vec<String>,
+    /// Sentences about what they are going to do (at most 2, cut short).
+    pub plans: Vec<String>,
+    /// Sentences about how it went (at most 2, cut short).
+    pub results: Vec<String>,
+    pub laughs: usize,
+    /// The longest quiet stretch inside it, if at least `AFK` seconds.
+    pub away: Option<Ticks>,
+    /// "1:02:00 words 412 | plan: let's build the thing | went: it doesn't work | laughs 3 | away 4:10 | [alarm, frog]"
+    pub text: String,
+}
+
+fn sentences(words: &[&Word]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut now: Vec<&str> = Vec::new();
+    for w in words {
+        now.push(&w.text);
+        if ends_sentence(&w.text) {
+            out.push(now.join(" "));
+            now.clear();
+        }
+    }
+    if !now.is_empty() {
+        out.push(now.join(" "));
+    }
+    out
+}
+
+fn short(text: &str) -> String {
+    let t = text.trim();
+    if t.chars().count() <= 90 {
+        t.to_string()
+    } else {
+        format!("{}...", t.chars().take(87).collect::<String>().trim_end())
+    }
+}
+
+/// `outline` for story first: one line per `every` (10 minutes is the plan).
+pub fn story_outline(speech: &Speech, every: Ticks) -> Vec<StoryLine> {
+    let step = every.0.max(1);
+    let plain_lines = outline(speech, every);
+    let mut lines = Vec::new();
+    for base in plain_lines {
+        let (from, to) = (base.at, Ticks(base.at.0 + step));
+        let words: Vec<&Word> = words_in(speech, from, to).iter().collect();
+        let lower = |s: &String| s.to_lowercase().replace('\u{2019}', "'");
+        let mut plans = Vec::new();
+        let mut results = Vec::new();
+        for s in sentences(&words) {
+            let l = lower(&s);
+            if plans.len() < 2 && PLANS.iter().any(|p| l.contains(p)) {
+                plans.push(short(&s));
+            } else if results.len() < 2 && RESULTS.iter().any(|p| l.contains(p)) {
+                results.push(short(&s));
+            }
+        }
+        let laughs = words
+            .iter()
+            .filter(|w| LAUGHS.contains(&plain(&w.text).as_str()))
+            .count();
+        let away = speech
+            .quiet
+            .iter()
+            .filter(|q| q.from >= from && q.from < to)
+            .map(|q| q.length())
+            .filter(|l| l.seconds() >= AFK)
+            .max();
+        let rare: Vec<String> = base
+            .text
+            .rsplit_once(" [")
+            .map(|(_, r)| {
+                r.trim_end_matches(']')
+                    .split(", ")
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut text = format!("{} words {}", clock(from), words.len());
+        if !plans.is_empty() {
+            text.push_str(&format!(" | plan: {}", plans.join(" / ")));
+        }
+        if !results.is_empty() {
+            text.push_str(&format!(" | went: {}", results.join(" / ")));
+        }
+        if laughs > 0 {
+            text.push_str(&format!(" | laughs {laughs}"));
+        }
+        if let Some(a) = away {
+            text.push_str(&format!(" | away {}", clock(a)));
+        }
+        if !rare.is_empty() {
+            text.push_str(&format!(" | [{}]", rare.join(", ")));
+        }
+        lines.push(StoryLine {
+            at: from,
+            words: words.len(),
+            rare,
+            plans,
+            results,
+            laughs,
+            away,
+            text,
+        });
+    }
+    lines
+}
+
 // ---- What a timeline will say ----
 
 /// The words heard from one run of clips, with no cut inside it.

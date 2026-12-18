@@ -50,6 +50,7 @@ pub fn look(shared: &Shared, media: &Media) -> Result<(), Refused> {
         media.id,
         Facts {
             words_on_picture: Some(answer),
+            ..Default::default()
         },
     );
     shared.lock().facts_known.insert(media.id);

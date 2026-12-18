@@ -154,7 +154,10 @@ impl Renderer {
                 }
             }
             // Characters and props are drawn from slice P2 on; until then nothing.
-            Paint::Figure { .. } | Paint::Prop { .. } => {}
+            Paint::Figure { .. }
+            | Paint::Prop { .. }
+            | Paint::Bubble { .. }
+            | Paint::Decor { .. } => {}
             Paint::BlurBox => {
                 let (bw, bh) = (l.width * w, l.height * h);
                 let rect = IntRect::from_xywh(
