@@ -12,7 +12,7 @@ use crate::tests::{Lab, lab, run, video};
 const FOLDER: &str = "sunrise-folder-xyz";
 
 /// A real video of `seconds` seconds without sound, or a one-picture jpg, made by ffmpeg.
-fn make(lab: &Lab, file: &str, seconds: u32) -> Option<MediaId> {
+pub(crate) fn make(lab: &Lab, file: &str, seconds: u32) -> Option<MediaId> {
     let tools = Tools::find();
     let folder = lab.home.join(FOLDER).join("pasted");
     std::fs::create_dir_all(&folder).expect("folder");

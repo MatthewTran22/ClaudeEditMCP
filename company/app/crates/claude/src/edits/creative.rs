@@ -93,17 +93,43 @@ impl Session {
     /// face cam of a stream can be made big. No box takes the crop away. No clips: all that play.
     pub(super) fn crop(&mut self, tid: TimelineId, clips: &Value, b: &Value) -> Res<Value> {
         let t = self.timeline(tid)?;
+        let mut skipped: Vec<u32> = Vec::new();
         let ids = if clips.is_null() {
-            t.main
-                .iter()
-                .filter(|c| c.is_live())
-                .map(|c| c.id)
-                .collect()
+            // All that play, but not those of a good slice: those are the person's, and only open_again
+            // lets Claude change them.
+            let mut ids = Vec::new();
+            for c in t.main.iter().filter(|c| c.is_live()) {
+                let good = c
+                    .slice
+                    .and_then(|s| t.slice(s))
+                    .filter(|s| s.state == editor_core::SliceState::Good);
+                match good {
+                    Some(s) => {
+                        if !skipped.contains(&s.id.0) {
+                            skipped.push(s.id.0);
+                        }
+                    }
+                    None => ids.push(c.id),
+                }
+            }
+            ids
         } else {
             playing(&t, clip_list(clips)?)?
         };
+        let left = if skipped.is_empty() {
+            String::new()
+        } else {
+            let names: Vec<String> = skipped.iter().map(|n| format!("s{n}")).collect();
+            format!(
+                " Left as they are, because they are good: {}. If the person asked for a change in chat, open it again first (t.open_again(\"s{}\")), then change it.",
+                names.join(", "),
+                skipped[0]
+            )
+        };
         if ids.is_empty() {
-            return Err(bad("There are no clips to crop. t.clips() lists them."));
+            return Err(bad(format!(
+                "There are no clips to crop.{left} t.clips() lists the clips."
+            )));
         }
         let crop = if b.is_null() {
             Crop::default()
@@ -119,10 +145,10 @@ impl Session {
             },
         })?;
         Ok(json!(if b.is_null() {
-            format!("crop taken away from {count} clip(s)")
+            format!("crop taken away from {count} clip(s).{left}")
         } else {
             format!(
-                "{count} clip(s) cropped to {}: that part fills the picture. look(t, [\"time\"]) shows it.",
+                "{count} clip(s) cropped to {}: that part fills the picture. look(t, [\"time\"]) shows it.{left}",
                 box_text(&crop)
             )
         }))
