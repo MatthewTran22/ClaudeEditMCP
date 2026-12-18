@@ -34,6 +34,7 @@ pub enum Post {
         name: String,
         /// 1080p on the short side, unless the person asked for the recording's own size.
         size: editor_messages::ExportSize,
+        upscale: bool,
     },
     /// Moments to look at, as one sheet of small pictures.
     Look { shots: Vec<Shot> },

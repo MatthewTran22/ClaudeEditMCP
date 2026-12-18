@@ -380,6 +380,7 @@ fn admit_and_run(
                     timeline,
                     name,
                     size,
+                    upscale: _,
                 } = p
                 else {
                     return None;
@@ -672,6 +673,7 @@ fn after_saved(
                 timeline,
                 name,
                 size,
+                upscale,
             } => {
                 let length = open
                     .desk
@@ -691,7 +693,7 @@ fn after_saved(
                     size: *size,
                     without_missing: false,
                     stretch: None,
-                    upscale: false,
+                    upscale: *upscale,
                 };
                 // The id that the permit gave to this video, matched by place, never by its name.
                 let jobs: Vec<String> = ids.next().into_iter().collect();

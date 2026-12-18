@@ -431,6 +431,7 @@ impl Session {
         {
             match m {
                 Value::String(s) => out.push(Move {
+                    speed: 1.0,
                     kind: move_kind_of(s)?,
                     from: start,
                     until: None,
@@ -452,6 +453,7 @@ impl Session {
                         None => None,
                     };
                     out.push(Move {
+                        speed: seconds(m, "speed").map_or(1.0, |s| s.clamp(0.25, 4.0) as f32),
                         kind,
                         from,
                         until,
@@ -625,6 +627,7 @@ impl Session {
         let mut moves = self.moves_of(tid, o, start)?;
         if o.get("walk").is_some() && !moves.iter().any(|m| m.kind == MoveKind::Waddle) {
             moves.push(Move {
+                    speed: 1.0,
                 kind: MoveKind::Waddle,
                 from: start,
                 until: None,
@@ -809,6 +812,7 @@ impl Session {
                     *path = self.path_of(o, place.width, long, &t)?;
                     if walks && !moves.iter().any(|m| m.kind == MoveKind::Waddle) {
                         moves.push(Move {
+                    speed: 1.0,
                             kind: MoveKind::Waddle,
                             from: start,
                             until: None,

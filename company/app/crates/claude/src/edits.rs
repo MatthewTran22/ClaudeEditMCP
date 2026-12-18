@@ -283,6 +283,7 @@ impl Session {
                     timeline: tid,
                     name,
                     size,
+                    upscale,
                 });
                 let mut said = String::from(
                     "The video is made after this script is saved. The answer names the job.",
