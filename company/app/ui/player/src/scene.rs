@@ -9,7 +9,9 @@ use editor_core::{MediaId, Project, Ticks};
 use editor_messages::{MediaStatus, PlayFrom, address};
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
-use web_sys::{HtmlElement, HtmlImageElement, HtmlVideoElement};
+use web_sys::{
+    CanvasRenderingContext2d, HtmlCanvasElement, HtmlElement, HtmlImageElement, HtmlVideoElement,
+};
 
 use crate::pure::{
     inside_window, layer_css, needs_seek, source_of, video_trouble, window_css,
@@ -27,6 +29,8 @@ enum Kind {
     Image,
     Text,
     Box,
+    /// Characters, props, bubbles and decor: drawn by `editor_draw`, the export's drawer, into a canvas.
+    Canvas,
 }
 
 struct Entry {
@@ -149,7 +153,7 @@ impl Scene {
                     .and_then(|d| d.create_element("div").ok())
                     .and_then(|e| e.dyn_into::<HtmlElement>().ok());
                 let Some(made) = made else { return };
-                made.set_class_name("layer window");
+                made.set_class_name("layer cell-box");
                 self.windows.insert(layer.key, made.clone());
                 made
             }
@@ -180,12 +184,11 @@ impl Scene {
             Paint::Image { .. } | Paint::Loop { .. } | Paint::Frozen { .. } => Kind::Image,
             Paint::Text { .. } => Kind::Text,
             // Characters and props are drawn from slice P2 on: an empty box until then.
-            Paint::Colour { .. }
-            | Paint::BlurBox
-            | Paint::Figure { .. }
+            Paint::Colour { .. } | Paint::BlurBox => Kind::Box,
+            Paint::Figure { .. }
             | Paint::Prop { .. }
             | Paint::Bubble { .. }
-            | Paint::Decor { .. } => Kind::Box,
+            | Paint::Decor { .. } => Kind::Canvas,
         };
         if self.entries.get(&layer.key).is_some_and(|e| e.kind != kind)
             && let Some(old) = self.entries.remove(&layer.key)
@@ -333,11 +336,14 @@ impl Scene {
             Paint::Colour { colour } => {
                 entry.el.style().set_property("background", colour).ok();
             }
-            Paint::BlurBox
-            | Paint::Figure { .. }
+            Paint::BlurBox => {}
+            Paint::Figure { .. }
             | Paint::Prop { .. }
             | Paint::Bubble { .. }
-            | Paint::Decor { .. } => {}
+            | Paint::Decor { .. } => {
+                let stage = (f64::from(self.root.client_width()), height);
+                draw_canvas(entry, layer, what, stage);
+            }
         }
         entry
             .el
@@ -394,6 +400,7 @@ impl Scene {
             Kind::Video => "video",
             Kind::Image | Kind::Text => "img",
             Kind::Box => "div",
+            Kind::Canvas => "canvas",
         };
         let el = document.create_element(name).ok()?;
         el.set_class_name("layer");
@@ -568,4 +575,115 @@ fn problem_with(media: MediaId, status: Option<&MediaStatus>, project: &Project)
         Some(s) if s.missing => Some(format!("Missing: {}", name())),
         _ => None,
     }
+}
+
+/// Redraws a character, prop, bubble or decor into its canvas with `editor_draw`, the drawer of the export, at
+/// the size it is shown at (times the screen's pixel ratio). Only when the pose or the size changed: a
+/// character at rest costs nothing after its first frame.
+fn draw_canvas(entry: &mut Entry, layer: &Layer, what: &Show, stage: (f64, f64)) {
+    let Ok(canvas) = entry.el.clone().dyn_into::<HtmlCanvasElement>() else {
+        return;
+    };
+    let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+    let (pw, ph) = (
+        (f64::from(layer.width) * stage.0 * dpr).round().max(2.0) as u32,
+        (f64::from(layer.height) * stage.1 * dpr).round().max(2.0) as u32,
+    );
+    let picture = match &layer.paint {
+        Paint::Figure { figure, .. } => what
+            .project
+            .figures
+            .iter()
+            .find(|f| f.id == *figure)
+            .and_then(|f| f.picture)
+            .and_then(|m| picture_of(m, what.redraw)),
+        _ => None,
+    };
+    let key = format!(
+        "{pw}x{ph}|{}|{}",
+        picture.is_some(),
+        serde_json::to_string(&layer.paint).unwrap_or_default()
+    );
+    if entry.url == key {
+        return;
+    }
+    entry.url = key;
+    let Some(pix) = editor_draw::draw_layer(&layer.paint, &what.project.figures, pw, ph, None)
+    else {
+        return;
+    };
+    // Setting the size clears the canvas.
+    canvas.set_width(pw);
+    canvas.set_height(ph);
+    let Some(ctx) = context_of(&canvas) else {
+        return;
+    };
+    let straight = editor_draw::straight_rgba(&pix);
+    let Ok(data) = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
+        wasm_bindgen::Clamped(&straight),
+        pw,
+        ph,
+    ) else {
+        return;
+    };
+    match picture {
+        // The person's picture first, the shapes over it.
+        Some(img) => {
+            ctx.draw_image_with_html_image_element_and_dw_and_dh(
+                &img,
+                0.0,
+                0.0,
+                f64::from(pw),
+                f64::from(ph),
+            )
+            .ok();
+            let shapes = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.create_element("canvas").ok())
+                .and_then(|e| e.dyn_into::<HtmlCanvasElement>().ok());
+            if let Some(shapes) = shapes {
+                shapes.set_width(pw);
+                shapes.set_height(ph);
+                if let Some(over) = context_of(&shapes) {
+                    over.put_image_data(&data, 0.0, 0.0).ok();
+                    ctx.draw_image_with_html_canvas_element(&shapes, 0.0, 0.0)
+                        .ok();
+                }
+            }
+        }
+        None => {
+            ctx.put_image_data(&data, 0.0, 0.0).ok();
+        }
+    }
+}
+
+fn context_of(canvas: &HtmlCanvasElement) -> Option<CanvasRenderingContext2d> {
+    canvas
+        .get_context("2d")
+        .ok()
+        .flatten()
+        .and_then(|c| c.dyn_into::<CanvasRenderingContext2d>().ok())
+}
+
+thread_local! {
+    /// The pictures that characters are made of, by file.
+    static PICTURES: std::cell::RefCell<HashMap<MediaId, HtmlImageElement>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// The person's picture, once it has loaded. The page draws again when it arrives.
+fn picture_of(media: MediaId, redraw: RwSignal<u32>) -> Option<HtmlImageElement> {
+    PICTURES.with(|all| {
+        let mut all = all.borrow_mut();
+        let img = all.entry(media).or_insert_with(|| {
+            let img = HtmlImageElement::new().expect("image");
+            let again =
+                Closure::<dyn FnMut()>::new(move || redraw.update(|n| *n += 1)).into_js_value();
+            img.add_event_listener_with_callback("load", again.unchecked_ref())
+                .ok();
+            img.set_src(&address::original(media));
+            img
+        });
+        (img.complete() && img.natural_width() > 0).then(|| img.clone())
+    })
 }

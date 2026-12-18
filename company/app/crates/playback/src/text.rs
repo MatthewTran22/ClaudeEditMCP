@@ -224,7 +224,7 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
     }
 
     // Draw every outline before any fill, so that one word's outline never eats into its neighbour.
-    let mut words: Vec<(Path, [u8; 4])> = Vec::new();
+    let mut words: Vec<(Path, [u8; 4], bool)> = Vec::new();
     for (row, line) in lines.iter().enumerate() {
         let baseline = pad_y
             + margin
@@ -253,7 +253,7 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
                 _ => fill,
             };
             if let Some(path) = shape.path.finish() {
-                words.push((path, colour));
+                words.push((path, colour, word.number == usize::MAX));
             }
             x += word.width + space;
         }
@@ -265,11 +265,11 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
             line_cap: LineCap::Round,
             ..Stroke::default()
         };
-        for (path, _) in &words {
+        for (path, _, _) in &words {
             pixmap.stroke_path(path, &paint(c), &stroke, Transform::identity(), None);
         }
     }
-    for (path, c) in &words {
+    for (path, c, bold) in &words {
         pixmap.fill_path(
             path,
             &paint(*c),
@@ -277,6 +277,15 @@ fn render(data: &[u8], index: u32, what: &TextPicture) -> Result<Picture, Refuse
             Transform::identity(),
             None,
         );
+        // The lead word (a chat name) is bold: a thin line of its own colour round each letter thickens it.
+        if *bold {
+            let thick = Stroke {
+                width: em * 0.06,
+                line_join: LineJoin::Round,
+                ..Stroke::default()
+            };
+            pixmap.stroke_path(path, &paint(*c), &thick, Transform::identity(), None);
+        }
     }
 
     // The drawing keeps colours multiplied by see-through; the picture we hand out does not.

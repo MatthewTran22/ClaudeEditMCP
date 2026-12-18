@@ -17,7 +17,12 @@ use crate::work::Shared;
 const FONT: &str = "C\\\\:/Windows/Fonts/arial.ttf";
 
 impl Shared {
-    pub fn make_sheet(self: &Arc<Self>, shots: &[Shot], width: u32) -> Result<Vec<u8>, Refused> {
+    pub fn make_sheet(
+        self: &Arc<Self>,
+        shots: &[Shot],
+        width: u32,
+        grid: bool,
+    ) -> Result<Vec<u8>, Refused> {
         if shots.is_empty() {
             return Err(refused("no_shots", "Say which moments to show."));
         }
@@ -36,7 +41,7 @@ impl Shared {
         ));
         std::fs::create_dir_all(&work)
             .map_err(|e| refused("cannot_write", format!("Can't make a work folder: {e}")))?;
-        let result = self.sheet_in(&work, shots, width, &now);
+        let result = self.sheet_in(&work, shots, width, grid, &now);
         let _ = std::fs::remove_dir_all(&work);
         result
     }
@@ -46,6 +51,7 @@ impl Shared {
         work: &std::path::Path,
         shots: &[Shot],
         width: u32,
+        grid: bool,
         now: &editor_desk::Now,
     ) -> Result<Vec<u8>, Refused> {
         let mut command = self.tools.ffmpeg();
@@ -119,8 +125,9 @@ impl Shared {
         for (i, label) in labels.iter().enumerate() {
             let text = label.replace(':', "\\\\\\:");
             let fontsize = (size.0 / 14).clamp(12, 28);
+            let lines = if grid { grid_filter(size.0) } else { String::new() };
             filter += &format!(
-                "[{i}:v]trim=end_frame=1,setpts=0,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,drawtext=fontfile={FONT}:text={text}:x=6:y=6:fontsize={fontsize}:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=4[s{i}];",
+                "[{i}:v]trim=end_frame=1,setpts=0,scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,{lines}drawtext=fontfile={FONT}:text={text}:x=6:y=6:fontsize={fontsize}:fontcolor=white:box=1:boxcolor=black@0.75:boxborderw=4[s{i}];",
                 w = size.0,
                 h = size.1
             );
@@ -147,6 +154,20 @@ impl Shared {
         ]);
         self.procs.run_ok(command)
     }
+}
+
+/// The numbered grid: a line at every tenth, and 0.1 to 0.9 along the top and the left.
+fn grid_filter(width: u32) -> String {
+    let small = (width / 40).clamp(9, 16);
+    let mut f = String::from("drawgrid=w=iw/10:h=ih/10:t=1:c=white@0.5,");
+    for k in 1..10 {
+        for (x, y) in [(format!("w*{k}/10+2"), "2".to_string()), ("2".to_string(), format!("h*{k}/10+2"))] {
+            f += &format!(
+                "drawtext=fontfile={FONT}:text=0.{k}:x={x}:y={y}:fontsize={small}:fontcolor=yellow:box=1:boxcolor=black@0.55:boxborderw=1,"
+            );
+        }
+    }
+    f
 }
 
 /// A layer drawn from a file that is not there any more, or is not the one that was added.

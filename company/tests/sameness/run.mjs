@@ -1,7 +1,7 @@
 // Preview against export: the same frames of a test project drawn by the page and by the export.
 //
 //   node company/tests/sameness/run.mjs --engine <editor-dev-claude.exe> --web <built page folder>
-//        [--out <work folder>] [--chrome <chrome.exe>] [--port 4444] [--keep]
+//        [--scenes <folder for the founder's scene pictures>] [--out <work folder>] [--only name,name] [--chrome <chrome.exe>] [--port 4444] [--keep]
 //
 // What it does (headless, muted, nothing visible, no sound):
 //  1. `cargo test -p editor-media --test sameness -- --ignored make_the_sameness_project` writes a project:
@@ -63,7 +63,8 @@ if (!args.project) {
   });
   if (made.status !== 0) process.exit(made.status ?? 1);
 }
-const frames = JSON.parse(fs.readFileSync(path.join(projectFolder, 'frames.json'), 'utf8'));
+const only = typeof args.only === 'string' ? args.only.split(',') : null;
+const frames = JSON.parse(fs.readFileSync(path.join(projectFolder, 'frames.json'), 'utf8')).filter((f) => !only || only.includes(f.name));
 
 // ---- the engine ----
 const base = `http://127.0.0.1:${port}`;
@@ -187,5 +188,15 @@ frames.forEach((f, i) => {
 });
 const report = [`# Sameness: preview against export`, '', `Tolerance: at most ${MAX_SHARE * 100}% of the pixels differ by more than ${STEP}/255 in any colour, and a mean difference under ${MAX_MEAN}/255.`, '', '| frame | second | pixels off | mean | |', '|---|---|---|---|---|', ...rows, ''].join('\n');
 fs.writeFileSync(path.join(out, 'report.md'), report);
+// For people to look at (with --scenes <folder>): the founder's scene, page on the left and export on the
+// right, and six consecutive frames of it (top row the page, bottom row the export).
+if (args.scenes && args.scenes !== true) {
+  fs.mkdirSync(args.scenes, { recursive: true });
+  const png = (name, kind) => path.join(out, `${name}.${kind}.png`);
+  spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', png('founders_scene', 'preview'), '-i', png('founders_scene', 'export'), '-filter_complex', 'hstack=inputs=2', path.join(args.scenes, 'founders-scene.png')]);
+  const names = ['founders_scene', ...[1, 2, 3, 4, 5].map((n) => `founders_scene_${n}`)];
+  const inputs = ['preview', 'export'].flatMap((kind) => names.flatMap((n) => ['-i', png(n, kind)]));
+  spawnSync('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', '[0][1][2][3][4][5]hstack=inputs=6[a];[6][7][8][9][10][11]hstack=inputs=6[b];[a][b]vstack,scale=1920:-1', path.join(args.scenes, 'scene-strip.png')]);
+}
 console.log(report);
 process.exit(failed ? 1 : 0);

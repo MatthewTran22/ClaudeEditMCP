@@ -110,6 +110,9 @@ pub fn Stage() -> impl IntoView {
                 frame: words,
                 redraw,
             };
+            let began = web_sys::window()
+                .and_then(|w| w.performance())
+                .map_or(0.0, |p| p.now());
             let seen = match direct_of(e, source) {
                 Some(d) => {
                     p.scene
@@ -121,6 +124,7 @@ pub fn Stage() -> impl IntoView {
                 p.scene.pause_all();
             }
             drop((p, media, library));
+            record_cost(began);
             // Never a black stage without a reason.
             let empty_reel = raw.is_none() && source.is_none() && layout.length == editor_core::Frames::ZERO;
             let empty_note = empty_reel.then(|| {
@@ -205,4 +209,35 @@ fn run_clock(player: Rc<RefCell<Player>>, e: editor_ui_state::Editor) {
 /// Space, and the Play button.
 pub fn play_or_pause() {
     keys::play_or_pause(editor());
+}
+
+thread_local! {
+    /// Milliseconds the stage took to show each moment: sum, most, and how many.
+    static COST: std::cell::Cell<(f64, f64, u32)> = const { std::cell::Cell::new((0.0, 0.0, 0)) };
+}
+
+/// Keeps what showing a moment costs, and every 30 moments writes the mean and the worst to
+/// `data-stage-ms` on the page, for whoever measures it ("0.42/1.9/30").
+fn record_cost(began: f64) {
+    let Some(performance) = web_sys::window().and_then(|w| w.performance()) else {
+        return;
+    };
+    let took = performance.now() - began;
+    let (sum, worst, n) = COST.get();
+    let (sum, worst, n) = (sum + took, worst.max(took), n + 1);
+    if n >= 30 {
+        if let Some(root) = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.document_element())
+        {
+            root.set_attribute(
+                "data-stage-ms",
+                &format!("{:.3}/{:.3}/{n}", sum / f64::from(n), worst),
+            )
+            .ok();
+        }
+        COST.set((0.0, 0.0, 0));
+    } else {
+        COST.set((sum, worst, n));
+    }
 }

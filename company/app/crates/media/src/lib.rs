@@ -259,7 +259,14 @@ impl MediaRoom {
 
     /// Several moments on one JPEG, each with its time written on it.
     pub fn sheet(&self, shots: &[Shot], width: u32) -> Result<Vec<u8>, Refused> {
-        self.shared.make_sheet(shots, width)
+        self.shared.make_sheet(shots, width, false)
+    }
+
+    /// The same, with a numbered 10 by 10 grid over each picture when `grid` is true: lines at every
+    /// tenth of the width and height, labelled 0.1 to 0.9 along the top and the left, so a box such as
+    /// a crop can be read off the picture as `[left, top, right, bottom]`.
+    pub fn sheet_with_grid(&self, shots: &[Shot], width: u32, grid: bool) -> Result<Vec<u8>, Refused> {
+        self.shared.make_sheet(shots, width, grid)
     }
 
     // ---- Words ----
