@@ -3,6 +3,7 @@
 mod creative;
 mod items;
 mod main_lane;
+mod range;
 mod raw;
 mod slices;
 
@@ -316,6 +317,14 @@ fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Res
             why,
         } => edit(draft, library, by, *timeline, |e| {
             e.cut_stretch(*from, *to, *leave_gap, why)
+        }),
+        Command::DeleteRange {
+            timeline,
+            from,
+            to,
+            why,
+        } => edit(draft, library, by, *timeline, |e| {
+            e.delete_range(*from, *to, why)
         }),
         Command::ShortenPauses {
             timeline,

@@ -117,7 +117,9 @@ pub struct Selection {
     pub cuts: Vec<ClipId>,
     /// A chosen caption: its clip and its first and last word.
     pub caption: Option<(ClipId, WordKey, WordKey)>,
-    /// A stretch marked on the ruler.
+    /// The highlighted stretch of time, across every lane: the person held the mouse down on empty
+    /// space and dragged. First frame, then the frame it stops before. Delete takes it out of every
+    /// lane and closes the gap; other actions (an effect, Claude's tools) can use `highlight` too.
     pub stretch: Option<(Frames, Frames)>,
     /// A stretch of raw footage chosen by dragging over it, for "Add to reel" (E).
     pub raw: Option<(MediaId, Span)>,
@@ -127,6 +129,13 @@ pub struct Selection {
     pub whole: Option<Whole>,
     /// The overlay or text has the arrow keys, because it was clicked in the preview.
     pub in_preview: bool,
+}
+
+impl Selection {
+    /// The highlighted stretch of time, if it has any length.
+    pub fn highlight(&self) -> Option<(Frames, Frames)> {
+        self.stretch.filter(|(from, to)| to > from)
+    }
 }
 
 /// Which part of the timeline is in view.
