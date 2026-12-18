@@ -558,6 +558,7 @@ impl Session {
             end,
             what,
             by_hand: Vec::new(),
+            inside: None,
         };
         let made = self.apply(Command::AddItem {
             timeline: tid,
@@ -1977,6 +1978,9 @@ impl Session {
             volume: seconds(o, "volume").unwrap_or(0.0) as u16,
             enter: motion(o, "enter", &t)?,
             leave: motion(o, "leave", &t)?,
+            moves: Vec::new(),
+            path: Vec::new(),
+            face: None,
         };
         let id = self.put_item(tid, LaneKind::Overlay, what, spot.anchor(), end)?;
         Ok(json!({ "item": format!("i{}", id.0) }))
@@ -2562,6 +2566,7 @@ fn hint_for(kind: editor_core::check::WarningKind) -> &'static str {
         Overlap => "talk: 40 on the sound, or move one with at.",
         TwiceCaptioned => "t.captions({on: false}).",
         NoWords => "words(m, from, to) for that stretch makes the words; then check again.",
+        Creative => "move or shorten the thing the warning names.",
     }
 }
 
@@ -2638,6 +2643,10 @@ fn describe(what: &What) -> String {
         What::Black { .. } => "black".into(),
         What::Grey => "grey".into(),
         What::Cover { .. } => "cover".into(),
+        What::Split { .. } => "split screen".into(),
+        What::Character { .. } => "character".into(),
+        What::Prop { .. } => "prop".into(),
+        What::Chat { .. } => "chat".into(),
     }
 }
 

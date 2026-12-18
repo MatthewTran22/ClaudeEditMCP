@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::creative::*;
 use crate::project::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +56,11 @@ pub enum Change {
         before: Vec<TimelineId>,
         after: Vec<TimelineId>,
     },
+    /// The project's characters, all of them.
+    Figures {
+        before: Vec<Figure>,
+        after: Vec<Figure>,
+    },
     Clip {
         timeline: TimelineId,
         before: Option<Box<Clip>>,
@@ -94,6 +100,10 @@ impl Change {
                 after: before,
             },
             Change::TimelineOrder { before, after } => Change::TimelineOrder {
+                before: after,
+                after: before,
+            },
+            Change::Figures { before, after } => Change::Figures {
                 before: after,
                 after: before,
             },
@@ -151,6 +161,12 @@ pub fn compare(old: &Project, new: &Project) -> Vec<Change> {
         changes.push(Change::Bin {
             before: old.bin.clone(),
             after: new.bin.clone(),
+        });
+    }
+    if old.figures != new.figures {
+        changes.push(Change::Figures {
+            before: old.figures.clone(),
+            after: new.figures.clone(),
         });
     }
     for after in &new.media {
@@ -241,6 +257,7 @@ fn without_contents(t: &Timeline) -> Timeline {
         lanes: t.lanes.clone(),
         slices: t.slices.clone(),
         raw: t.raw.clone(),
+        story: t.story.clone(),
     }
 }
 
@@ -306,6 +323,7 @@ pub fn play(project: &mut Project, changes: &[Change]) {
         match change {
             Change::ProjectName { after, .. } => project.name = after.clone(),
             Change::Bin { after, .. } => project.bin = after.clone(),
+            Change::Figures { after, .. } => project.figures = after.clone(),
             Change::Media { before, after } => {
                 let Some(id) = before.as_ref().or(after.as_ref()).map(|m| m.id) else {
                     continue;

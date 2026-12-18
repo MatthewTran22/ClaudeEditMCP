@@ -307,6 +307,7 @@ fn a_clip_with_things_tied_to_it_stays_in_the_reel() {
             leave: Motion::default(),
         },
         by_hand: vec![],
+        inside: None,
     };
     try_it(
         &mut project,

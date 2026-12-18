@@ -167,6 +167,7 @@ fn zoom_on(clip: ClipId, at: f64) -> Command {
                 ease: Ease::Soft,
             },
             by_hand: vec![],
+            inside: None,
         },
     }
 }
@@ -894,6 +895,7 @@ fn the_joins_the_order_other_slices_and_the_whole_video_are_allowed() {
                 end: End::After(Frames(30)),
                 what: What::Grey,
                 by_hand: vec![],
+                inside: None,
             },
         },
     );
@@ -1431,6 +1433,7 @@ fn a_reframe_or_zoom_that_cuts_words_printed_on_the_picture_warns() {
         media,
         Facts {
             words_on_picture: Some(true),
+            ..Default::default()
         },
     );
     let ids = add_slices(&mut project, &library, &["the alarm"]);
@@ -1524,6 +1527,7 @@ fn a_reframe_or_zoom_that_cuts_words_printed_on_the_picture_warns() {
                     height: 0.3,
                 },
                 by_hand: vec![],
+                inside: None,
             },
         },
     );
@@ -1565,6 +1569,7 @@ fn warnings_name_things_the_way_a_person_would() {
                     leave: Motion::default(),
                 },
                 by_hand: vec![],
+                inside: None,
             },
         },
     );

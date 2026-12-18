@@ -1,5 +1,6 @@
 //! Turns a `Command` into a changed project. Every edit in the app goes through `apply`.
 
+mod creative;
 mod items;
 mod main_lane;
 mod raw;
@@ -12,11 +13,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::change::Author;
 use crate::command::*;
+use crate::creative::*;
 use crate::library::Library;
 use crate::project::*;
 use crate::refused::{Refused, refused};
 use crate::words;
 
+pub use creative::leave_cell;
 pub use items::copy;
 
 /// Who asks for an edit.
@@ -66,6 +69,7 @@ pub struct Made {
 struct Edit<'a> {
     t: &'a mut Timeline,
     media: &'a [Arc<Media>],
+    figures: &'a [Figure],
     library: &'a Library,
     next_id: &'a mut u32,
     by: By,
@@ -333,6 +337,14 @@ fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Res
             e.remove_raw(*media, *span)
         }),
         Command::MakeRaw { clips } => edit_clips(draft, library, by, clips, |e| e.make_raw(clips)),
+        Command::SetStory { timeline, story } => {
+            edit(draft, library, by, *timeline, |e| e.set_story(story))
+        }
+        Command::AddFigure { figure } => creative::add_figure(draft, figure),
+        Command::ChangeFigure { figure } => creative::change_figure(draft, figure),
+        Command::RemoveFigure { figure, with_uses } => {
+            creative::remove_figure(draft, *figure, *with_uses)
+        }
         Command::AddItem { timeline, item } => {
             edit(draft, library, by, *timeline, |e| e.add_item(item))
         }
@@ -424,6 +436,7 @@ fn edit(
         media,
         timelines,
         next_id,
+        figures,
         ..
     } = draft;
     let t = timelines
@@ -433,6 +446,7 @@ fn edit(
     let mut e = Edit {
         t: Arc::make_mut(t),
         media,
+        figures,
         library,
         next_id,
         by,
@@ -440,6 +454,7 @@ fn edit(
     };
     change(&mut e)?;
     e.settle_slices()?;
+    e.settle_inside();
     Ok(e.made)
 }
 
@@ -553,11 +568,20 @@ fn rename_contents(t: &mut Timeline, next_id: &mut u32) {
     for clip in &mut t.main {
         clip.slice = clip.slice.and_then(|s| slices.get(&s).copied());
     }
+    let mut items_renamed = HashMap::new();
     for item in &mut t.items {
+        let old = item.id;
         item.id = ItemId(new_id(next_id));
+        items_renamed.insert(old, item.id);
         point_at(&mut item.start, &renamed);
         if let End::At(anchor) = &mut item.end {
             point_at(anchor, &renamed);
+        }
+    }
+    // Things inside a split follow the split to its new name.
+    for item in &mut t.items {
+        if let Some((split, n)) = item.inside {
+            item.inside = items_renamed.get(&split).map(|s| (*s, n));
         }
     }
 }
@@ -601,6 +625,7 @@ fn remove_media(draft: &mut Project, id: MediaId, with_clips: bool) -> Result<Ma
             t.raw.retain(|p| p.media != id);
             t.items.retain(|i| i.what.media() != Some(id));
             drop_lost_items(t);
+            creative::settle_inside(t);
         }
     }
     draft.media.retain(|m| m.id != id);

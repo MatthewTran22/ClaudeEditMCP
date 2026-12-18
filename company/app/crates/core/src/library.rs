@@ -12,6 +12,9 @@ use crate::time::{TICKS_PER_SECOND, Ticks};
 pub struct Library {
     pub speech: HashMap<MediaId, Arc<Speech>>,
     pub facts: HashMap<MediaId, Facts>,
+    /// The real chat of a recording, beside its words. Not saved in the project, not in undo.
+    #[serde(default)]
+    pub chat: HashMap<MediaId, Arc<crate::creative::ChatLog>>,
     /// The sounds that come with the app. The same for every project, so never saved with one.
     #[serde(skip)]
     pub sounds: Arc<Vec<LibrarySound>>,
@@ -72,6 +75,10 @@ pub struct Word {
 pub struct Facts {
     /// The picture already has captions on it, so ours start switched off. None: not looked at yet.
     pub words_on_picture: Option<bool>,
+    /// Where the words printed on this picture are, as parts of the frame's height: top and bottom.
+    /// None: not known, or none. Things on top are kept out of it, and `check()` says when one is not.
+    #[serde(default)]
+    pub words_band: Option<(f32, f32)>,
 }
 
 impl Word {

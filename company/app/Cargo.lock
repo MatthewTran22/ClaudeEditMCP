@@ -1174,6 +1174,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "editor-draw"
+version = "0.1.0"
+dependencies = [
+ "editor-core",
+ "tiny-skia",
+]
+
+[[package]]
 name = "editor-engine"
 version = "0.1.0"
 dependencies = [

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::change::Author;
+use crate::creative::*;
 use crate::library::Span;
 use crate::time::{Frames, Rate, Ticks};
 
@@ -52,6 +53,10 @@ pub struct Project {
     /// Deleted timelines, oldest first. Only the person can empty it.
     pub bin: Vec<Binned>,
     pub next_id: u32,
+    /// The characters of the whole project, used again and again by name. Editing one changes every
+    /// use. Projects from before characters have none.
+    #[serde(default)]
+    pub figures: Vec<Figure>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -134,6 +139,9 @@ pub struct Timeline {
     /// part of `main`: the length, playing, checks and export are the reel alone. See REEL.md.
     #[serde(default)]
     pub raw: Vec<RawPart>,
+    /// The plan of the video, written before cutting. Seen on the Story tab.
+    #[serde(default)]
+    pub story: Option<Story>,
 }
 
 /// A stretch of a recording that is waiting to be edited. Claude and the person work through it from
@@ -213,6 +221,10 @@ pub struct Clip {
     /// The slice it belongs to. Pieces made from it by split, cut or freeze keep it.
     #[serde(default)]
     pub slice: Option<SliceId>,
+    /// The part of the video that is used, before fit and framing. Nothing cut by default. The shown
+    /// part fills the frame (`Fit::Fill`) or is shown whole (`Fit::Whole`), never stretched.
+    #[serde(default)]
+    pub crop: Crop,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -331,6 +343,10 @@ pub struct Item {
     pub end: End,
     pub what: What,
     pub by_hand: Vec<Part>,
+    /// This thing belongs to cell N of that split: it is drawn clipped to the cell, and its place is
+    /// counted inside the cell (0.5, 0.5 is the middle of the cell).
+    #[serde(default)]
+    pub inside: Option<(ItemId, u8)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -354,10 +370,17 @@ pub enum What {
         media: MediaId,
         from: Ticks,
         place: Place,
+        /// The part shown. It fills the picture's box: the box takes the crop's own shape.
         crop: Crop,
         volume: u16,
         enter: Motion,
         leave: Motion,
+        #[serde(default)]
+        moves: Vec<Move>,
+        #[serde(default)]
+        path: Vec<Key>,
+        #[serde(default)]
+        face: Option<(Face, Expression)>,
     },
     Text {
         text: String,
@@ -404,6 +427,55 @@ pub enum What {
     Cover {
         place: Place,
         height: f32,
+    },
+    /// Splits the main picture into cells (Effects lane). While it lasts the main picture is drawn
+    /// into the cells that ask for it, not full frame.
+    Split {
+        layout: SplitLayout,
+        cells: Vec<Cell>,
+        /// Between cells, as a part of the frame's width.
+        gap: f32,
+        /// Behind the cells.
+        background: String,
+        enter: SplitMove,
+        leave: SplitMove,
+        length_in: Frames,
+        length_out: Frames,
+    },
+    /// A little animated character (Overlay lane). `place.width` is its size.
+    Character {
+        figure: FigureId,
+        place: Place,
+        flip: bool,
+        face: Expression,
+        /// From each moment on, this face.
+        faces: Vec<(Anchor, Expression)>,
+        moves: Vec<Move>,
+        path: Vec<Key>,
+        say: Option<Bubble>,
+        enter: Motion,
+        leave: Motion,
+    },
+    /// A small drawing such as a sweat drop (Overlay lane).
+    Prop {
+        kind: PropKind,
+        place: Place,
+        moves: Vec<Move>,
+        enter: Motion,
+        leave: Motion,
+    },
+    /// Chat lines popping up (Text lane): the ones written here, and those of the recording's own
+    /// chat from `log`. `place` is the middle of the column and its width.
+    Chat {
+        lines: Vec<ChatLine>,
+        #[serde(default)]
+        log: Option<ChatFrom>,
+        style: ChatStyle,
+        place: Place,
+        /// Height of a line of words, as a part of the frame's height.
+        size: f32,
+        /// How long between lines that have no `after` of their own.
+        every: Frames,
     },
 }
 
@@ -545,6 +617,7 @@ impl Project {
             timelines: vec![Arc::new(first)],
             bin: Vec::new(),
             next_id: 2,
+            figures: Vec::new(),
         }
     }
 
@@ -586,6 +659,7 @@ impl Timeline {
             lanes: BTreeMap::new(),
             slices: Vec::new(),
             raw: Vec::new(),
+            story: None,
         }
     }
 
@@ -654,6 +728,7 @@ impl Clip {
             by_hand: Vec::new(),
             kept: Vec::new(),
             slice: None,
+            crop: Crop::default(),
         }
     }
 
@@ -743,15 +818,18 @@ impl What {
     /// Whether this kind of thing may sit on a lane.
     pub fn fits(&self, lane: LaneKind) -> bool {
         match self {
-            What::Picture { .. } => lane == LaneKind::Overlay,
-            What::Text { .. } => lane == LaneKind::Text,
+            What::Picture { .. } | What::Character { .. } | What::Prop { .. } => {
+                lane == LaneKind::Overlay
+            }
+            What::Text { .. } | What::Chat { .. } => lane == LaneKind::Text,
             What::Sound { .. } => matches!(lane, LaneKind::Music | LaneKind::SoundEffects),
             What::Zoom { .. }
             | What::Flash { .. }
             | What::Shake { .. }
             | What::Black { .. }
             | What::Grey
-            | What::Cover { .. } => lane == LaneKind::Effects,
+            | What::Cover { .. }
+            | What::Split { .. } => lane == LaneKind::Effects,
         }
     }
 
