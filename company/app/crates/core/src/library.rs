@@ -12,6 +12,9 @@ use crate::time::{TICKS_PER_SECOND, Ticks};
 pub struct Library {
     pub speech: HashMap<MediaId, Arc<Speech>>,
     pub facts: HashMap<MediaId, Facts>,
+    /// The real chat of a recording, beside its words. Not saved in the project, not in undo.
+    #[serde(default)]
+    pub chat: HashMap<MediaId, Arc<crate::creative::ChatLog>>,
     /// The sounds that come with the app. The same for every project, so never saved with one.
     #[serde(skip)]
     pub sounds: Arc<Vec<LibrarySound>>,

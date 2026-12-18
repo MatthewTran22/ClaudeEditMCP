@@ -139,6 +139,8 @@ mod tests {
             crop: Crop::default(),
             blur: 0.0,
             grey: false,
+            window: None,
+            round: 0.0,
         }
     }
 
@@ -161,6 +163,9 @@ mod tests {
             text: "hi".into(),
             look: Default::default(),
             highlight: None,
+            lead: None,
+            one_line: false,
+            round: 0.0,
         };
         assert!(!layer_css(&layer(text), 1000.0).contains("width:"));
     }

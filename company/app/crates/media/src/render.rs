@@ -153,6 +153,8 @@ impl Renderer {
                     canvas.fill_rect(all, &brush, Transform::identity(), None);
                 }
             }
+            // Characters and props are drawn from slice P2 on; until then nothing.
+            Paint::Figure { .. } | Paint::Prop { .. } => {}
             Paint::BlurBox => {
                 let (bw, bh) = (l.width * w, l.height * h);
                 let rect = IntRect::from_xywh(
@@ -169,6 +171,7 @@ impl Renderer {
                 text,
                 look,
                 highlight,
+                ..
             } => {
                 let asked = TextPicture {
                     text: text.clone(),
@@ -749,6 +752,8 @@ mod speed {
             crop: Default::default(),
             blur: 0.0,
             grey: false,
+            window: None,
+            round: 0.0,
         };
         for (name, opaque) in [("copied", true), ("blended", false)] {
             let began = std::time::Instant::now();
@@ -804,6 +809,8 @@ mod speed {
             crop: Default::default(),
             blur: 0.0,
             grey: false,
+            window: None,
+            round: 0.0,
         };
         place(
             &mut canvas,

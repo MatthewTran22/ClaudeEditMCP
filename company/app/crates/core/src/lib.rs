@@ -5,16 +5,20 @@
 
 pub mod apply;
 pub mod captions;
+pub mod chat;
 pub mod change;
 pub mod check;
 pub mod command;
+pub mod creative;
 pub mod layers;
 pub mod layout;
 pub mod library;
+pub mod figure;
 pub mod pauses;
 pub mod project;
 pub mod refused;
 pub mod review;
+pub mod split;
 pub mod strip;
 pub mod time;
 pub mod words;
@@ -22,6 +26,7 @@ pub mod words;
 pub use apply::{Made, apply};
 pub use change::{Author, Change, Step};
 pub use command::*;
+pub use creative::*;
 pub use layout::{Layout, Stretch, lay_out, lay_out_main};
 pub use library::*;
 pub use project::*;

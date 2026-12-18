@@ -224,6 +224,7 @@ fn a_cut_says_what_went_with_it_and_what_may_be_wrong() {
         end: End::After(Frames(60)),
         what,
         by_hand: vec![],
+        inside: None,
     };
     log.step(
         Author::Person,

@@ -5,8 +5,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::captions::Caption;
+use crate::creative::*;
 use crate::layout::{Layout, PlacedItem};
+use crate::library::Library;
 use crate::project::*;
+use crate::chat;
+use crate::split;
 use crate::time::{Frames, Rate, Ticks};
 
 /// One picture to draw. Sizes and places are parts of the frame: 0.5, 0.5 is its middle.
@@ -26,10 +30,18 @@ pub struct Layer {
     /// Degrees.
     pub turn: f32,
     pub opacity: f32,
+    /// The part of the picture that is shown. It fills the box (`width` by `height`), which has its
+    /// shape, so a crop never stretches.
     pub crop: Crop,
     /// How far to blur, as a part of the frame's height.
     pub blur: f32,
     pub grey: bool,
+    /// Nothing outside this box of the frame is drawn: a split's cell. None: the whole frame.
+    #[serde(default)]
+    pub window: Option<Rect>,
+    /// Rounded corners of the window, as a part of the frame's height.
+    #[serde(default)]
+    pub round: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -39,6 +51,14 @@ pub enum LayerKey {
     Behind(ClipId),
     Item(ItemId),
     Caption,
+    /// One cell of a split: the picture in it.
+    Cell(ItemId, u8),
+    /// The blurred copy behind a cell's picture.
+    CellBehind(ItemId, u8),
+    /// One line of a chat.
+    Line(ItemId, u16),
+    /// The words in a character's speech bubble.
+    BubbleText(ItemId),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -66,6 +86,25 @@ pub enum Paint {
         text: String,
         look: TextLook,
         highlight: Option<Highlight>,
+        /// A first word in its own colour, such as a chat name: `(words, "#rrggbb")`.
+        #[serde(default)]
+        lead: Option<(String, String)>,
+        /// Never wraps; the box is as wide as the words (at most `Layer::width`).
+        #[serde(default)]
+        one_line: bool,
+        /// Rounded corners of the background, as a part of the line's height.
+        #[serde(default)]
+        round: f32,
+    },
+    /// A character, drawn by `crates/draw` from the project's figure and this pose. The box is
+    /// square on screen.
+    Figure {
+        figure: FigureId,
+        pose: Pose,
+    },
+    Prop {
+        kind: PropKind,
+        pose: Pose,
     },
     Colour {
         colour: String,
@@ -91,14 +130,46 @@ pub fn layers_at(
     captions: &[Caption],
     frame: Frames,
 ) -> Vec<Layer> {
+    layers_at_in(project, None, t, layout, captions, frame)
+}
+
+/// `layers_at` that can also read what the app worked out from the files: the real chat of a
+/// recording, for a `What::Chat` that takes its lines from it. Without a library those lines are
+/// left out.
+pub fn layers_at_in(
+    project: &Project,
+    library: Option<&Library>,
+    t: &Timeline,
+    layout: &Layout,
+    captions: &[Caption],
+    frame: Frames,
+) -> Vec<Layer> {
     let mut layers = Vec::new();
     let showing = |lane: LaneKind| !t.lane(lane).hidden;
     let on = |p: &&PlacedItem| p.from <= frame && frame < p.to && showing(t.items[p.index].lane);
     let mut items: Vec<&PlacedItem> = layout.items.iter().filter(on).collect();
     items.sort_by_key(|p| (p.row, p.from));
 
-    if showing(LaneKind::Main) {
+    // The split on screen, if any: the one on the highest row. It takes the main picture's place.
+    let split = items
+        .iter()
+        .rev()
+        .find_map(|p| split::state(&t.items[p.index], p, frame).map(|st| (*p, st)));
+    let main_shows = showing(LaneKind::Main);
+    if main_shows && split.is_none_or(|(_, st)| st.keeps_full_main()) {
         main_picture(project, t, layout, frame, &mut layers);
+    }
+    let mut cells: Option<(ItemId, Vec<Rect>, f32)> = None;
+    if let Some((placed, st)) = split {
+        let item = &t.items[placed.index];
+        split::cells_at(
+            project, t, layout, frame, item, placed, &st, main_shows, &mut layers,
+        );
+        let round = match &item.what {
+            What::Split { cells, .. } => cells.first().map_or(0.0, |c| c.round),
+            _ => 0.0,
+        };
+        cells = Some((item.id, split::boxes(item, &st), round));
     }
     // Effects change the main picture only, never the words or pictures on top of it.
     for placed in items
@@ -109,13 +180,19 @@ pub fn layers_at(
     }
     for lane in [LaneKind::Overlay, LaneKind::Text] {
         for placed in items.iter().filter(|p| t.items[p.index].lane == lane) {
-            layers.extend(thing_on_top(
-                project,
-                t,
-                &t.items[placed.index],
-                placed,
-                frame,
-            ));
+            let item = &t.items[placed.index];
+            let mut made = thing_on_top(project, library, t, layout, item, placed, frame);
+            if let Some((split, n)) = item.inside {
+                // Counted inside the cell and cut by it. A split that is not showing shows nothing.
+                let cell = cells
+                    .as_ref()
+                    .filter(|(id, _, _)| *id == split)
+                    .and_then(|(_, boxes, _)| boxes.get(usize::from(n)));
+                let Some(cell) = cell else { continue };
+                let round = cells.as_ref().map_or(0.0, |c| c.2);
+                made.iter_mut().for_each(|l| into_cell(l, cell, round));
+            }
+            layers.extend(made);
         }
     }
     if showing(LaneKind::Captions) {
@@ -124,7 +201,20 @@ pub fn layers_at(
     layers
 }
 
-fn layer(key: LayerKey, paint: Paint) -> Layer {
+/// Move a layer made for the full frame into a cell: its place and size are now parts of the cell.
+fn into_cell(l: &mut Layer, cell: &Rect, round: f32) {
+    l.x = cell.x + l.x * cell.width;
+    l.y = cell.y + l.y * cell.height;
+    l.width *= cell.width;
+    l.height *= cell.width;
+    if let Paint::Text { look, .. } = &mut l.paint {
+        look.size *= cell.width;
+    }
+    l.window = Some(*cell);
+    l.round = round;
+}
+
+pub(crate) fn layer(key: LayerKey, paint: Paint) -> Layer {
     Layer {
         key,
         paint,
@@ -138,6 +228,41 @@ fn layer(key: LayerKey, paint: Paint) -> Layer {
         crop: Crop::default(),
         blur: 0.0,
         grey: false,
+        window: None,
+        round: 0.0,
+    }
+}
+
+/// What to draw for a main clip at footage time `at`.
+pub(crate) fn paint_of(clip: &Clip, kind: &MediaKind, media: MediaId, at: Ticks) -> Paint {
+    match (&clip.source, kind) {
+        (Source::Freeze { at, .. }, _) => Paint::Frozen { media, at: *at },
+        (_, MediaKind::Image { .. }) => Paint::Image { media },
+        (_, MediaKind::Loop { length, .. }) => Paint::Loop {
+            media,
+            at: Ticks(at.0.rem_euclid(length.0.max(1))),
+        },
+        _ => Paint::Video {
+            media,
+            at,
+            speed_percent: clip.speed_percent,
+        },
+    }
+}
+
+/// What to draw for a picture, a gif or a video put on top or in a cell, at file time `at`.
+pub(crate) fn paint_for_media(kind: &MediaKind, media: MediaId, at: Ticks, speed: u32) -> Paint {
+    match kind {
+        MediaKind::Image { .. } => Paint::Image { media },
+        MediaKind::Loop { length, .. } => Paint::Loop {
+            media,
+            at: Ticks(at.0.rem_euclid(length.0.max(1))),
+        },
+        _ => Paint::Video {
+            media,
+            at,
+            speed_percent: speed,
+        },
     }
 }
 
@@ -161,26 +286,12 @@ fn main_picture(
     let Some((width, height)) = media.kind.size() else {
         return;
     };
-    let paint = match (&clip.source, &media.kind) {
-        (Source::Freeze { at, .. }, _) => Paint::Frozen {
-            media: media.id,
-            at: *at,
-        },
-        (_, MediaKind::Image { .. }) => Paint::Image { media: media.id },
-        (_, MediaKind::Loop { length, .. }) => Paint::Loop {
-            media: media.id,
-            at: Ticks(at.0.rem_euclid(length.0.max(1))),
-        },
-        _ => Paint::Video {
-            media: media.id,
-            at,
-            speed_percent: clip.speed_percent,
-        },
-    };
+    let paint = paint_of(clip, &media.kind, media.id, at);
     let opacity =
         fade(frame - placed.from, clip.fade_in).min(fade_out(placed.to - frame, clip.fade_out));
-    // How wide the picture is compared to the frame, when both are equally high.
-    let ratio = width as f32 / height.max(1) as f32 / t.shape.ratio();
+    // How wide the shown part is compared to the frame, when both are equally high. The crop makes
+    // the shown part, so the box takes its shape and nothing is stretched.
+    let ratio = clip.crop.aspect(width, height) / t.shape.ratio();
     let same_shape = (ratio - 1.0).abs() < 0.01;
     let fill = if ratio > 1.0 {
         (ratio, 1.0)
@@ -194,6 +305,7 @@ fn main_picture(
             height: fill.1,
             blur: BACKGROUND_BLUR,
             opacity,
+            crop: clip.crop,
             ..layer(LayerKey::Behind(clip.id), paint.clone())
         });
     }
@@ -209,6 +321,7 @@ fn main_picture(
         width: w,
         height: h,
         opacity,
+        crop: clip.crop,
         ..layer(LayerKey::Clip(clip.id), paint)
     });
 }
@@ -221,7 +334,7 @@ fn centre(aim: f32, size: f32) -> f32 {
 }
 
 /// 0 to 1 over the first `length` frames.
-fn fade(since: Frames, length: Frames) -> f32 {
+pub(crate) fn fade(since: Frames, length: Frames) -> f32 {
     if length.0 <= 0 {
         1.0
     } else {
@@ -231,7 +344,7 @@ fn fade(since: Frames, length: Frames) -> f32 {
 
 /// 1 to 0 over the last `length` frames. The last frame shown is exactly 0, as the first frame of a fade
 /// in is, so a fade really reaches black.
-fn fade_out(left: Frames, length: Frames) -> f32 {
+pub(crate) fn fade_out(left: Frames, length: Frames) -> f32 {
     fade(left - Frames(1), length)
 }
 
@@ -315,11 +428,20 @@ fn zoom_into(layers: &mut [Layer], amount: f32, x: f32, y: f32, moved: (f32, f32
         l.y = 0.5 + (l.y - y) * amount + moved.1;
         l.width *= amount;
         l.height *= amount;
+        if let Some(w) = &mut l.window {
+            *w = Rect {
+                x: 0.5 + (w.x - x) * amount + moved.0,
+                y: 0.5 + (w.y - y) * amount + moved.1,
+                width: w.width * amount,
+                height: w.height * amount,
+            };
+            l.round *= amount;
+        }
     }
 }
 
 /// `p` goes from 0 to 1. The answer does too, apart from a small overshoot.
-fn eased(p: f32, ease: Ease) -> f32 {
+pub(crate) fn eased(p: f32, ease: Ease) -> f32 {
     match ease {
         Ease::Straight => p,
         Ease::Soft => p * p * (3.0 - 2.0 * p),
@@ -334,14 +456,17 @@ fn eased(p: f32, ease: Ease) -> f32 {
 
 fn thing_on_top(
     project: &Project,
+    library: Option<&Library>,
     t: &Timeline,
+    layout: &Layout,
     item: &Item,
     placed: &PlacedItem,
     frame: Frames,
-) -> Option<Layer> {
+) -> Vec<Layer> {
     let since = frame - placed.from;
     let key = LayerKey::Item(item.id);
-    let (mut l, place, enter, leave) = match &item.what {
+    let ratio = t.shape.ratio();
+    let (mut l, place, enter, leave, path) = match &item.what {
         What::Picture {
             media,
             from,
@@ -349,24 +474,19 @@ fn thing_on_top(
             crop,
             enter,
             leave,
+            path,
             ..
         } => {
-            let file = project.media(*media)?;
-            let (width, height) = file.kind.size()?;
-            let at = *from + t.rate.footage(since, 100);
-            let paint = match file.kind {
-                MediaKind::Image { .. } => Paint::Image { media: *media },
-                MediaKind::Loop { length, .. } => Paint::Loop {
-                    media: *media,
-                    at: Ticks(at.0.rem_euclid(length.0.max(1))),
-                },
-                _ => Paint::Video {
-                    media: *media,
-                    at,
-                    speed_percent: 100,
-                },
+            let Some(file) = project.media(*media) else {
+                return Vec::new();
             };
-            let tall = place.width * t.shape.ratio() * height as f32 / width.max(1) as f32;
+            let Some((width, height)) = file.kind.size() else {
+                return Vec::new();
+            };
+            let at = *from + t.rate.footage(since, 100);
+            let paint = paint_for_media(&file.kind, *media, at, 100);
+            // The box has the shape of the shown part, so a crop never stretches the picture.
+            let tall = place.width * ratio / crop.aspect(width, height);
             (
                 Layer {
                     height: tall,
@@ -376,6 +496,7 @@ fn thing_on_top(
                 place,
                 enter,
                 leave,
+                path.as_slice(),
             )
         }
         What::Text {
@@ -389,6 +510,9 @@ fn thing_on_top(
                 text: text.clone(),
                 look: look.clone(),
                 highlight: None,
+                lead: None,
+                one_line: false,
+                round: 0.0,
             };
             (
                 Layer {
@@ -398,12 +522,75 @@ fn thing_on_top(
                 place,
                 enter,
                 leave,
+                &[][..],
             )
         }
-        _ => return None,
+        What::Character {
+            figure,
+            place,
+            flip,
+            face,
+            faces,
+            path,
+            enter,
+            leave,
+            ..
+        } => {
+            let shown = faces
+                .iter()
+                .filter_map(|(a, e)| layout.frame_of_anchor(t, a).map(|f| (f, *e)))
+                .filter(|(f, _)| *f <= frame)
+                .max_by_key(|(f, _)| *f)
+                .map_or(*face, |(_, e)| e);
+            let pose = Pose::resting(shown, *flip);
+            (
+                Layer {
+                    height: place.width * ratio,
+                    ..layer(key, Paint::Figure {
+                        figure: *figure,
+                        pose,
+                    })
+                },
+                place,
+                enter,
+                leave,
+                path.as_slice(),
+            )
+        }
+        What::Prop {
+            kind,
+            place,
+            enter,
+            leave,
+            ..
+        } => (
+            Layer {
+                height: place.width * ratio,
+                ..layer(
+                    key,
+                    Paint::Prop {
+                        kind: *kind,
+                        pose: Pose::default(),
+                    },
+                )
+            },
+            place,
+            enter,
+            leave,
+            &[][..],
+        ),
+        What::Chat { .. } => {
+            return chat::layers(library, t, layout, item, placed, frame);
+        }
+        _ => return Vec::new(),
     };
-    (l.x, l.y, l.width, l.turn, l.opacity) =
-        (place.x, place.y, place.width, place.turn, place.opacity);
+    let (x, y, width, turn) = along(path, since, place);
+    (l.x, l.y, l.width, l.turn, l.opacity) = (x, y, width, turn, place.opacity);
+    if !path.is_empty() && l.height > 0.0 {
+        // The size on the path changes the box, which has the shape it had.
+        let before = place.width.max(1e-6);
+        l.height *= width / before;
+    }
     move_in_or_out(&mut l, enter, fade(since, enter.length), since, t.rate);
     move_in_or_out(
         &mut l,
@@ -417,7 +604,93 @@ fn thing_on_top(
         l.height *= l.scale;
         l.scale = 1.0;
     }
-    Some(l)
+    let mut out = vec![l];
+    if let What::Character {
+        say: Some(bubble), ..
+    } = &item.what
+        && let Some(from) = layout.frame_of_anchor(t, &bubble.from)
+        && from <= frame
+        && frame < from + bubble.length
+    {
+        let (cx, cy) = (out[0].x, out[0].y);
+        let up = out[0].height / 2.0 + 0.07;
+        out.push(Layer {
+            x: cx.clamp(0.25, 0.75),
+            y: (cy - up).max(0.08),
+            width: 0.4,
+            height: 0.0,
+            opacity: out[0].opacity,
+            ..layer(
+                LayerKey::BubbleText(item.id),
+                Paint::Text {
+                    text: bubble.text.clone(),
+                    look: TextLook {
+                        bold: true,
+                        size: 0.05,
+                        colour: "#000000".into(),
+                        outline: None,
+                        background: Some("#ffffff".into()),
+                        ..TextLook::default()
+                    },
+                    highlight: None,
+                    lead: None,
+                    one_line: false,
+                    round: 0.3,
+                },
+            )
+        });
+    }
+    out
+}
+
+/// Where a thing is `since` frames after it starts: its own place, or on its path. Between two keys
+/// it eases; before the first and after the last it stays. Returns x, y, width and turn.
+fn along(path: &[Key], since: Frames, place: &Place) -> (f32, f32, f32, f32) {
+    let (Some(first), Some(last)) = (path.first(), path.last()) else {
+        return (place.x, place.y, place.width, place.turn);
+    };
+    let at = |k: &Key| (k.x, k.y, k.size, k.turn);
+    if since <= first.at {
+        return at(first);
+    }
+    if since >= last.at {
+        return at(last);
+    }
+    let next = path.partition_point(|k| k.at <= since);
+    let (a, b) = (&path[next - 1], &path[next]);
+    let p = eased(
+        (since - a.at).0 as f32 / ((b.at - a.at).0.max(1)) as f32,
+        Ease::Soft,
+    );
+    let mix = |u: f32, v: f32| u + (v - u) * p;
+    (mix(a.x, b.x), mix(a.y, b.y), mix(a.size, b.size), mix(a.turn, b.turn))
+}
+
+/// The topmost thing at a point of the frame (x, y as parts of it), for clicking in the picture.
+/// Gives the place in `layers`. Skips the blurred copies behind pictures, captions and full-frame
+/// colour (a flash, a split's background). Ignores turns. A line of words has no height in the
+/// list, so its band is its text size.
+pub fn layer_under(layers: &[Layer], x: f32, y: f32) -> Option<usize> {
+    layers.iter().rposition(|l| {
+        if matches!(
+            l.key,
+            LayerKey::Behind(_) | LayerKey::CellBehind(..) | LayerKey::Caption
+        ) || l.opacity <= 0.0
+        {
+            return false;
+        }
+        if matches!(l.paint, Paint::Colour { .. }) && l.window.is_none() {
+            return false;
+        }
+        if l.window.is_some_and(|w| !w.contains(x, y)) {
+            return false;
+        }
+        let half_height = match &l.paint {
+            Paint::Text { look, .. } => look.size * 0.7,
+            _ => l.height / 2.0,
+        };
+        (x - l.x).abs() <= l.width / 2.0 && (y - l.y).abs() <= half_height
+    })
 }
 
 /// `there` is 0 when the thing is away and 1 when it is in its place.
@@ -480,6 +753,9 @@ fn caption_layer(t: &Timeline, captions: &[Caption], frame: Frames) -> Option<La
                 text: caption.text(),
                 look,
                 highlight,
+                lead: None,
+                one_line: false,
+                round: 0.0,
             },
         )
     })

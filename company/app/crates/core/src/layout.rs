@@ -71,6 +71,15 @@ pub fn runs_on(a: &Clip, b: &Clip, rate: Rate) -> bool {
         && apart < rate.one_frame().0 / 4
 }
 
+impl Layout {
+    /// The frame an anchor is at, or None if its clip is gone. A cut moment is the join.
+    pub fn frame_of_anchor(&self, t: &Timeline, anchor: &Anchor) -> Option<Frames> {
+        let places: HashMap<ClipId, usize> =
+            t.main.iter().enumerate().map(|(i, c)| (c.id, i)).collect();
+        resolve(t, self, &places, anchor).map(|(frame, _)| frame)
+    }
+}
+
 pub fn lay_out(t: &Timeline) -> Layout {
     let mut layout = lay_out_main(t);
     let now = layout.main_length;
