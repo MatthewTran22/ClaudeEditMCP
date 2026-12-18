@@ -23,9 +23,13 @@ pub fn check(media: MediaId) {
     if !TRIED.with(|t| t.borrow_mut().insert(media)) {
         return;
     }
+    // The editor is taken here, inside the page's reactive owner. After an `await` there is no owner any
+    // more, and asking for it then panicked: the answer never reached the engine, and the page was left
+    // in pieces (every closure after it "invoked after being dropped").
+    let e = editor();
     wasm_bindgen_futures::spawn_local(async move {
         let how = try_file(media).await;
-        editor().send(Request::OriginalPlays { media, how });
+        e.send(Request::OriginalPlays { media, how });
     });
 }
 
@@ -89,11 +93,23 @@ async fn happened(video: &HtmlVideoElement, event: &str) -> bool {
         let no = Closure::once_into_js(move || {
             resolve.call1(&JsValue::NULL, &JsValue::FALSE).ok();
         });
+        // Each listener is heard once. A closure made with `once_into_js` that is called a second time (the
+        // next "seeked" of the same file) throws "closure invoked ... after being dropped".
+        let once = web_sys::AddEventListenerOptions::new();
+        once.set_once(true);
         video
-            .add_event_listener_with_callback(event, ok.unchecked_ref())
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                event,
+                ok.unchecked_ref(),
+                &once,
+            )
             .ok();
         video
-            .add_event_listener_with_callback("error", no.unchecked_ref())
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                "error",
+                no.unchecked_ref(),
+                &once,
+            )
             .ok();
     });
     let answer = Box::pin(JsFuture::from(promise));

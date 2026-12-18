@@ -47,6 +47,8 @@ struct Palette(HashMap<&'static str, String>);
 thread_local! {
     static PALETTE: RefCell<Option<Rc<Palette>>> = const { RefCell::new(None) };
     static IMAGES: RefCell<HashMap<String, Loaded<HtmlImageElement>>> = RefCell::new(HashMap::new());
+    /// Sheets in the order they arrived, so that the oldest go first when there are too many.
+    static SHEET_ORDER: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
     static WAVES: RefCell<HashMap<WaveKey, Loaded<Rc<Vec<u8>>>>> = RefCell::new(HashMap::new());
     /// Bumped when a picture or a wave arrives, so that the lanes are painted again.
     pub static ARRIVED: RefCell<Option<RwSignal<u32>>> = const { RefCell::new(None) };
@@ -133,13 +135,27 @@ fn image(url: &str) -> Option<HtmlImageElement> {
     None
 }
 
+/// How many decoded sheets the page keeps: about 100 MB.
+const MOST_SHEETS: usize = 250;
+
 fn start_image(url: &str, tries: u32) {
     let img = HtmlImageElement::new().expect("image");
     IMAGES.with(|all| all.borrow_mut().insert(url.into(), Loaded::Waiting));
     let key = url.to_string();
     let loaded = img.clone();
     let on_load = wasm_bindgen::closure::Closure::once_into_js(move || {
-        IMAGES.with(|all| all.borrow_mut().insert(key, Loaded::Ready(loaded)));
+        IMAGES.with(|all| all.borrow_mut().insert(key.clone(), Loaded::Ready(loaded)));
+        // A sheet is 1920x54 pixels, about 0.4 MB once decoded. Zoomed out over 8 hours the strip shows
+        // 300 of them: keep the newest few hundred, ask again for one that was let go.
+        SHEET_ORDER.with(|order| {
+            let mut order = order.borrow_mut();
+            order.push_back(key);
+            while order.len() > MOST_SHEETS {
+                if let Some(old) = order.pop_front() {
+                    IMAGES.with(|all| all.borrow_mut().remove(&old));
+                }
+            }
+        });
         arrived();
     });
     let key = url.to_string();
@@ -182,7 +198,15 @@ fn start_wave(key: WaveKey, tries: u32) {
         };
         match bytes {
             Some(bytes) => {
-                WAVES.with(|all| all.borrow_mut().insert(key, Loaded::Ready(Rc::new(bytes))));
+                WAVES.with(|all| {
+                    let mut all = all.borrow_mut();
+                    // The wave grows while it is made, and each step has its own key: the steps before
+                    // this one are of no use any more.
+                    all.retain(|k, v| {
+                        !(k.0 == key.0 && k.1 == key.1 && k.2 < key.2 && matches!(v, Loaded::Ready(_)))
+                    });
+                    all.insert(key, Loaded::Ready(Rc::new(bytes)));
+                });
                 arrived();
             }
             None if tries < 100 => {

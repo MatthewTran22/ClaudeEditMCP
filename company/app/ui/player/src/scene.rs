@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlElement, HtmlImageElement, HtmlVideoElement};
 
-use crate::pure::{layer_css, needs_seek, source_of};
+use crate::pure::{layer_css, needs_seek, source_of, video_trouble};
 use crate::text;
 
 /// How long before a cut the next video starts running, hidden, in seconds.
@@ -56,6 +56,8 @@ pub struct Show<'a> {
 pub struct Seen {
     /// Name of a file that is gone or cannot be played.
     pub missing: Option<String>,
+    /// What to say over a picture that is not there yet, or cannot be: "Opening ...", or why not.
+    pub note: Option<String>,
     /// Files whose way of playing is not known yet.
     pub to_try: Vec<MediaId>,
 }
@@ -69,6 +71,7 @@ pub struct Scene {
     /// right file, so that only a seek is left to do.
     spare: Vec<(String, HtmlVideoElement)>,
     on_load: Closure<dyn FnMut()>,
+    redraw: RwSignal<u32>,
 }
 
 impl Scene {
@@ -80,6 +83,7 @@ impl Scene {
             spare: Vec::new(),
             // Words get their size from their picture, which is not known until it has loaded.
             on_load: Closure::new(move || redraw.update(|n| *n += 1)),
+            redraw,
         }
     }
 
@@ -180,6 +184,17 @@ impl Scene {
                     let rate = *speed_percent as f64 / 100.0;
                     let free = what.running && what.speed == 1.0;
                     if visible {
+                        let name = what
+                            .project
+                            .media(*media)
+                            .map_or("This file".to_string(), |m| m.name.clone());
+                        if let Some(note) = video_trouble(
+                            &name,
+                            video.error().map(|e| e.code()),
+                            video.ready_state().into(),
+                        ) {
+                            seen.note.get_or_insert(note);
+                        }
                         drive(&video, seconds, free, rate);
                     } else if free && what.coming_in <= PREROLL {
                         // Already running, so that its first picture is there on time.
@@ -270,6 +285,19 @@ impl Scene {
         }
     }
 
+    /// The stage draws again when one of these events comes, so that "Opening ..." and the reason a video
+    /// cannot be shown appear and go away by themselves. One closure for each video, kept for as long as
+    /// the page lives: a closure shared with the scene was "invoked after being dropped".
+    fn draw_again_on(&self, video: &HtmlVideoElement, events: &[&str]) {
+        let redraw = self.redraw;
+        let again = Closure::<dyn FnMut()>::new(move || redraw.update(|n| *n += 1)).into_js_value();
+        for event in events {
+            video
+                .add_event_listener_with_callback(event, again.unchecked_ref())
+                .ok();
+        }
+    }
+
     fn make(&self, kind: Kind) -> Option<HtmlElement> {
         let document = web_sys::window()?.document()?;
         let name = match kind {
@@ -285,6 +313,7 @@ impl Scene {
                 let video: HtmlVideoElement = el.clone().dyn_into().ok()?;
                 // The sound is the sound of the whole edit, from the engine. A video makes none.
                 video.set_muted(true);
+                self.draw_again_on(&video, &["loadeddata", "error"]);
                 video.set_preload("auto");
                 video.set_attribute("playsinline", "").ok();
             }
@@ -324,6 +353,9 @@ impl Scene {
                 .and_then(|e| e.dyn_into::<HtmlVideoElement>().ok());
             let Some(video) = made else { return seen };
             video.set_class_name("layer direct");
+            // The page draws again when the picture arrives or the file turns out not to play, so that
+            // "Opening ..." or the reason is shown, and goes away.
+            self.draw_again_on(&video, &["loadeddata", "error"]);
             video.set_preload("auto");
             video.set_attribute("playsinline", "").ok();
             self.root.append_child(&video).ok();
@@ -349,6 +381,11 @@ impl Scene {
                 )
                 .ok();
             drive(video, seconds, running, 1.0);
+            let name = what
+                .project
+                .media(media)
+                .map_or("This file".to_string(), |m| m.name.clone());
+            seen.note = video_trouble(&name, video.error().map(|e| e.code()), video.ready_state().into());
         }
         seen
     }

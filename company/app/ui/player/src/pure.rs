@@ -1,7 +1,7 @@
 //! What the picture decides, kept apart from the page so that it can be tested.
 
 use editor_core::layers::{Layer, Paint};
-use editor_core::{Frames, MediaId, Rate, Ticks};
+use editor_core::{Frames, MediaId, Rate, Ticks, Timeline};
 use editor_messages::{PIECE_SECONDS, PlayFrom, address};
 
 /// A stretch of sound fetched at once: two seconds, in whole frames so that chunks join exactly.
@@ -31,6 +31,38 @@ pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks) -> (String, f64) {
         }
     }
     (address::original(media), seconds)
+}
+
+/// Play with nothing in the reel but raw footage on the timeline: where in the recording to start, so that
+/// Play shows the recording instead of a black stage. None when the reel has something to play.
+pub fn raw_to_play(t: &Timeline, reel_length: Frames) -> Option<(MediaId, Ticks)> {
+    if reel_length > Frames::ZERO {
+        return None;
+    }
+    t.raw
+        .iter()
+        .find(|r| r.span.to > r.span.from)
+        .map(|r| (r.media, r.span.from))
+}
+
+/// What to say instead of a black picture, when a video cannot be shown yet or at all. `code` is the
+/// browser's `MediaError.code` (1 stopped, 2 the network, 3 could not decode, 4 cannot play this kind of
+/// file), `ready` its `readyState` (below 2: no picture yet). None when it shows.
+pub fn video_trouble(name: &str, code: Option<u16>, ready: u32) -> Option<String> {
+    match code {
+        Some(4) => Some(format!(
+            "{name} cannot be shown here: this window cannot play its kind of video. Cutting and exporting still work."
+        )),
+        Some(3) => Some(format!(
+            "{name} cannot be shown at this spot: the window could not decode the picture."
+        )),
+        Some(2) => Some(format!(
+            "{name} could not be read from the disk. Is the drive still there?"
+        )),
+        Some(_) => Some(format!("{name} stopped loading.")),
+        None if ready < 2 => Some(format!("Opening {name}...")),
+        None => None,
+    }
 }
 
 /// Whether a player must jump to be at `target`. While running it is left alone unless it drifted:
@@ -206,5 +238,37 @@ mod tests {
             assert_eq!(sum, whole);
         }
         let _ = ClipId(0);
+    }
+
+    #[test]
+    fn play_with_an_empty_reel_starts_the_recording() {
+        let mut t = Timeline::new(editor_core::TimelineId(1), "Edit");
+        // Nothing on the reel and no raw footage: nothing to play.
+        assert_eq!(raw_to_play(&t, Frames::ZERO), None);
+        t.raw.push(editor_core::RawPart {
+            media: MediaId(2),
+            span: editor_core::Span {
+                from: Ticks::from_seconds(5.0),
+                to: Ticks::from_seconds(30_000.0),
+            },
+        });
+        assert_eq!(
+            raw_to_play(&t, Frames::ZERO),
+            Some((MediaId(2), Ticks::from_seconds(5.0)))
+        );
+        // A reel with something in it plays the reel.
+        assert_eq!(raw_to_play(&t, Frames(300)), None);
+    }
+
+    #[test]
+    fn a_video_that_cannot_show_says_why() {
+        assert_eq!(video_trouble("a.mp4", None, 4), None);
+        assert_eq!(
+            video_trouble("a.mp4", None, 0).as_deref(),
+            Some("Opening a.mp4...")
+        );
+        assert!(video_trouble("a.mp4", Some(4), 0).unwrap().contains("kind of video"));
+        assert!(video_trouble("a.mp4", Some(3), 1).unwrap().contains("decode"));
+        assert!(video_trouble("a.mp4", Some(2), 0).unwrap().contains("disk"));
     }
 }
