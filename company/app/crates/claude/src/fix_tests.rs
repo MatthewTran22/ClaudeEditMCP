@@ -535,6 +535,13 @@ fn remove_edit_moves_an_older_edit_to_the_bin_and_restore_brings_it_back() {
         .find(|t| t.name == "Leftover")
         .expect("edit")
         .id;
+    // The screen shows the last edit of the list: put "The edit" there, as "Open this one instead" does.
+    let shown = lab.engine.open().desk.now().project.timelines.iter().find(|t| t.name == "The edit").expect("the edit").id;
+    lab.engine
+        .open()
+        .desk
+        .edit("Open", &[editor_core::Command::MoveTimeline { timeline: shown, to: 1 }])
+        .expect("moved");
     // project() names the one edit, and lists the other as older, to be binned.
     let project = run(&lab, "return project()");
     let text = ok(&project);

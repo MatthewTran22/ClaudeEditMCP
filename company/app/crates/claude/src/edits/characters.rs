@@ -38,9 +38,10 @@ fn move_kind_of(s: &str) -> Res<MoveKind> {
         "sweat" => MoveKind::Sweat,
         "tears" => MoveKind::Tears,
         "steam" => MoveKind::Steam,
+        "flinch" => MoveKind::Flinch,
         other => {
             return Err(bad(format!(
-                "move \"{other}\" is not known. Use shake, bob, waddle, bounce, spin, sweat, tears or steam."
+                "move \"{other}\" is not known. Use shake, bob, waddle, bounce, spin, sweat, tears, steam or flinch (flinch needs times)."
             )));
         }
     })
@@ -430,6 +431,20 @@ impl Session {
             .flatten()
         {
             match m {
+                // moves:["flinch"] with at:[times] (and away, strength) on t.animate: one knock for each time.
+                Value::String(s) if s == "flinch" => {
+                    let spec = json!({ "at": o.get("at").cloned().unwrap_or(Value::Null), "away": o.get("away").cloned().unwrap_or(Value::Null) });
+                    let times = spec.get("at").is_some_and(Value::is_array);
+                    if !times {
+                        return Err(bad(
+                            "flinch needs times: t.animate(id, {moves:[\"flinch\"], at:[\"cars\", \"Transformers\"], away:\"left\"}), or moves:[{kind:\"flinch\", at:[...]}].",
+                        ));
+                    }
+                    out.extend(self.flinches(tid, &spec, strength)?);
+                }
+                Value::Object(_) if m.get("kind").or_else(|| m.get("move")).and_then(Value::as_str) == Some("flinch") => {
+                    out.extend(self.flinches(tid, m, strength)?);
+                }
                 Value::String(s) => out.push(Move {
                     speed: 1.0,
                     angle: 0.0,

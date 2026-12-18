@@ -949,24 +949,10 @@ impl Session {
 
     // ---- Opening an edit ----
 
-    /// The project's one edit: with several (an old project), the one that was added to last. The newest
-    /// clip or thing is the sign of that, since ids only grow.
+    /// The project's one edit: with several (an old project), the last in the list, the one the screen
+    /// shows. "Open this one instead" on the screen moves an edit to the end, so it changes this too.
     pub fn the_edit(&self) -> Option<TimelineId> {
-        self.draft
-            .project
-            .timelines
-            .iter()
-            .max_by_key(|t| {
-                let newest = t
-                    .main
-                    .iter()
-                    .map(|c| c.id.0)
-                    .chain(t.items.iter().map(|i| i.id.0))
-                    .max()
-                    .unwrap_or(0);
-                (newest, t.id.0)
-            })
-            .map(|t| t.id)
+        self.draft.project.timelines.last().map(|t| t.id)
     }
 
     /// `timeline()` gives the project's one edit. A name is for making the first one only.

@@ -29,3 +29,8 @@ C3 (`t.chat`, only from the stream's real chat log). Player: moves, drops and th
 - `loud(m, from, to, {most})` (`loud.rs`) reads `Speech::loudness`; `words(.., {each_word:true})`.
 - For core: (1) the creative warning "N splits, characters or chats start within 0 seconds" fires for a split and its own character: skip things inside the split. (2) A bubble's size follows the character's size: let it follow its text, with a cap.
 - Ready for the Animation section (keys over time on cells, divide, place, crops).
+
+## Animation (17 Dec)
+- `edits/animation.rs`: `t.animate(id, {property, keys, over, from, brace, ease})` (properties: divide, cellN.x/y/width/height/round/crop_*, x y size turn opacity, crop_*; N is 0-based like "i40.1"), `t.push(split, {beats})`, `t.animations(id)`, `keys:false` or `t.remove("a5")`, `moves:["flinch"]` with `at:[..]`, `away`. `t.animate` with `property` is an animation, without it moves/face/says. The edit is the LAST in the list (as the screen shows it).
+- `animation_tests.rs` has the founder's scene end to end; `guide("creative")` has the same script.
+- `tests::one_script_cannot_make_thousands_of_edits_or_changes` is close to its 5 s limit on a busy PC (passes alone).

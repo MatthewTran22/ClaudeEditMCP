@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::host::*;
 
+mod animation;
 mod characters;
 mod creative;
 
@@ -200,7 +201,11 @@ impl Session {
             "story" => self.story(tid, arg(0)),
             "character" => self.character_put(tid, arg(0)),
             "prop" => self.prop_put(tid, arg(0)),
+            // t.animate(id, {property, keys}) is an animation over time; t.animate(id, {moves, face, says}) the rest.
+            "animate" if arg(1).get("property").is_some() => self.animate_property(tid, arg(0), arg(1)),
             "animate" => self.animate(tid, arg(0), arg(1)),
+            "push" => self.push(tid, arg(0), arg(1)),
+            "animations" => self.animations_text(tid, arg(0)),
             "move" => self.move_clips(arg(0), arg(1)),
             "trim" => self.trim(arg(0), arg(1)),
             "crop" => self.crop(tid, arg(0), arg(1), arg(2)),
@@ -1449,6 +1454,11 @@ impl Session {
                 Some('c') => clips.push(clip_id(v)?),
                 Some('i') => items.push(item_id(v)?),
                 Some('t') => edits.push(timeline_id(v)?),
+                Some('a') => {
+                    let animation = animation::animation_ref(v)
+                        .ok_or_else(|| bad("an animation id is like a5. t.animations() lists them."))?;
+                    self.apply(Command::RemoveAnimation { animation })?;
+                }
                 _ => {
                     return Err(bad(
                         "t.remove takes ids like c5, i7 or t2. Removed things go to the bin or the undo history; nothing is deleted for good.",
