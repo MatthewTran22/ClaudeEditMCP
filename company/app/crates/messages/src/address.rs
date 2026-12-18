@@ -15,17 +15,14 @@ pub fn original(media: MediaId) -> String {
     format!("/media/{}/original", media.0)
 }
 
-/// Window `number` of a long video: a copy of `WINDOW_SECONDS` plus `WINDOW_OVERLAP` of it that starts at
-/// second `number * WINDOW_SECONDS` of the file, made on the first ask (about half a second). 404 if it cannot
-/// be made: then play the original. A video element that opens the whole of a long file holds about
-/// 190 MB for the browser's index of it; a window holds a few.
-pub fn window(media: MediaId, number: u32) -> String {
-    format!("/media/{}/window/{number}", media.0)
+/// A long video (1 hour or more) as a copy the browser opens cheaply: a fragmented mp4 with one index at
+/// the front, the same pictures at the same seconds. A video element on the original of an 8 h file holds
+/// about 190 MB for the browser's index of it; on this copy 26 MB. While the copy is not made yet this
+/// answers with a redirect to `original`, so it can always be used.
+pub fn play(media: MediaId) -> String {
+    format!("/media/{}/play", media.0)
 }
 
-/// A window starts every this many seconds of the file, and runs `WINDOW_OVERLAP` past the next start.
-pub const WINDOW_SECONDS: i64 = 120;
-pub const WINDOW_OVERLAP: i64 = 30;
 /// Files shorter than this many seconds are played as they are.
 pub const LONG_FILE_SECONDS: f64 = 3600.0;
 

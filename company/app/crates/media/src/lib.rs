@@ -24,7 +24,7 @@ mod sheet;
 mod sounds;
 pub mod tools;
 pub mod words;
-mod windows;
+mod flat;
 mod work;
 
 use std::path::{Path, PathBuf};
@@ -494,6 +494,7 @@ impl MediaRoom {
 
 impl SoundFiles for MediaRoom {
     fn read(&self, media: MediaId, from: Ticks, samples: usize) -> Option<Vec<f32>> {
+        self.warm_full_sound(media);
         self.shared.read_sound(media, from, samples, false)
     }
 }

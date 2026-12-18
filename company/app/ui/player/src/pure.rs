@@ -35,9 +35,9 @@ pub fn still_needed(end: f64, now: f64) -> bool {
 }
 
 
-/// The file to give a player for this moment, and the second in that file. `windows`: the file is long,
-/// so the original is opened through a window of 2 minutes (see `address::window`) and not as a whole.
-pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks, windows: bool) -> (String, f64) {
+/// The file to give a player for this moment, and the second in that file. `copy`: the file is long, so it
+/// is opened as its play copy (see `address::play`), the same file at the same seconds with a small index.
+pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks, copy: bool) -> (String, f64) {
     let seconds = at.seconds().max(0.0);
     if let PlayFrom::Pieces {
         ready,
@@ -51,25 +51,16 @@ pub fn source_of(media: MediaId, plays: &PlayFrom, at: Ticks, windows: bool) -> 
             return (address::piece(media, number), into);
         }
     }
-    if windows {
-        let number = (seconds / address::WINDOW_SECONDS as f64) as u32;
-        let into = seconds - number as f64 * address::WINDOW_SECONDS as f64;
-        return (address::window(media, number), into);
+    if copy {
+        return (address::play(media), seconds);
     }
     (address::original(media), seconds)
 }
 
-/// The second of the file at which the file a player has open begins: a window starts at its number times
-/// `WINDOW_SECONDS`, everything else at 0.
-pub fn start_of(url: &str) -> f64 {
-    url.rsplit_once("/window/")
-        .and_then(|(_, n)| n.split(['?', '/']).next()?.parse::<u32>().ok())
-        .map_or(0.0, |n| n as f64 * address::WINDOW_SECONDS as f64)
-}
-
-/// Whether a file is opened through windows: it is a long video, and its windows did work so far.
-pub fn opens_in_windows(length: Option<Ticks>, has_picture: bool, failed: bool) -> bool {
-    has_picture && !failed && length.is_some_and(|l| l.seconds() >= address::LONG_FILE_SECONDS)
+/// Whether a file is opened as its play copy: it is a long video. (The engine answers with the original
+/// until the copy is made, so this never has to wait.)
+pub fn opens_as_copy(length: Option<Ticks>, has_picture: bool) -> bool {
+    has_picture && length.is_some_and(|l| l.seconds() >= address::LONG_FILE_SECONDS)
 }
 
 /// Play with nothing in the reel but raw footage on the timeline: where in the recording to start, so that
@@ -375,13 +366,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_file_opens_in_a_window_of_two_minutes() {
+    fn a_long_file_opens_as_its_play_copy_at_the_same_second() {
         let m = MediaId(2);
-        let (url, into) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(31_000.5), true);
-        assert_eq!(url, "/media/2/window/258");
-        assert!((into - 40.5).abs() < 1e-6, "{into}");
-        let (url, into) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(119.0), true);
-        assert_eq!((url.as_str(), into), ("/media/2/window/0", 119.0));
+        let (url, at) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(31_000.5), true);
+        assert_eq!((url.as_str(), at), ("/media/2/play", 31_000.5));
         // A piece of the preview copy still wins, and a short file is opened as it is.
         let made = PlayFrom::Pieces {
             ready: vec![2],
@@ -390,19 +378,13 @@ mod tests {
         let (url, _) = source_of(m, &made, Ticks::from_seconds(25.0), true);
         assert_eq!(url, "/media/2/piece/2");
         assert_eq!(source_of(m, &PlayFrom::Original, Ticks::from_seconds(5.0), false).0, "/media/2/original");
-        assert_eq!(start_of("/media/2/window/258"), 30_960.0);
-        assert_eq!(start_of("/media/2/original"), 0.0);
-        assert_eq!(start_of("/media/2/piece/7"), 0.0);
         let hours = Some(Ticks::from_seconds(30_899.0));
-        assert!(opens_in_windows(hours, true, false));
-        assert!(!opens_in_windows(hours, true, true), "after a failed window the original plays");
-        assert!(!opens_in_windows(Some(Ticks::from_seconds(600.0)), true, false));
-        assert!(!opens_in_windows(hours, false, false), "sound has no picture to open");
-        // The window that the page asks for holds the second it asks for, with room to play on.
-        let overlap = address::WINDOW_OVERLAP as f64;
+        assert!(opens_as_copy(hours, true));
+        assert!(!opens_as_copy(Some(Ticks::from_seconds(600.0)), true));
+        assert!(!opens_as_copy(hours, false), "sound has no picture to open");
+        // No file edge anywhere: the file is one file, so there is nothing to swap while it plays.
         for second in [0.0, 119.9, 120.0, 12_345.6, 30_898.0] {
-            let (_, into) = source_of(m, &PlayFrom::Original, Ticks::from_seconds(second), true);
-            assert!(into >= 0.0 && into < address::WINDOW_SECONDS as f64 + overlap);
+            assert_eq!(source_of(m, &PlayFrom::Original, Ticks::from_seconds(second), true).0, "/media/2/play");
         }
     }
 

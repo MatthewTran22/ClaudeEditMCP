@@ -11,6 +11,18 @@
   // ImageBitmap accounting, in case the page ever uses it.
   M.bitmaps = 0; M.bitmapsClosed = 0;
   if (window.createImageBitmap) { const o = window.createImageBitmap; window.createImageBitmap = function (...a) { return o.apply(this, a).then(b => { M.bitmaps++; const c = b.close; b.close = function () { M.bitmapsClosed++; return c.call(this); }; return b; }); }; }
+
+  // ---- Stops: what the player does around a playing video, frame by frame, and what the audio mixer schedules.
+  M.log = []; M.frames = []; M.audio = []; M.rec = false;
+  ['waiting', 'playing', 'seeking', 'seeked', 'emptied', 'loadstart', 'loadeddata', 'canplay', 'stalled', 'ended', 'pause', 'play', 'error'].forEach(ev => document.addEventListener(ev, e => { if (M.rec && e.target.tagName === 'VIDEO') M.log.push([+performance.now().toFixed(1), ev, (e.target.currentSrc || e.target.src || '').split('/').slice(-2).join('/'), +e.target.currentTime.toFixed(3)]); }, true));
+  const tick = () => { if (M.rec) { const t = performance.now(); const vs = []; for (const v of document.querySelectorAll('video')) { if (v.paused || getComputedStyle(v).visibility === 'hidden') continue; vs.push([(v.currentSrc || v.src || '').split('/').slice(-2).join('/'), v.currentTime, v.readyState]); } M.frames.push([t, vs]); } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  const ostart = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (when, ...rest) { M.ctx = this.context; if (M.rec && this.buffer) { let peak = 0; try { const d = this.buffer.getChannelData(0); for (let i = 0; i < d.length; i += 8) { const a = Math.abs(d[i]); if (a > peak) peak = a; } } catch (e) {} M.audio.push([performance.now(), this.context.currentTime, when || 0, this.buffer.duration, +peak.toFixed(4)]); } return ostart.call(this, when, ...rest); };
+  M.mark = (name) => { M.log.push([+performance.now().toFixed(1), 'MARK', name, M.ctx ? M.ctx.currentTime : -1]); };
+  M.sounds = (from) => performance.getEntriesByType('resource').filter(e => e.name.includes('/sound/') && e.startTime >= from).map(e => [Math.round(e.startTime), Math.round(e.responseEnd - e.startTime)]);
+  M.start = () => { M.log = []; M.frames = []; M.audio = []; M.rec = true; };
+  M.stop = () => { M.rec = false; return { log: M.log, frames: M.frames, audio: M.audio }; };
   M.stats = () => {
     const out = { wasmBytes: M.wasm.map(m => m.buffer.byteLength), counts: {}, canvases: [], canvasPx: 0, videos: [], imgs: { alive: 0, loaded: 0, px: 0, big: 0 }, audio: [], bitmaps: [M.bitmaps, M.bitmapsClosed] };
     const seen = new Set();
