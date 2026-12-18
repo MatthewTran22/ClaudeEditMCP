@@ -299,7 +299,7 @@ fn what_cannot_be_made_yet_or_is_wrong_is_refused_in_words() {
     let lab = lab("c1-refused");
     made(&lab, "R");
     for (call, says) in [
-        (r##"right: {character: "Nervy"}"##, "not built yet"),
+        (r##"right: {character: "Nervy"}"##, "There is no character"),
         (r##"right: {chat: ["LMAO"]}"##, "not built yet"),
         (r##"right: {colour: "red"}"##, "is not a colour"),
         (r##"right: {media: "m9"}"##, "there is no file"),

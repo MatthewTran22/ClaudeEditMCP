@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::host::*;
 
+mod characters;
 mod creative;
 
 /// Which of several matches the script means.
@@ -195,6 +196,9 @@ impl Session {
                 &json!({ "scale": 1.25, "alternate": true }),
             ),
             "story" => self.story(tid, arg(0)),
+            "character" => self.character_put(tid, arg(0)),
+            "prop" => self.prop_put(tid, arg(0)),
+            "animate" => self.animate(tid, arg(0), arg(1)),
             "move" => self.move_clips(arg(0), arg(1)),
             "trim" => self.trim(arg(0), arg(1)),
             "crop" => self.crop(tid, arg(0), arg(1)),
@@ -2072,7 +2076,8 @@ impl Session {
                     t.items[p.index].id.0,
                     on_clock(&t, p.from),
                     (p.to - p.from).seconds(t.rate),
-                    describe(&t.items[p.index].what),
+                    characters::describe_character(&self.draft.project.figures, &t.items[p.index].what)
+                        .unwrap_or_else(|| describe(&t.items[p.index].what)),
                     t.items[p.index]
                         .inside
                         .map_or(String::new(), |(s, n)| format!(" inside i{}.{n}", s.0))

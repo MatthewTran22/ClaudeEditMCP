@@ -222,6 +222,9 @@ impl Session {
             "outline" => self.outline(media_id(arg(0))?, arg(1)),
             "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2)),
             "skim" => self.skim(media_id(arg(0))?, arg(1), arg(2)),
+            "character" => self.character_make(arg(0)),
+            "characters" => Ok(self.characters_text()),
+            "remove_character" => self.character_remove(arg(0), arg(1)),
             "remove_edit" => {
                 // The bin, as for the person: it can be brought back with restore("t2").
                 for id in match arg(0) {

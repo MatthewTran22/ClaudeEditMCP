@@ -6,7 +6,7 @@ const EDIT: &str = include_str!("guide_edit.txt");
 const CREATIVE: &str = include_str!("guide_creative.txt");
 /// Said first in guide("creative") until the split, character and chat commands are merged (slices C1 to C3):
 /// remove this line then.
-const NOT_YET: &str = "Not built yet in this version: character(), t.character, t.prop, t.animate and t.chat (a character or chat inside a cell is refused). t.crop and t.split exist. Use only commands that search finds.\n";
+const NOT_YET: &str = "Not built yet in this version: t.chat (a chat in a cell is refused; chat is the stream's real chat only). Crop, split, characters, props and t.animate exist. Use only commands that search finds.\n";
 
 /// `guide("story")` and `guide("edit")`: the know-how of the two jobs, written once, here.
 pub fn guide(topic: &serde_json::Value) -> Result<serde_json::Value, editor_core::Refused> {

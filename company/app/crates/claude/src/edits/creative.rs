@@ -141,7 +141,7 @@ impl Session {
                 "{what}: a cell is an object: {{}} (the video), {{crop:[l,t,r,b]}}, {{media:\"m4\"}} or {{colour:\"#1d1b2e\"}}."
             )));
         }
-        for gone in ["character", "chat"] {
+        for gone in ["chat"] {
             if spec.get(gone).is_some() {
                 return Err(bad(format!(
                     "{what}: {gone} in a cell is not built yet. Make the split with a colour panel now; guide(\"creative\") says what exists."
@@ -251,6 +251,8 @@ impl Session {
             layout.starting_cells(gap)
         };
         let mut cells = Vec::new();
+        // A character that stands in a cell is made after the split: (cell number, what was said).
+        let mut standing: Vec<(usize, Value)> = Vec::new();
         if layout == SplitLayout::Free {
             let list = o.get("cells").and_then(Value::as_array).ok_or_else(|| {
                 bad("layout:\"free\" needs cells: [{box:[l,t,r,b], ...}], each with its own box.")
@@ -258,6 +260,9 @@ impl Session {
             for (n, spec) in list.iter().enumerate() {
                 if spec.get("box").is_none() {
                     return Err(bad(format!("cells[{n}] needs a box:[l,t,r,b].")));
+                }
+                if let Some(c) = spec.get("character") {
+                    standing.push((n, c.clone()));
                 }
                 cells.push(Self::cell_from(
                     &self.draft.project,
@@ -272,12 +277,17 @@ impl Session {
                 match spec {
                     // Not said: the first cell is the video, the others a dark panel.
                     None => cells.push(start.clone()),
-                    Some(spec) => cells.push(Self::cell_from(
-                        &self.draft.project,
-                        spec,
-                        start.box_,
-                        names[n],
-                    )?),
+                    Some(spec) => {
+                        if let Some(c) = spec.get("character") {
+                            standing.push((n, c.clone()));
+                        }
+                        cells.push(Self::cell_from(
+                            &self.draft.project,
+                            spec,
+                            start.box_,
+                            names[n],
+                        )?)
+                    }
                 }
             }
             if face_big && !matches!(cells[0].source, CellSource::Main)
@@ -321,6 +331,24 @@ impl Session {
         let id = self.put_item(tid, LaneKind::Effects, what, spot.anchor(), end)?;
         let ids: Vec<String> = (0..cells.len()).map(|n| format!("i{}.{n}", id.0)).collect();
         let mut out = json!({ "id": format!("i{}", id.0), "cells": ids });
+        // The characters of the cells stand for as long as the split, inside their cell.
+        let mut made = Vec::new();
+        for (n, spec) in standing {
+            let mut c = match &spec {
+                Value::String(who) => json!({ "who": who }),
+                other => other.clone(),
+            };
+            for key in ["at", "until", "for", "near", "which"] {
+                if c.get(key).is_none() && let Some(v) = o.get(key) {
+                    c[key] = v.clone();
+                }
+            }
+            c["in"] = json!(format!("i{}.{n}", id.0));
+            made.push(self.character_put(tid, &c)?["item"].clone());
+        }
+        if !made.is_empty() {
+            out["characters"] = json!(made);
+        }
         let warn = self.creative_warnings(tid, id)?;
         if !warn.is_empty() {
             out["warn"] = json!(warn);
