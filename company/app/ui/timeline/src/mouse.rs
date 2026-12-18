@@ -16,8 +16,9 @@ use crate::draw::Overlay;
 use crate::scene::{Hit, Row, Scene};
 use crate::viewport;
 
-/// Further than this many pixels is a drag, not a click.
-const SLOP: f64 = 4.0;
+use crate::range;
+
+use range::SLOP;
 
 enum Drag {
     /// The playhead follows the mouse.
@@ -47,6 +48,13 @@ enum Drag {
         began: bool,
         others: Vec<Placed>,
         last: Vec<Command>,
+    },
+    /// Highlighting a stretch of time across every lane (see `range`). `anchor` is the place where
+    /// the mouse went down.
+    Range {
+        anchor: f64,
+        x: f64,
+        began: bool,
     },
     /// The overview: the view's middle follows the mouse.
     Overview,
@@ -99,6 +107,21 @@ pub fn down(row: Row, ev: PointerEvent, parts: Parts) {
     let more = ev.shift_key() || ev.ctrl_key();
     let t = e.timeline.get_untracked();
     let drag = match hit {
+        // Empty space (or Alt over a thing): a drag from here highlights a stretch; a click that
+        // does not move is a click (the playhead goes there).
+        hit if range::press_makes_range(&hit, ev.alt_key(), more) => {
+            if matches!(hit, Hit::Empty) {
+                e.choose(Selection::default());
+                e.seek_place(view.place(x));
+            } else {
+                e.selection.set(Selection::default());
+            }
+            Some(Drag::Range {
+                anchor: range_place(&e, view.place(x), &view),
+                x,
+                began: false,
+            })
+        }
         Hit::Clip(id) | Hit::Edge(id, _) if more => {
             e.selection.update(|s| toggle(&mut s.clips, id));
             None
@@ -200,6 +223,18 @@ pub fn down(row: Row, ev: PointerEvent, parts: Parts) {
     DRAG.with(|d| *d.borrow_mut() = drag);
 }
 
+/// A place of the strip as an end of the highlight: whole frames, snapped when Snap is on.
+fn range_place(e: &editor_ui_state::Editor, place: f64, view: &editor_ui_state::View) -> f64 {
+    let layout = e.layout.read_untracked();
+    let marks = range::marks(&layout, e.playhead.get_untracked());
+    range::snap(
+        place.clamp(0.0, layout.length.0 as f64),
+        &marks,
+        view.pixels_per_frame,
+        e.snap.get_untracked(),
+    )
+}
+
 fn toggle(all: &mut Vec<ClipId>, id: ClipId) {
     match all.iter().position(|c| *c == id) {
         Some(i) => {
@@ -228,6 +263,25 @@ pub fn moved(ev: PointerEvent, parts: Parts) {
                 crate::FITTED.with(|f| f.set(false));
             }
             Some(Drag::Overview) => {}
+            Some(Drag::Range {
+                anchor,
+                x: x0,
+                began,
+            }) => {
+                if !*began && !range::is_drag(*x0, x) {
+                    return;
+                }
+                *began = true;
+                let now = range_place(&e, view.place(x), &view);
+                let length = e.layout.read_untracked().length;
+                let stretch = range::ordered(*anchor, now, length);
+                if e.selection.with_untracked(|s| s.stretch != stretch) {
+                    e.selection.set(Selection {
+                        stretch,
+                        ..Selection::default()
+                    });
+                }
+            }
             Some(Drag::Pick {
                 index,
                 anchor,
@@ -379,6 +433,10 @@ pub fn cancel(parts: Parts) -> bool {
             e.finish_drag("", Vec::new());
             true
         }
+        Some(Drag::Range { .. }) => {
+            e.selection.update(|s| s.stretch = None);
+            true
+        }
         Some(_) => true,
         None => false,
     }
@@ -418,8 +476,20 @@ pub fn ruler_down(ev: PointerEvent) {
     };
     let _ = el.set_pointer_capture(ev.pointer_id());
     let e = editor();
-    e.seek_place(e.view.get_untracked().place(x));
-    DRAG.with(|d| *d.borrow_mut() = Some(Drag::Scrub));
+    let view = e.view.get_untracked();
+    e.selection.update(|s| s.stretch = None);
+    e.seek_place(view.place(x));
+    // Shift+drag on the ruler highlights a stretch; a plain click or drag moves the playhead.
+    let drag = if ev.shift_key() {
+        Drag::Range {
+            anchor: range_place(&e, view.place(x), &view),
+            x,
+            began: false,
+        }
+    } else {
+        Drag::Scrub
+    };
+    DRAG.with(|d| *d.borrow_mut() = Some(drag));
 }
 
 // ---- The overview: the whole edit at Fit, and a box around what is in view ----

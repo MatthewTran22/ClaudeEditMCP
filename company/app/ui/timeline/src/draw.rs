@@ -459,10 +459,59 @@ pub fn lane(canvas: &HtmlCanvasElement, lane: LaneKind, f: &Frame) {
     if lane == LaneKind::Main {
         main_extras(&ctx, &colors, f, width, height);
     }
+    highlight(&ctx, &colors, f, width, height, false);
     if let Some(at) = f.overlay.catch {
         ctx.set_fill_style_str(colors.get("--select"));
         ctx.fill_rect(f.view.x_of(at), 0.0, 1.0, height);
     }
+}
+
+/// The highlighted stretch: a band over the whole height of a lane, with a line at each end. The
+/// ruler also writes the times (`label`).
+fn highlight(
+    ctx: &web_sys::CanvasRenderingContext2d,
+    colors: &Palette,
+    f: &Frame,
+    width: f64,
+    height: f64,
+    label: bool,
+) {
+    let Some((from, to)) = f.selection.highlight() else {
+        return;
+    };
+    let (x0, x1) = (f.view.x_of(from.0 as f64), f.view.x_of(to.0 as f64));
+    if x1 < 0.0 || x0 > width {
+        return;
+    }
+    let (a, b) = (x0.max(0.0), x1.min(width));
+    ctx.save();
+    ctx.set_fill_style_str(colors.get("--select"));
+    ctx.set_global_alpha(if label { 0.35 } else { 0.22 });
+    ctx.fill_rect(a, 0.0, b - a, height);
+    ctx.set_global_alpha(1.0);
+    if x0 >= 0.0 {
+        ctx.fill_rect(x0.round(), 0.0, 1.0, height);
+    }
+    if x1 <= width {
+        ctx.fill_rect(x1.round() - 1.0, 0.0, 1.0, height);
+    }
+    if label {
+        let text = crate::range::describe(from, to, f.rate);
+        ctx.set_font(NUM);
+        ctx.set_text_baseline("top");
+        let w = ctx.measure_text(&text).map_or(0.0, |m| m.width());
+        // Inside the band when it fits, else just to the right of it (or left, at the edge).
+        let at = if b - a >= w + 8.0 {
+            a + 4.0
+        } else if b + 4.0 + w <= width {
+            b + 4.0
+        } else {
+            (a - 4.0 - w).max(0.0)
+        };
+        ctx.set_fill_style_str("#ffffff");
+        let _ = ctx.fill_text(&text, at, 3.0);
+    }
+    ctx.restore();
 }
 
 fn strip_height(f: &Frame) -> f64 {
@@ -964,6 +1013,7 @@ pub fn stretches(canvas: &HtmlCanvasElement, f: &Frame) {
             true,
         );
     }
+    highlight(&ctx, &colors, f, width, height, false);
 }
 
 pub fn ruler(canvas: &HtmlCanvasElement, ticks: &[Tick], f: &Frame, playhead: Option<f64>) {
@@ -998,6 +1048,7 @@ pub fn ruler(canvas: &HtmlCanvasElement, ticks: &[Tick], f: &Frame, playhead: Op
         ctx.fill_rect(x - 1.0, 0.0, 1.0, height);
     }
     let _ = (playhead, Frames::ZERO);
+    highlight(&ctx, &colors, f, width, height, true);
 }
 
 /// The whole edit at Fit, whatever the zoom: the reel, then the raw footage dimmed, then where the

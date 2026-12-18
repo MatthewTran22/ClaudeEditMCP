@@ -6,6 +6,7 @@ pub mod drag;
 pub mod draw;
 mod keys;
 mod mouse;
+pub mod range;
 pub mod remove;
 pub mod ruler;
 pub mod scene;

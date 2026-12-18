@@ -88,6 +88,24 @@ impl Edit<'_> {
         Ok(())
     }
 
+    /// Takes one thing off the lane, whoever set it (an undo brings it back). A split lets go of what was inside it.
+    pub(super) fn drop_item(&mut self, id: ItemId) {
+        if let Some(Item {
+            what: What::Split { cells, .. },
+            ..
+        }) = self.t.item(id)
+        {
+            let cells = cells.clone();
+            let freed = super::creative::free_inside_of(self.t, id, &cells);
+            if freed > 0 {
+                self.made.notes.push(format!(
+                    "{freed} things that were inside the split went back to the full frame"
+                ));
+            }
+        }
+        self.t.items.retain(|i| i.id != id);
+    }
+
     pub(super) fn remove_items(&mut self, items: &[ItemId]) -> Outcome {
         for id in items {
             let item = self.t.item(*id).ok_or_else(|| no_item(*id))?;
@@ -97,16 +115,7 @@ impl Edit<'_> {
                     .push(format!("i{}: set by the person", id.0));
                 continue;
             }
-            if let What::Split { cells, .. } = &item.what {
-                let cells = cells.clone();
-                let freed = super::creative::free_inside_of(self.t, *id, &cells);
-                if freed > 0 {
-                    self.made.notes.push(format!(
-                        "{freed} things that were inside the split went back to the full frame"
-                    ));
-                }
-            }
-            self.t.items.retain(|i| i.id != *id);
+            self.drop_item(*id);
         }
         Ok(())
     }

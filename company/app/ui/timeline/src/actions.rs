@@ -52,8 +52,20 @@ pub fn delete(leave_gap: bool) {
     let t = e.timeline.get_untracked();
     let captions = e.captions.get_untracked();
     if let Some(removal) = crate::remove::plan(&s, &t, &captions, leave_gap) {
-        e.edit("Delete", removal.commands);
+        let highlighted = s.highlight();
+        e.edit(
+            if highlighted.is_some() {
+                "Delete highlighted"
+            } else {
+                "Delete"
+            },
+            removal.commands,
+        );
         e.selection.set(Selection::default());
+        // The playhead goes to the join, where the chunk was.
+        if let Some((from, _)) = highlighted {
+            e.seek(from);
+        }
     }
 }
 

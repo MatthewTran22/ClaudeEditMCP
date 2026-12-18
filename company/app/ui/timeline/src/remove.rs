@@ -99,6 +99,17 @@ pub fn clear_lane(t: &Timeline, lane: LaneKind) -> Option<Command> {
 
 /// What deleting the chosen things does, all in one step. None when nothing chosen can go.
 pub fn plan(s: &Selection, t: &Timeline, captions: &[Caption], leave_gap: bool) -> Option<Removal> {
+    // A highlighted stretch is the whole job: every lane loses that time and the gap closes.
+    if let Some((from, to)) = s.highlight() {
+        return Some(Removal {
+            commands: vec![Command::DeleteRange {
+                timeline: t.id,
+                from,
+                to,
+                why: String::new(),
+            }],
+        });
+    }
     let mut commands = Vec::new();
     if !s.clips.is_empty() {
         commands.push(Command::Delete {
@@ -783,6 +794,54 @@ mod tests {
         };
         let removal = plan(&s, w.t(), &[], false).unwrap();
         assert_eq!(removal.commands.len(), 2);
+    }
+
+    // ---- A highlighted stretch ----
+
+    #[test]
+    fn delete_on_a_highlighted_stretch_takes_that_time_out_of_every_lane_in_one_undo_step() {
+        let mut w = world();
+        w.run(&[
+            item(LaneKind::Text, text(), 10, 30),
+            item(LaneKind::Text, text(), 70, 20),
+            item(LaneKind::Effects, What::Flash { strength: 0.5 }, 90, 120),
+        ]);
+        let before = w.project.clone();
+        let words_before = w.captions().iter().map(Caption::text).collect::<Vec<_>>();
+        // Frames 60 to 120 of the 300 in the reel: the second title is wholly inside.
+        let s = Selection {
+            stretch: Some((Frames(60), Frames(120))),
+            clips: vec![w.t().main[0].id],
+            ..Selection::default()
+        };
+        let removal = plan(&s, w.t(), &[], false).unwrap();
+        assert_eq!(removal.commands.len(), 1, "one command, one undo step");
+        assert!(matches!(
+            removal.commands[0],
+            Command::DeleteRange { from: Frames(60), to: Frames(120), .. }
+        ));
+        w.run(&removal.commands);
+        let layout = lay_out(w.t());
+        assert_eq!(layout.main_length, Frames(240));
+        // The title before stays; the one inside is gone; the effect is cut at the edge and moves up.
+        let placed: Vec<(i64, i64)> = layout.items.iter().map(|p| (p.from.0, p.to.0)).collect();
+        assert_eq!(placed, vec![(10, 40), (60, 150)]);
+        assert_ne!(
+            w.captions().iter().map(Caption::text).collect::<Vec<_>>(),
+            words_before
+        );
+        w.undo(&before);
+        assert_eq!(w.t(), before.timeline(T).unwrap().as_ref());
+    }
+
+    #[test]
+    fn a_highlight_with_no_length_deletes_nothing() {
+        let w = world();
+        let s = Selection {
+            stretch: Some((Frames(60), Frames(60))),
+            ..Selection::default()
+        };
+        assert_eq!(plan(&s, w.t(), &[], false), None);
     }
 
     // ---- Raw footage ----

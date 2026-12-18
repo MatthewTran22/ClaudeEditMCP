@@ -126,6 +126,16 @@ pub enum Command {
         leave_gap: bool,
         why: String,
     },
+    /// Take out a stretch of time on EVERY lane and close up the gap, as one edit: footage is cut at the
+    /// edges (the pieces stay, switched off, so they can come back), things only partly inside are
+    /// shortened, things wholly inside go, later things and animation keys move earlier by the length
+    /// of the stretch. Keys inside the stretch go. Files are never touched.
+    DeleteRange {
+        timeline: TimelineId,
+        from: Frames,
+        to: Frames,
+        why: String,
+    },
     BringBack {
         clips: Vec<ClipId>,
     },
