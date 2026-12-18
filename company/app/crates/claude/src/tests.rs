@@ -421,7 +421,7 @@ fn a_person_editing_during_a_script_runs_it_again() {
         .expect("the person edits");
     });
     let step = desk.now().step;
-    let answer = run(&lab, r#"timeline("Never"); return 1"#);
+    let answer = run(&lab, r#"timeline().rename("Never"); return 1"#);
     assert!(
         answer.failed() && answer.text.contains("person_is_editing"),
         "{}",
@@ -1048,7 +1048,7 @@ fn the_five_clip_job_on_the_long_stream_stays_under_40000_tokens() {
     for clip in 0..5 {
         let (a, b) = (clip * 2, clip * 2 + 1);
         script.push_str(&format!(
-            "{{ const t = timeline(\"Clip {clip}\", {{shape: \"tall_fit\"}});\n  t.add(\"{m}\", {{from: \"moment{a} one is here\", to: \"moment{a} three ends it\", pauses: \"gentle\"}});\n  t.add(\"{m}\", {{from: \"moment{b} one is here\", to: \"moment{b} three ends it\"}});\n  t.zoom({{at: \"moment{a} two follows\", amount: 1.4, arrive: 0.3, for: 1.5}});\n  t.sound(\"record_scratch\", {{at: \"moment{b} three\", volume: 70, talk: 40}});\n  t.text(\"Wait for it\", {{at: \"moment{a} one\", for: 2, enter: \"pop\"}});\n  out.push(t.check()); }}\n"
+            "{{ const t = timeline(undefined, {{shape: \"tall_fit\"}});\n  t.add(\"{m}\", {{from: \"moment{a} one is here\", to: \"moment{a} three ends it\", pauses: \"gentle\"}});\n  t.add(\"{m}\", {{from: \"moment{b} one is here\", to: \"moment{b} three ends it\"}});\n  t.zoom({{at: \"moment{a} two follows\", amount: 1.4, arrive: 0.3, for: 1.5}});\n  t.sound(\"record_scratch\", {{at: \"moment{b} three\", volume: 70, talk: 40}});\n  t.text(\"Wait for it\", {{at: \"moment{a} one\", for: 2, enter: \"pop\"}});\n  out.push(t.check()); }}\n"
         ));
     }
     let answer = step(format!(
@@ -1063,13 +1063,9 @@ fn the_five_clip_job_on_the_long_stream_stays_under_40000_tokens() {
     );
     assert!(tokens < 40_000, "{tokens} tokens");
     let t = desk.now().project;
-    assert_eq!(
-        t.timelines
-            .iter()
-            .filter(|t| t.name.starts_with("Clip "))
-            .count(),
-        5
-    );
+    // One edit holds all five clips (a project has one edit).
+    assert_eq!(t.timelines.len(), 1);
+    assert!(t.timelines[0].main.iter().filter(|c| c.is_live()).count() >= 5);
 }
 
 #[test]
@@ -1233,7 +1229,7 @@ fn removing_an_edit_moves_it_to_the_bin_and_it_can_come_back() {
     let lab = lab("bin");
     video(&lab, "Stream.mp4", 600.0, PLANTS);
     let desk = lab.engine.open().desk;
-    assert!(!run(&lab, r#"const t = timeline("Gone"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); timeline("Other"); return t.remove(t.id)"#).failed());
+    assert!(!run(&lab, r#"const t = timeline("Gone"); t.add("m1", {from:"so the alarm goes off", to:"we are fine"}); return t.remove(t.id)"#).failed());
     let project = desk.now().project;
     assert!(project.timelines.iter().all(|t| t.name != "Gone"));
     assert_eq!(project.bin.len(), 1, "in the bin, not destroyed");
@@ -1484,7 +1480,7 @@ fn shortening_pauses_is_the_rule_of_the_window() {
     // A number of seconds is not a strength any more.
     let answer = run(
         &lab,
-        r#"const t = timeline("P2"); return t.add("m1", {from:"one two three", to:"twenty-four", pauses: 1.2})"#,
+        r#"const t = timeline(); return t.add("m1", {from:"one two three", to:"twenty-four", pauses: 1.2})"#,
     );
     assert!(
         answer.failed() && answer.text.contains("gentle"),
@@ -1830,7 +1826,12 @@ fn returned(answer: &door::Answer) -> String {
     answer
         .text
         .lines()
-        .filter(|l| !l.starts_with("The person changed") && !l.starts_with("step s"))
+        .filter(|l| {
+            !l.starts_with("The person changed")
+                && !l.starts_with("step s")
+                && !l.starts_with("The person sees this")
+                && !l.starts_with("The app window is closed")
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

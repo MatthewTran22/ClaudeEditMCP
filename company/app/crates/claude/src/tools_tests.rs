@@ -300,14 +300,14 @@ return "COMMANDS " + JSON.stringify({globals: Object.keys(globalThis), edit: Obj
 #[test]
 fn how_to_open_an_edit_is_in_the_description_project_search_and_the_error() {
     // The description of execute.
-    assert!(crate::help::EXECUTE.contains("const t = timeline(\"t1\")"));
+    assert!(crate::help::EXECUTE.contains("const t = timeline()"));
     // project() shows it after the list of edits.
     let lab = lab("open-an-edit");
     video(&lab, "Stream.mp4", 60.0, &[]);
     run(&lab, r#"timeline("Reel")"#);
     let text = run(&lab, "return project()").text;
-    let edits = text.find("edits:").expect("edits");
-    let open = text.find("const t = timeline(\"t").expect("how to open one");
+    let edits = text.find("the edit (the project has one):").expect("the edit");
+    let open = text.find("const t = timeline()").expect("how to open it");
     assert!(open > edits, "{text}");
     // Search finds it by the words a person would try.
     for query in [
@@ -319,7 +319,7 @@ fn how_to_open_an_edit_is_in_the_description_project_search_and_the_error() {
     ] {
         let found = crate::help::search(query);
         assert!(
-            found.contains("timeline(\"t1\")") || found.contains("timeline(\"Name\")"),
+            found.contains("timeline()"),
             "{query}: {found}"
         );
     }
@@ -327,7 +327,7 @@ fn how_to_open_an_edit_is_in_the_description_project_search_and_the_error() {
     let answer = run(&lab, "const t = edit('t1'); return t.clips()");
     assert!(answer.failed(), "{}", answer.text);
     assert!(
-        answer.text.contains("edit is not defined") && answer.text.contains("timeline(\"t1\")"),
+        answer.text.contains("edit is not defined") && answer.text.contains("timeline()"),
         "{}",
         answer.text
     );

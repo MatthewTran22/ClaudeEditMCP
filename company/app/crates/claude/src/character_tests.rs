@@ -535,7 +535,7 @@ fn a_character_in_use_is_not_removed_unless_its_uses_go_too_and_undo_brings_it_b
 // ---- the founder's scene ----
 
 /// The exact script of the founder's scene, as guide("creative") gives it.
-const SCENE: &str = r##"const t = timeline("xQc Vibe Coding");
+const SCENE: &str = r##"const t = timeline();
 const nervy = character({name:"Nervy", like:"blob", colour:"#f28c28"});
 const s = t.split({at:"why is it deleting everything", until:"it's all gone", layout:"left_right", left:{crop:[0,0,0.27,0.36]}, right:{colour:"#1d1b2e"}, enter:"slide", leave:"slide"});
 t.character({who:"Nervy", at:"why is it deleting everything", until:"it's all gone", in:s.cells[1], face:"scared", moves:["shake","sweat"], faces:[["it's all gone","dead"]], says:{text:"not the database...", at:"deleting everything", for:2.5}, enter:"pop", leave:"pop"});
@@ -610,7 +610,7 @@ fn the_founders_scene_the_streamer_on_the_left_a_stressed_character_shaking_and_
         .expect("the character is drawn");
     assert!(figure.x > 0.5, "on the right: {}", figure.x);
     // The list says it in plain words.
-    let items = run(&lab, r#"return timeline("xQc Vibe Coding").items()"#);
+    let items = run(&lab, r#"return timeline().items()"#);
     let list = ok(&items);
     assert!(
         list.contains("split screen left_right")

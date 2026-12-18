@@ -34,6 +34,16 @@ pub fn state_word(state: SliceState) -> &'static str {
     }
 }
 
+/// A time of the edit as "0:10", or "0:10.5" when it is not a whole second: never rounded down.
+fn look_label(at: Ticks) -> String {
+    let tenths = (at.seconds().fract() * 10.0).round() as u32;
+    if tenths == 0 || tenths >= 10 {
+        clock(at)
+    } else {
+        format!("{}.{tenths}", clock(at))
+    }
+}
+
 /// `s3 "the 80 nuggets order"`
 pub fn named(s: &Slice) -> String {
     format!("s{} \"{}\"", s.id.0, s.name)
@@ -492,7 +502,7 @@ impl Session {
                         clock(at)
                     )));
                 }
-                frames.push((frame.max(Frames::ZERO), clock(at)));
+                frames.push((frame.max(Frames::ZERO), look_label(at)));
             }
             for (frame, _) in &frames {
                 self.post.push(Post::Look {

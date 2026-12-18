@@ -91,7 +91,19 @@ fn motion_of(o: &Value, key: &str, default: SplitMove) -> Res<SplitMove> {
 impl Session {
     /// `t.crop(clips, [l, t, r, b])`: the part of the video that is used. It fills the picture, so the
     /// face cam of a stream can be made big. No box takes the crop away. No clips: all that play.
-    pub(super) fn crop(&mut self, tid: TimelineId, clips: &Value, b: &Value) -> Res<Value> {
+    ///
+    /// `t.crop(null, box, {from, until})` crops only that time of the edit (seconds, or words said on it):
+    /// the clip is split at both points first, and the middle piece is cropped.
+    pub(super) fn crop(
+        &mut self,
+        tid: TimelineId,
+        clips: &Value,
+        b: &Value,
+        range: &Value,
+    ) -> Res<Value> {
+        if range.get("from").is_some() || range.get("until").is_some() {
+            return self.crop_range(tid, b, range);
+        }
         let t = self.timeline(tid)?;
         let mut skipped: Vec<u32> = Vec::new();
         let ids = if clips.is_null() {
@@ -152,6 +164,91 @@ impl Session {
                 box_text(&crop)
             )
         }))
+    }
+
+    /// A crop for a stretch inside a clip: split at its start and its end, crop the piece between.
+    fn crop_range(&mut self, tid: TimelineId, b: &Value, range: &Value) -> Res<Value> {
+        let (Some(from), Some(until)) = (range.get("from"), range.get("until")) else {
+            return Err(bad("t.crop(undefined, box, {from, until}): give both, as seconds on the edit or words said on it."));
+        };
+        let crop = if b.is_null() {
+            Crop::default()
+        } else {
+            crop_of(box_of(b, "t.crop")?)
+        };
+        let first = self.when(tid, from, &Pick::default(), None)?;
+        let last = self.when(tid, until, &Pick::default(), Some(first.frame + Frames(1)))?;
+        if first.clip != last.clip {
+            return Err(bad(
+                "from and until are in different clips. Crop each clip with t.crop(\"c12\", box) (t.clips() lists them), or give a range inside one clip.",
+            ));
+        }
+        let from_at = first.at;
+        let to_at = if matches!(until, Value::String(s) if !looks_like_time(s)) {
+            last.end
+        } else {
+            last.at
+        };
+        if to_at <= from_at {
+            return Err(bad("until is not after from."));
+        }
+        let t = self.timeline(tid)?;
+        let whole = t
+            .clip(first.clip)
+            .cloned()
+            .ok_or_else(|| refused("no_such_clip", "The clip is gone."))?;
+        let near = Ticks::from_seconds(0.05);
+        let mut mid = whole.id;
+        if from_at > whole.start + near {
+            self.apply(Command::Split {
+                clip: whole.id,
+                at: from_at,
+            })?;
+        }
+        // The piece that starts at from, and then the one that ends at until.
+        let find = |s: &Self, at: Ticks| -> Option<ClipId> {
+            let t = s.draft.project.timeline(tid)?;
+            t.main
+                .iter()
+                .find(|c| {
+                    c.is_live()
+                        && c.media() == whole.media()
+                        && c.start <= at + near
+                        && c.start + near >= at
+                })
+                .map(|c| c.id)
+        };
+        if from_at > whole.start + near {
+            mid = find(self, from_at)
+                .ok_or_else(|| refused("not_made", "The clip was not split."))?;
+        }
+        let piece = self
+            .timeline(tid)?
+            .clip(mid)
+            .cloned()
+            .ok_or_else(|| refused("no_such_clip", "The clip is gone."))?;
+        if to_at + near < piece.end(t.rate) {
+            self.apply(Command::Split {
+                clip: mid,
+                at: to_at,
+            })?;
+            mid = find(self, from_at.max(piece.start))
+                .ok_or_else(|| refused("not_made", "The clip was not split."))?;
+        }
+        self.apply(Command::ChangeClips {
+            clips: vec![mid],
+            to: ClipChange {
+                crop: Some(crop),
+                ..ClipChange::default()
+            },
+        })?;
+        Ok(json!(format!(
+            "c{} (from {} to {} of the footage) cropped to {}: the clip was split at those points first, so only that stretch is cropped.",
+            mid.0,
+            clock(from_at),
+            clock(to_at),
+            box_text(&crop)
+        )))
     }
 
     /// One cell from what a script says: `{}` the main video whole, `{crop}`, `{media|file, from, crop}`,

@@ -447,6 +447,12 @@ fn admit_and_run(
                         done.step,
                         report.commands.len()
                     ));
+                    // There is one edit, and the app shows it.
+                    text.push_str(if claude.engine.is_seen() {
+                        "\nThe person sees this in the app now: it shows the project's one edit. If they do not like it, undo takes the step back."
+                    } else {
+                        "\nThe app window is closed: the person sees this when they open it. It shows the project's one edit; undo takes the step back."
+                    });
                     *seen = done.step;
                 }
                 Err(problem) if problem.code == "moved_on" => {

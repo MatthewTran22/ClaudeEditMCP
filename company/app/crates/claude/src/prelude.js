@@ -23,7 +23,7 @@
   const methods = ["add", "cut", "bring_back", "remove", "move", "trim", "split", "freeze", "speed", "volume", "sound_early", "fade", "reframe", "shorten_pauses",
     "zoom", "flash", "shake", "black", "grey", "cover", "text", "sound", "music", "place", "captions", "settings", "hide_words",
     "check", "export", "clips", "items", "rename",
-    "hide_jumps", "story", "crop", "character", "prop", "animate",
+    "hide_jumps", "story", "crop", "character", "prop", "animate", "push", "animations",
     "stretch", "done", "slices", "keep", "drop", "good", "open_again", "order", "show", "look"];
   const timeline = (name, opts) => {
     const made = run("timeline", name, opts ?? {});
@@ -51,7 +51,8 @@
     project: () => run("project"),
     guide: (topic) => run("guide", topic),
     outline: (m, o) => run("outline", id(m), o ?? {}),
-    words: (m, a, b) => run("words", id(m), a, b),
+    words: (m, a, b, o) => run("words", id(m), a, b, o ?? {}),
+    loud: (m, a, b, o) => run("loud", id(m), a, b, o ?? {}),
     skim: (m, a, b) => run("skim", id(m), a, b),
     character: (o) => run("character", o),
     characters: () => run("characters"),
