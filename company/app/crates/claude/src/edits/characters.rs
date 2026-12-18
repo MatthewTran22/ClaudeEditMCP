@@ -432,6 +432,7 @@ impl Session {
             match m {
                 Value::String(s) => out.push(Move {
                     speed: 1.0,
+                    angle: 0.0,
                     kind: move_kind_of(s)?,
                     from: start,
                     until: None,
@@ -457,6 +458,7 @@ impl Session {
                         kind,
                         from,
                         until,
+                        angle: 0.0,
                         strength: seconds(m, "strength")
                             .map_or(strength, |s| s.clamp(0.0, 3.0) as f32),
                     });
@@ -628,6 +630,7 @@ impl Session {
         if o.get("walk").is_some() && !moves.iter().any(|m| m.kind == MoveKind::Waddle) {
             moves.push(Move {
                     speed: 1.0,
+                    angle: 0.0,
                 kind: MoveKind::Waddle,
                 from: start,
                 until: None,
@@ -813,6 +816,7 @@ impl Session {
                     if walks && !moves.iter().any(|m| m.kind == MoveKind::Waddle) {
                         moves.push(Move {
                     speed: 1.0,
+                    angle: 0.0,
                             kind: MoveKind::Waddle,
                             from: start,
                             until: None,
@@ -888,6 +892,8 @@ fn move_name(k: MoveKind) -> &'static str {
         MoveKind::Sweat => "sweat",
         MoveKind::Tears => "tears",
         MoveKind::Steam => "steam",
+        MoveKind::Flinch => "flinch",
+        MoveKind::Brace => "brace",
     }
 }
 

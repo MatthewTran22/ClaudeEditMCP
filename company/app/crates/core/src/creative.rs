@@ -374,6 +374,13 @@ pub enum MoveKind {
     Tears,
     /// Puffs from the head: angry.
     Steam,
+    /// A quick recoil away from a side (`Move::angle`), settling back; `from` is when, `until` (or 12
+    /// frames later) the end. One move for each time it happens.
+    Flinch,
+    /// Pushed against by something that gives way: strains (squeezes a little toward the side away
+    /// from the push) over the first 70% of `from` to `until`, then springs back with a small recoil.
+    /// Made by `Animation::braces`; `angle` is the way it is pushed.
+    Brace,
 }
 
 /// A move runs from `from` until `until`, or to the end of the thing it is on. Anchors, so a move
@@ -388,6 +395,9 @@ pub struct Move {
     /// 1 is the normal speed (see `pose.rs` for each move's period). 0.25 to 4.
     #[serde(default = "one")]
     pub speed: f32,
+    /// For a flinch: the way the thing is knocked, in degrees: 0 right, 90 down, 180 left, 270 up.
+    #[serde(default)]
+    pub angle: f32,
 }
 
 fn one() -> f32 {

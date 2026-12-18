@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::animation::*;
 use crate::creative::*;
 use crate::library::Span;
 use crate::project::*;
@@ -240,6 +241,36 @@ pub enum Command {
     RemoveFigure {
         figure: FigureId,
         with_uses: bool,
+    },
+
+    // ---- Animation: numbers that change over time. See animation.rs. ----
+    /// Starts animating one number of a clip or a thing. A target that has this property animated
+    /// already gets these keys instead (and these braces).
+    AddAnimation {
+        timeline: TimelineId,
+        target: Target,
+        property: Property,
+        keys: Vec<Keyframe>,
+        #[serde(default)]
+        braces: Vec<Brace>,
+    },
+    /// All the keys of an animation, in any order. None left removes the animation.
+    SetKeyframes {
+        animation: AnimationId,
+        keys: Vec<Keyframe>,
+    },
+    /// Takes out keys by their place in the list. None left removes the animation.
+    RemoveKeyframes {
+        animation: AnimationId,
+        which: Vec<usize>,
+    },
+    /// The things that strain and spring with each push.
+    SetBraces {
+        animation: AnimationId,
+        braces: Vec<Brace>,
+    },
+    RemoveAnimation {
+        animation: AnimationId,
     },
 
     /// Clips go in on Main at `at`; everything else keeps its distance to the first thing copied.

@@ -2,6 +2,7 @@
 //! project's characters; the story; and what happens to things inside a split that goes.
 
 use super::*;
+use crate::animation::*;
 use crate::creative::*;
 use crate::time::Frames;
 
@@ -524,4 +525,170 @@ pub(super) fn remove_figure(
         },
         ..Made::default()
     })
+}
+
+// ---- Animations ----
+
+impl Edit<'_> {
+    fn check_animation(
+        &self,
+        target: Target,
+        property: Property,
+        keys: &[Keyframe],
+        braces: &[Brace],
+    ) -> Outcome {
+        if !crate::animation::fits(self.t, target, property) {
+            return Err(refused(
+                "cannot_animate",
+                format!("{} cannot be animated there.", property.name()),
+            ));
+        }
+        if keys.is_empty() || keys.len() > 64 {
+            return Err(refused("bad_keys", "An animation has 1 to 64 keys."));
+        }
+        if keys.iter().any(|k| !k.value.is_finite()) {
+            return Err(refused("bad_keys", "A key's value is not a number."));
+        }
+        self.check_anchors(keys.iter().map(|k| &k.at))?;
+        if braces.len() > 8 {
+            return Err(refused(
+                "bad_braces",
+                "At most 8 things strain with one push.",
+            ));
+        }
+        for b in braces {
+            if self.t.item(b.item).is_none() {
+                return Err(no_item(b.item));
+            }
+            if !b.strength.is_finite() || !(0.0..=3.0).contains(&b.strength) || !b.angle.is_finite()
+            {
+                return Err(refused(
+                    "bad_braces",
+                    "A brace's strength is 0 to 3 and its angle a number.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn animation_index(&self, id: AnimationId) -> Result<usize, Refused> {
+        self.t
+            .animations
+            .iter()
+            .position(|a| a.id == id)
+            .ok_or_else(|| {
+                refused(
+                    "no_such_animation",
+                    format!("There is no animation a{}.", id.0),
+                )
+            })
+    }
+
+    pub(super) fn add_animation(
+        &mut self,
+        target: Target,
+        property: Property,
+        keys: &[Keyframe],
+        braces: &[Brace],
+    ) -> Outcome {
+        self.check_animation(target, property, keys, braces)?;
+        let old = self
+            .t
+            .animations
+            .iter()
+            .position(|a| a.target == target && a.property == property);
+        let id = match old {
+            Some(i) => self.t.animations[i].id,
+            None => AnimationId(new_id(self.next_id)),
+        };
+        let animation = Animation {
+            id,
+            target,
+            property,
+            keys: keys.to_vec(),
+            braces: braces.to_vec(),
+        };
+        match old {
+            Some(i) => self.t.animations[i] = animation,
+            None => self.t.animations.push(animation),
+        }
+        self.made.animations.push(id);
+        Ok(())
+    }
+
+    pub(super) fn set_keyframes(&mut self, id: AnimationId, keys: &[Keyframe]) -> Outcome {
+        let i = self.animation_index(id)?;
+        if keys.is_empty() {
+            self.t.animations.remove(i);
+            return Ok(());
+        }
+        let (target, property, braces) = {
+            let a = &self.t.animations[i];
+            (a.target, a.property, a.braces.clone())
+        };
+        self.check_animation(target, property, keys, &braces)?;
+        self.t.animations[i].keys = keys.to_vec();
+        Ok(())
+    }
+
+    pub(super) fn remove_keyframes(&mut self, id: AnimationId, which: &[usize]) -> Outcome {
+        let i = self.animation_index(id)?;
+        let keys = &mut self.t.animations[i].keys;
+        if which.iter().any(|w| *w >= keys.len()) {
+            return Err(refused("no_such_key", "There is no key at that place."));
+        }
+        let mut place = 0;
+        keys.retain(|_| {
+            place += 1;
+            !which.contains(&(place - 1))
+        });
+        if keys.is_empty() {
+            self.t.animations.remove(i);
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_braces(&mut self, id: AnimationId, braces: &[Brace]) -> Outcome {
+        let i = self.animation_index(id)?;
+        let (target, property, keys) = {
+            let a = &self.t.animations[i];
+            (a.target, a.property, a.keys.clone())
+        };
+        self.check_animation(target, property, &keys, braces)?;
+        self.t.animations[i].braces = braces.to_vec();
+        Ok(())
+    }
+
+    pub(super) fn remove_animation(&mut self, id: AnimationId) -> Outcome {
+        let i = self.animation_index(id)?;
+        self.t.animations.remove(i);
+        Ok(())
+    }
+
+    pub(super) fn settle_animations(&mut self) {
+        let gone = settle_animations_of(self.t);
+        if gone > 0 {
+            self.made
+                .notes
+                .push(format!("{gone} animations went with the thing they moved"));
+        }
+    }
+}
+
+/// Animations of what is gone, or of a number the thing no longer has, are taken away with it; so are
+/// braces for things that are gone. Gives how many animations went.
+pub(super) fn settle_animations_of(t: &mut Timeline) -> usize {
+    let before = t.animations.len();
+    let keep: Vec<bool> = t
+        .animations
+        .iter()
+        .map(|a| crate::animation::fits(t, a.target, a.property))
+        .collect();
+    let mut keep = keep.into_iter();
+    t.animations.retain(|_| keep.next().unwrap_or(true));
+    let items: std::collections::HashSet<ItemId> = t.items.iter().map(|i| i.id).collect();
+    for a in &mut t.animations {
+        a.braces.retain(|b| items.contains(&b.item));
+    }
+    before - t.animations.len()
 }

@@ -4,12 +4,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::animation::{Animated, brace_moves};
 use crate::captions::Caption;
 use crate::chat;
 use crate::creative::*;
 use crate::layout::{Layout, PlacedItem};
 use crate::library::Library;
-use crate::pose::{TimedMove, pose_at};
+use crate::pose::{FLINCH_FRAMES, TimedMove, pose_at};
 use crate::project::*;
 use crate::split;
 use crate::time::{Frames, Rate, Ticks};
@@ -170,24 +171,28 @@ pub fn layers_at_in(
     let on = |p: &&PlacedItem| p.from <= frame && frame < p.to && showing(t.items[p.index].lane);
     let mut items: Vec<&PlacedItem> = layout.items.iter().filter(on).collect();
     items.sort_by_key(|p| (p.row, p.from));
+    // What animation changes at this frame: copies of the few things it touches.
+    let anim = Animated::at(t, layout, frame);
+    let item_of = |p: &PlacedItem| -> &Item { anim.items.get(&p.id).unwrap_or(&t.items[p.index]) };
 
     // The split on screen, if any: the one on the highest row. It takes the main picture's place.
     let split = items
         .iter()
         .rev()
-        .find_map(|p| split::state(&t.items[p.index], p, frame).map(|st| (*p, st)));
+        .find_map(|p| split::state(item_of(p), p, frame).map(|st| (*p, st)));
     let main_shows = showing(LaneKind::Main);
     if main_shows && split.is_none_or(|(_, st)| st.keeps_full_main()) {
-        main_picture(project, t, layout, frame, &mut layers);
+        main_picture(project, t, layout, frame, &anim, &mut layers);
     }
     let mut cells: Option<(ItemId, Vec<Rect>, f32)> = None;
     if let Some((placed, st)) = split {
-        let item = &t.items[placed.index];
+        let item = item_of(placed);
         split::cells_at(
             project,
             t,
             layout,
             frame,
+            &anim,
             item,
             placed,
             &st,
@@ -205,11 +210,11 @@ pub fn layers_at_in(
         .iter()
         .filter(|p| t.items[p.index].lane == LaneKind::Effects)
     {
-        effect(&t.items[placed.index], placed, frame, t.rate, &mut layers);
+        effect(item_of(placed), placed, frame, t.rate, &mut layers);
     }
     for lane in [LaneKind::Overlay, LaneKind::Text] {
         for placed in items.iter().filter(|p| t.items[p.index].lane == lane) {
-            let item = &t.items[placed.index];
+            let item = item_of(placed);
             // Counted inside the cell and cut by it. A split that is not showing shows nothing.
             let mut cell = None;
             if let Some((split, n)) = item.inside {
@@ -218,7 +223,8 @@ pub fn layers_at_in(
                     .filter(|(id, _, _)| *id == split)
                     .and_then(|(_, boxes, _)| boxes.get(usize::from(n)))
                     .copied();
-                if cell.is_none() {
+                // A cell with no room (pushed out) shows nothing of what is in it.
+                if cell.is_none_or(|c| c.width <= 1e-4 || c.height <= 1e-4) {
                     continue;
                 }
             }
@@ -316,12 +322,13 @@ fn main_picture(
     t: &Timeline,
     layout: &Layout,
     frame: Frames,
+    anim: &Animated,
     layers: &mut Vec<Layer>,
 ) {
     let Some(placed) = layout.clip_at(frame) else {
         return;
     };
-    let clip = &t.main[placed.index];
+    let clip = anim.clips.get(&placed.id).unwrap_or(&t.main[placed.index]);
     let at = clip.footage_at(frame - placed.from, t.rate);
     let Some(media) = clip.media().and_then(|id| project.media(id)) else {
         return;
@@ -539,7 +546,8 @@ fn thing_on_top(
             let paint = paint_for_media(&file.kind, *media, at, 100);
             // The box has the shape of the shown part, so a crop never stretches the picture.
             let tall = place.width * ratio / crop.aspect(width, height);
-            let timed = timed_moves(moves, t, layout, placed);
+            let mut timed = timed_moves(moves, t, layout, placed);
+            timed.extend(brace_moves(t, layout, item.id, placed.from));
             if !timed.is_empty() || face.is_some() {
                 let (shown, drawn) = match face {
                     Some((f, e)) => (*e, Some(f.clone())),
@@ -615,7 +623,8 @@ fn thing_on_top(
                 .max_by_key(|(f, _)| *f)
                 .map_or(*face, |(_, e)| e);
             let figure_art = project.figures.iter().find(|f| f.id == *figure);
-            let timed = timed_moves(moves, t, layout, placed);
+            let mut timed = timed_moves(moves, t, layout, placed);
+            timed.extend(brace_moves(t, layout, item.id, placed.from));
             let m = pose_at(shown, *flip, figure_art, &timed, since.0, fps, item.id.0);
             shift = m.shift;
             let pose = m.pose;
@@ -643,7 +652,8 @@ fn thing_on_top(
             enter,
             leave,
         } => {
-            let timed = timed_moves(moves, t, layout, placed);
+            let mut timed = timed_moves(moves, t, layout, placed);
+            timed.extend(brace_moves(t, layout, item.id, placed.from));
             let m = pose_at(
                 Expression::Calm,
                 false,
@@ -850,17 +860,25 @@ fn timed_moves(
         .iter()
         .map(|m| {
             let frame = |a: &Anchor| layout.frame_of_anchor(t, a).map(|f| (f - placed.from).0);
+            let from = frame(&m.from).unwrap_or(0).max(0);
+            // A flinch is over in a moment unless it is given an end.
+            let default_end = if m.kind == MoveKind::Flinch {
+                from + FLINCH_FRAMES
+            } else {
+                length
+            };
             TimedMove {
                 kind: m.kind,
-                from: frame(&m.from).unwrap_or(0).max(0),
+                from,
                 until: m
                     .until
                     .as_ref()
                     .and_then(frame)
-                    .unwrap_or(length)
+                    .unwrap_or(default_end)
                     .min(length),
                 strength: m.strength,
                 speed: m.speed.clamp(0.25, 4.0),
+                angle: m.angle,
             }
         })
         .collect()

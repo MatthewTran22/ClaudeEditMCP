@@ -435,6 +435,7 @@ fn make_the_sameness_project() {
         until: None,
         strength: 1.0,
         speed: 1.0,
+        angle: 0.0,
     };
     r.put(LaneKind::Overlay, 10.5, 1.0, character(0.75, 0.62, 0.3, Expression::Happy, vec![], vec![], None), None);
     r.put(

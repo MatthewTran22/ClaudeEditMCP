@@ -3,6 +3,7 @@
 //! Nothing here touches a disk, a thread or a screen, so the engine and the page both use it,
 //! and everything can be tested in a moment.
 
+pub mod animation;
 pub mod apply;
 pub mod captions;
 pub mod chat;
@@ -24,6 +25,7 @@ pub mod strip;
 pub mod time;
 pub mod words;
 
+pub use animation::*;
 pub use apply::{Made, apply};
 pub use change::{Author, Change, Step};
 pub use command::*;
