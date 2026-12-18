@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::creative::*;
 use crate::library::Span;
 use crate::project::*;
 use crate::time::{Frames, Ticks};
@@ -221,6 +222,26 @@ pub enum Command {
         items: Vec<ItemId>,
     },
 
+    // ---- Creative: the story and the project's characters. See CREATIVE.md. ----
+    /// Writes the plan of the video, or with None takes it away. One undo step.
+    SetStory {
+        timeline: TimelineId,
+        story: Option<Story>,
+    },
+    /// The id in `figure` is ignored; a new one is given (`f1`, `f2`...).
+    AddFigure {
+        figure: Figure,
+    },
+    /// Changes the character everywhere it is used.
+    ChangeFigure {
+        figure: Figure,
+    },
+    /// Refused while it is used, unless the things that use it may go too.
+    RemoveFigure {
+        figure: FigureId,
+        with_uses: bool,
+    },
+
     /// Clips go in on Main at `at`; everything else keeps its distance to the first thing copied.
     Paste {
         timeline: TimelineId,
@@ -257,6 +278,9 @@ pub struct ClipChange {
     pub sound_early: Option<Frames>,
     pub framing: Option<Framing>,
     pub fit: Option<Fit>,
+    /// The part of the video used. `Some(Crop::default())` takes the crop away. Refused when a side
+    /// is below 0, or less than `Crop::LEAST` of the picture is left.
+    pub crop: Option<Crop>,
 }
 
 /// The reason written on clips that dropping a slice switched off. Keeping the slice again brings back

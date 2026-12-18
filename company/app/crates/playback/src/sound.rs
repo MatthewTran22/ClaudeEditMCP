@@ -805,6 +805,7 @@ mod tests {
                 under_talk_percent: 100,
             },
             by_hand: Vec::new(),
+            inside: None,
         }
     }
 

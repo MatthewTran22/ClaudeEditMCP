@@ -23,15 +23,16 @@ fn whole(kind: &MediaKind) -> Span {
 /// The lane a kind of thing lives on.
 pub fn lane_of(what: &What) -> LaneKind {
     match what {
-        What::Picture { .. } => LaneKind::Overlay,
-        What::Text { .. } => LaneKind::Text,
+        What::Picture { .. } | What::Character { .. } | What::Prop { .. } => LaneKind::Overlay,
+        What::Text { .. } | What::Chat { .. } => LaneKind::Text,
         What::Sound { .. } => LaneKind::SoundEffects,
         What::Zoom { .. }
         | What::Flash { .. }
         | What::Shake { .. }
         | What::Black { .. }
         | What::Grey
-        | What::Cover { .. } => LaneKind::Effects,
+        | What::Cover { .. }
+        | What::Split { .. } => LaneKind::Effects,
     }
 }
 
@@ -48,6 +49,7 @@ pub fn add_item(t: &Timeline, what: What, length: Frames, at: Frames) -> Command
             end: End::After(length),
             what,
             by_hand: Vec::new(),
+            inside: None,
         },
     }
 }
@@ -118,6 +120,7 @@ pub fn add_media(t: &Timeline, media: &Media, at: Frames) -> Option<Vec<Command>
                     end: End::After(length),
                     what,
                     by_hand: Vec::new(),
+                    inside: None,
                 },
             }]);
         }
@@ -134,6 +137,9 @@ pub fn add_media(t: &Timeline, media: &Media, at: Frames) -> Option<Vec<Command>
                 volume: 100,
                 enter: Motion::default(),
                 leave: Motion::default(),
+                moves: Vec::new(),
+                path: Vec::new(),
+                face: None,
             }
         }
         MediaKind::Video { .. } => return None,
@@ -350,7 +356,13 @@ pub fn effect_name(what: &What) -> String {
         What::Black { .. } => EffectSample::Black.name().into(),
         What::Grey => EffectSample::BlackAndWhite.name().into(),
         What::Cover { .. } => EffectSample::BlurBox.name().into(),
-        What::Picture { .. } | What::Text { .. } | What::Sound { .. } => String::new(),
+        What::Picture { .. }
+        | What::Text { .. }
+        | What::Sound { .. }
+        | What::Split { .. }
+        | What::Character { .. }
+        | What::Prop { .. }
+        | What::Chat { .. } => String::new(),
     }
 }
 

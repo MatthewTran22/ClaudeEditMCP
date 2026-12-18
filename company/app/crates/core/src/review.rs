@@ -275,6 +275,24 @@ fn rows_for(cx: &mut Context, id: RowId, change: &Change) -> Vec<ReviewRow> {
                 vec![row]
             }
         }
+        Change::Figures { before, after } => {
+            let Some(first) = project.timelines.first() else {
+                return Vec::new();
+            };
+            let named = |list: &[crate::creative::Figure], not_in: &[crate::creative::Figure]| {
+                list.iter()
+                    .find(|f| !not_in.iter().any(|g| g.id == f.id))
+                    .map(|f| f.name.clone())
+            };
+            let title = match (named(after, before), named(before, after)) {
+                (Some(name), _) => format!("Made the character {name}"),
+                (None, Some(name)) => format!("Removed the character {name}"),
+                _ => "Changed a character".to_string(),
+            };
+            let mut row = blank(id, first.id, RowKind::Changed, title);
+            row.undone = project.figures != *after;
+            vec![row]
+        }
         Change::ProjectName { after, .. } => {
             // A name belongs to the project: the first edit carries the row.
             let Some(first) = project.timelines.first() else {
@@ -676,6 +694,18 @@ pub fn name_of(project: &Project, what: &What) -> String {
         What::Black { .. } => "black".into(),
         What::Grey => "black and white".into(),
         What::Cover { .. } => "blurred box".into(),
+        What::Split { cells, .. } => format!("split screen of {}", cells.len()),
+        What::Character { figure, .. } => project
+            .figures
+            .iter()
+            .find(|f| f.id == *figure)
+            .map_or("a character".into(), |f| format!("character {}", f.name)),
+        What::Prop { kind, .. } => format!("{kind:?} drawing").to_lowercase(),
+        What::Chat { lines, log, .. } => match (lines.len(), log) {
+            (0, _) => "chat".into(),
+            (n, None) => format!("chat of {n} lines"),
+            (n, Some(_)) => format!("chat of {n} lines and the recording's chat"),
+        },
     }
 }
 

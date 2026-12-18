@@ -107,6 +107,7 @@ pub fn make(folder: &Path, video: Media) -> Result<Made, Refused> {
                 end: End::After(Frames(60)),
                 what,
                 by_hand: Vec::new(),
+                inside: None,
             };
             timeline.items.push(item);
         }
@@ -120,6 +121,7 @@ pub fn make(folder: &Path, video: Media) -> Result<Made, Refused> {
         timelines: vec![Arc::new(timeline.clone())],
         bin: Vec::new(),
         next_id: next,
+        figures: Vec::new(),
     };
     // Words, spread over the whole file.
     let say = [
