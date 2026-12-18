@@ -5,12 +5,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::captions::Caption;
+use crate::chat;
 use crate::creative::*;
 use crate::layout::{Layout, PlacedItem};
-use crate::pose::{TimedMove, pose_at};
 use crate::library::Library;
+use crate::pose::{TimedMove, pose_at};
 use crate::project::*;
-use crate::chat;
 use crate::split;
 use crate::time::{Frames, Rate, Ticks};
 
@@ -184,7 +184,15 @@ pub fn layers_at_in(
     if let Some((placed, st)) = split {
         let item = &t.items[placed.index];
         split::cells_at(
-            project, t, layout, frame, item, placed, &st, main_shows, &mut layers,
+            project,
+            t,
+            layout,
+            frame,
+            item,
+            placed,
+            &st,
+            main_shows,
+            &mut layers,
         );
         let round = match &item.what {
             What::Split { cells, .. } => cells.first().map_or(0.0, |c| c.round),
@@ -202,16 +210,30 @@ pub fn layers_at_in(
     for lane in [LaneKind::Overlay, LaneKind::Text] {
         for placed in items.iter().filter(|p| t.items[p.index].lane == lane) {
             let item = &t.items[placed.index];
-            let mut made = thing_on_top(project, library, t, layout, item, placed, frame);
+            // Counted inside the cell and cut by it. A split that is not showing shows nothing.
+            let mut cell = None;
             if let Some((split, n)) = item.inside {
-                // Counted inside the cell and cut by it. A split that is not showing shows nothing.
-                let cell = cells
+                cell = cells
                     .as_ref()
                     .filter(|(id, _, _)| *id == split)
-                    .and_then(|(_, boxes, _)| boxes.get(usize::from(n)));
-                let Some(cell) = cell else { continue };
+                    .and_then(|(_, boxes, _)| boxes.get(usize::from(n)))
+                    .copied();
+                if cell.is_none() {
+                    continue;
+                }
+            }
+            let mut made = thing_on_top(project, library, t, layout, item, placed, frame, cell);
+            if let Some(cell) = &cell {
                 let round = cells.as_ref().map_or(0.0, |c| c.2);
-                made.iter_mut().for_each(|l| into_cell(l, cell, round));
+                for l in &mut made {
+                    // A bubble was made inside the cell already, from the character's place there.
+                    if matches!(l.key, LayerKey::Bubble(_) | LayerKey::BubbleText(_)) {
+                        l.window = Some(*cell);
+                        l.round = round;
+                    } else {
+                        into_cell(l, cell, round);
+                    }
+                }
             }
             layers.extend(made);
         }
@@ -475,6 +497,7 @@ pub(crate) fn eased(p: f32, ease: Ease) -> f32 {
 
 // ---- Pictures and words on top ----
 
+#[allow(clippy::too_many_arguments)]
 fn thing_on_top(
     project: &Project,
     library: Option<&Library>,
@@ -483,6 +506,7 @@ fn thing_on_top(
     item: &Item,
     placed: &PlacedItem,
     frame: Frames,
+    cell: Option<Rect>,
 ) -> Vec<Layer> {
     let since = frame - placed.from;
     let key = LayerKey::Item(item.id);
@@ -598,10 +622,13 @@ fn thing_on_top(
             (
                 Layer {
                     height: place.width * ratio,
-                    ..layer(key, Paint::Figure {
-                        figure: *figure,
-                        pose,
-                    })
+                    ..layer(
+                        key,
+                        Paint::Figure {
+                            figure: *figure,
+                            pose,
+                        },
+                    )
                 },
                 place,
                 enter,
@@ -617,24 +644,32 @@ fn thing_on_top(
             leave,
         } => {
             let timed = timed_moves(moves, t, layout, placed);
-            let m = pose_at(Expression::Calm, false, None, &timed, since.0, fps, item.id.0);
+            let m = pose_at(
+                Expression::Calm,
+                false,
+                None,
+                &timed,
+                since.0,
+                fps,
+                item.id.0,
+            );
             shift = m.shift;
             (
-            Layer {
-                height: place.width * ratio,
-                ..layer(
-                    key,
-                    Paint::Prop {
-                        kind: *kind,
-                        pose: m.pose,
-                    },
-                )
-            },
-            place,
-            enter,
-            leave,
-            &[][..],
-        )
+                Layer {
+                    height: place.width * ratio,
+                    ..layer(
+                        key,
+                        Paint::Prop {
+                            kind: *kind,
+                            pose: m.pose,
+                        },
+                    )
+                },
+                place,
+                enter,
+                leave,
+                &[][..],
+            )
         }
         What::Chat { .. } => {
             return chat::layers(library, t, layout, item, placed, frame);
@@ -687,7 +722,16 @@ fn thing_on_top(
         && frame < from + bubble.length
     {
         let (cx, cy, ch, opacity) = (out[0].x, out[0].y, out[0].height, out[0].opacity);
-        out.extend(bubble_layers(item.id, bubble, (cx, cy, ch), opacity, ratio));
+        // In a cell the bubble is made there, from where the character stands there, with everything
+        // (words, padding, tail) scaled by the cell's width like the rest: it keeps its proportions.
+        let (area, s) = match &cell {
+            Some(c) => (*c, c.width),
+            None => (Rect::FULL, 1.0),
+        };
+        let here = (area.x + cx * area.width, area.y + cy * area.height, ch * s);
+        out.extend(bubble_layers(
+            item.id, bubble, here, opacity, ratio, area, s,
+        ));
     }
     out
 }
@@ -702,19 +746,45 @@ fn bubble_layers(
     (cx, cy, ch): (f32, f32, f32),
     opacity: f32,
     ratio: f32,
+    area: Rect,
+    s: f32,
 ) -> [Layer; 2] {
-    const SIZE: f32 = 0.05;
-    const WIDEST: f32 = 0.38;
-    let across = 0.55 * SIZE / ratio;
+    // `s` is 1 on the full frame; in a cell every length is multiplied by it (the cell's width), so the
+    // shape has the same proportions on the screen. `area` is where it must stay.
+    let size = 0.05 * s;
+    let widest = 0.38 * s;
+    let across = 0.55 * size / ratio;
     let all = bubble.text.chars().count().max(1) as f32 * across;
-    let text_w = all.min(WIDEST);
-    let lines = (all / WIDEST).ceil().max(1.0);
-    let (bw, bh) = (text_w + 0.05, lines * SIZE * 1.25 + 0.035);
-    let lean = if cx < 0.5 { 0.12 } else { -0.12 };
-    let bx = (cx + lean).clamp(bw / 2.0 + 0.01, 1.0 - bw / 2.0 - 0.01);
-    let by = (cy - ch / 2.0 - bh / 2.0 - 0.03).max(bh / 2.0 + 0.01);
+    let text_w = all.min(widest);
+    let lines = (all / widest).ceil().max(1.0);
+    let (bw, bh) = (text_w + 0.05 * s, lines * size * 1.25 + 0.035 * s);
+    let edge = 0.01 * s;
+    let lean = if cx < area.x + area.width / 2.0 {
+        0.12 * s
+    } else {
+        -0.12 * s
+    };
+    let (lo, hi) = (area.x + bw / 2.0 + edge, area.right() - bw / 2.0 - edge);
+    let top_least = area.y + bh / 2.0 + edge;
+    let above = cy - ch / 2.0 - bh / 2.0 - 0.03 * s;
+    // With no room above the head, the bubble goes beside it, as high as it can, still inside.
+    let (mut bx, by) = if above >= top_least {
+        (cx + lean, above)
+    } else {
+        let half_across = ch / ratio / 2.0;
+        let on = |side: f32| {
+            let x = (cx + side * (half_across + bw / 2.0 + 0.01 * s)).clamp(lo.min(hi), hi.max(lo));
+            let overlap = ((x + bw / 2.0).min(cx + half_across)
+                - (x - bw / 2.0).max(cx - half_across))
+            .max(0.0);
+            (x, overlap)
+        };
+        let (right, left) = (on(1.0), on(-1.0));
+        (if right.1 <= left.1 { right.0 } else { left.0 }, top_least)
+    };
+    bx = bx.clamp(lo.min(hi), hi.max(lo));
     let tip = (cx, cy - ch * 0.3);
-    let margin = 0.01;
+    let margin = 0.01 * s;
     let left = (bx - bw / 2.0).min(tip.0) - margin;
     let top = (by - bh / 2.0).min(tip.1) - margin;
     let right = (bx + bw / 2.0).max(tip.0) + margin;
@@ -743,7 +813,7 @@ fn bubble_layers(
     let words = Layer {
         x: bx,
         y: by,
-        width: text_w + 0.02,
+        width: text_w + 0.02 * s,
         height: 0.0,
         opacity,
         ..layer(
@@ -752,7 +822,7 @@ fn bubble_layers(
                 text: bubble.text.clone(),
                 look: TextLook {
                     bold: true,
-                    size: SIZE,
+                    size,
                     colour: "#000000".into(),
                     outline: None,
                     background: None,
@@ -783,7 +853,12 @@ fn timed_moves(
             TimedMove {
                 kind: m.kind,
                 from: frame(&m.from).unwrap_or(0).max(0),
-                until: m.until.as_ref().and_then(frame).unwrap_or(length).min(length),
+                until: m
+                    .until
+                    .as_ref()
+                    .and_then(frame)
+                    .unwrap_or(length)
+                    .min(length),
                 strength: m.strength,
                 speed: m.speed.clamp(0.25, 4.0),
             }
@@ -811,7 +886,12 @@ fn along(path: &[Key], since: Frames, place: &Place) -> (f32, f32, f32, f32) {
         Ease::Soft,
     );
     let mix = |u: f32, v: f32| u + (v - u) * p;
-    (mix(a.x, b.x), mix(a.y, b.y), mix(a.size, b.size), mix(a.turn, b.turn))
+    (
+        mix(a.x, b.x),
+        mix(a.y, b.y),
+        mix(a.size, b.size),
+        mix(a.turn, b.turn),
+    )
 }
 
 /// The topmost thing at a point of the frame (x, y as parts of it), for clicking in the picture.
