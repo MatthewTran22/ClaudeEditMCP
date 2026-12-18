@@ -39,7 +39,7 @@ const TOPICS: &[(&str, &str)] = &[
     ),
     (
         "edit edits open timeline new create make name t1 reopen",
-        "Open an edit: const t = timeline(\"t1\") by its id or name (project() lists them), or timeline(\"Best of\", {shape:\"tall_fit\"}) to make one. Then t.add(...), t.zoom(...) and the rest are commands of t.",
+        "The project has one edit. const t = timeline() gives it (a name is only for the very first call, which names the edit: timeline(\"Best of\", {shape:\"tall_fit\"})). A second edit is refused: change the one, and the person goes back with undo and history(). Never copy it. Then t.add(...), t.zoom(...) and the rest are commands of t.",
     ),
     (
         "pause pauses silence shorten shorter short length trim breath choppy natural",

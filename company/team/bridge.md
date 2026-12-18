@@ -22,3 +22,10 @@ I now own `crates/claude` (CREATIVE.md section 3; OWNERS.json to follow). Slice 
 
 ## Left for later slices
 C3 (`t.chat`, only from the stream's real chat log). Player: moves, drops and the bubble tail are drawn by core K2 and the drawer; until then a character is data and a resting pose. T9 (needs player's fact; the defaults and the check warning), T10 `scenes()`, `look {grid}`, `t.crop/split/character/chat/prop/animate`, Story tab. Player: output size "a most" in `media/export.rs` (I also lower it here by footage size), cancelled-not-failed in `export.rs`, `Job::seconds_left` for exports. Core: sentence snap helper and jump-cut grouping would replace my copies.
+
+## One edit, loudness, notes for core (17 Dec, later)
+- `timeline()` gives the project's one edit (`Session::the_edit`: the one with the newest clip or thing). A new name is refused unless the edit is blank (then it is renamed, first call). Older edits: `project()` lists them, only `remove_edit` works on them. Every changing script ends by saying what the person sees.
+- `t.check()`: `heard` only for up to 12 pieces, `{warnings_only:true}`. `t.crop(undefined, box, {from, until})` splits the clip first. `t.animate(id, {says:false})` removes a bubble. `t.remove(split)` removes what stands in it unless `{keep_inside:true}`.
+- `loud(m, from, to, {most})` (`loud.rs`) reads `Speech::loudness`; `words(.., {each_word:true})`.
+- For core: (1) the creative warning "N splits, characters or chats start within 0 seconds" fires for a split and its own character: skip things inside the split. (2) A bubble's size follows the character's size: let it follow its text, with a cap.
+- Ready for the Animation section (keys over time on cells, divide, place, crops).

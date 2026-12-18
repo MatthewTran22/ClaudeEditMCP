@@ -113,7 +113,7 @@ fn clip_list(v: &Value) -> Res<Vec<ClipId>> {
 
 fn motion(o: &Value, key: &str, t: &Timeline) -> Res<Motion> {
     let kind = match o.get(key).and_then(Value::as_str).unwrap_or("none") {
-        "none" => MotionKind::None,
+        "none" | "cut" => MotionKind::None,
         "fade" => MotionKind::Fade,
         "pop" => MotionKind::Pop,
         "left" | "slide_left" => MotionKind::SlideLeft,
@@ -123,7 +123,7 @@ fn motion(o: &Value, key: &str, t: &Timeline) -> Res<Motion> {
         "shake" => MotionKind::Shake,
         other => {
             return Err(bad(format!(
-                "Unknown way in or out \"{other}\". Use none, fade, pop, left, right, up, down or shake."
+                "Unknown way in or out \"{other}\". Use none (or cut), fade, pop, left, right, up, down or shake."
             )));
         }
     };
@@ -148,6 +148,8 @@ const SHORTEST_PIECE: f64 = 2.0;
 /// A moment longer than this whose end was given by words gets a warning: the end may be a later
 /// "maybe" than the one meant.
 const FARTHEST_END: f64 = 120.0;
+/// `t.check()` lists what is heard only for an edit of this many pieces or fewer.
+const MOST_PIECES_HEARD: usize = 12;
 /// A trim that leaves less than this is refused.
 const SHORTEST_TRIM: f64 = 0.5;
 /// Words of a trim are looked for in the clip's footage and this many seconds each side of it.
@@ -189,7 +191,7 @@ impl Session {
                 self.apply(Command::BringBack { clips })?;
                 Ok(json!("brought back"))
             }
-            "remove" => self.remove(tid, arg(0)),
+            "remove" => self.remove(tid, arg(0), arg(1)),
             "hide_jumps" => self.reframe(
                 tid,
                 &Value::Null,
@@ -201,7 +203,7 @@ impl Session {
             "animate" => self.animate(tid, arg(0), arg(1)),
             "move" => self.move_clips(arg(0), arg(1)),
             "trim" => self.trim(arg(0), arg(1)),
-            "crop" => self.crop(tid, arg(0), arg(1)),
+            "crop" => self.crop(tid, arg(0), arg(1), arg(2)),
             // t.split({...}) makes a split screen, t.split("i40", {...}) changes one, t.split("c3", 12.5) splits a clip.
             "split" if arg(0).is_object() => self.split_screen(tid, arg(0)),
             "split" if arg(0).as_str().is_some_and(|s| s.starts_with('i')) => {
@@ -1412,11 +1414,35 @@ impl Session {
         Ok(json!(format!("cut {cut:.1}s")))
     }
 
-    fn remove(&mut self, tid: TimelineId, what: &Value) -> Res<Value> {
+    fn remove(&mut self, tid: TimelineId, what: &Value, o: &Value) -> Res<Value> {
         let all: Vec<Value> = match what {
             Value::Array(list) => list.clone(),
             one => vec![one.clone()],
         };
+        // A split takes what stands in it away too, unless {keep_inside:true}: then those go back to the
+        // full frame, where they were not meant to be.
+        let keep_inside = o.get("keep_inside").and_then(Value::as_bool) == Some(true);
+        let mut inside_said: Vec<String> = Vec::new();
+        let mut all = all;
+        if !keep_inside {
+            let t = self.timeline(tid)?;
+            let splits: Vec<ItemId> = all
+                .iter()
+                .filter_map(|v| item_id(v).ok())
+                .filter(|id| t.item(*id).is_some_and(|i| matches!(i.what, What::Split { .. })))
+                .collect();
+            for item in t.items.iter().filter(|i| i.inside.is_some_and(|(s, _)| splits.contains(&s))) {
+                if !all.iter().any(|v| item_id(v).ok() == Some(item.id)) {
+                    all.push(json!(format!("i{}", item.id.0)));
+                    inside_said.push(format!(
+                        "i{} ({})",
+                        item.id.0,
+                        characters::describe_character(&self.draft.project.figures, &item.what)
+                            .unwrap_or_else(|| describe(&item.what))
+                    ));
+                }
+            }
+        }
         let (mut clips, mut items, mut edits) = (Vec::new(), Vec::new(), Vec::new());
         for v in &all {
             match v.as_str().and_then(|s| s.chars().next()) {
@@ -1444,9 +1470,14 @@ impl Session {
             self.apply(Command::DeleteTimeline { timeline })?;
         }
         let _ = tid;
-        Ok(json!(
-            "removed. Nothing is deleted for good: the person can bring it back with Undo, in Changes, or from the bin."
-        ))
+        let inside = if inside_said.is_empty() {
+            String::new()
+        } else {
+            format!(" What stood in the split went with it: {}. {{keep_inside:true}} would have kept those on the full frame.", inside_said.join(", "))
+        };
+        Ok(json!(format!(
+            "removed.{inside} Nothing is deleted for good: the person can bring it back with Undo, in Changes, or from the bin."
+        )))
     }
 
     fn move_clips(&mut self, clips: &Value, o: &Value) -> Res<Value> {
@@ -2398,6 +2429,14 @@ impl Session {
                 .collect::<Vec<_>>()
                 .join(" / ");
         }
+        // A long edit: not every word of it by default. {full:true} gives them, {slice} the words of one slice.
+        let many = layout.clips.len() > MOST_PIECES_HEARD;
+        if slice.is_none() && many && o.get("full").and_then(Value::as_bool) != Some(true) {
+            heard = format!(
+                "({} pieces: not listed. t.check({{full:true}}) gives what is said in all of them, t.check({{slice:\"s1\"}}) in one slice, t.clips() the pieces. t.check({{warnings_only:true}}) gives only the length and the warnings.)",
+                layout.clips.len()
+            );
+        }
         self.seconds_read += layout.length.seconds(rate);
         if o.get("pictures").and_then(Value::as_bool) == Some(true) {
             let joins: Vec<Frames> = layout
@@ -2422,6 +2461,13 @@ impl Session {
             "warnings": warnings,
             "not_checked": "how it sounds and looks: use look() for pictures. How a line was delivered cannot be known from words.",
         });
+        if o.get("warnings_only").and_then(Value::as_bool) == Some(true) {
+            out = json!({
+                "length": out["length"],
+                "pieces": out["pieces"],
+                "warnings": out["warnings"],
+            });
+        }
         if let Some(s) = &slice {
             out["slice"] = json!(format!(
                 "{}, {}",

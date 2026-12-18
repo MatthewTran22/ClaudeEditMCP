@@ -375,10 +375,10 @@ return [s.id, p.item, x.item].join("|")"##
         "{}",
         answer.text
     );
-    // Removing the split frees them to the full frame, and Claude is told.
+    // With keep_inside the split goes and they stay on the full frame (by default they go with it).
     let answer = run(
         &lab,
-        &format!(r##"return timeline("In").remove("i{}")"##, split.0),
+        &format!(r##"return timeline("In").remove("i{}", {{keep_inside: true}})"##, split.0),
     );
     ok(&answer);
     let t = edit(&lab, "In");

@@ -6,4 +6,5 @@ STORY FIRST: a long recording becomes one video with a story, not the best momen
 5. Cut act by act with t.stretch() and guide("edit"). Each act opens with the line that tells a stranger what is happening now, and ends on a turn or a result. Leave out what does not move the story, however funny, unless it is a breather between acts.
 6. Between acts and over dull stretches the story needs, be creative: a split screen, a little character reacting, a chat burst, a title card, a quick montage with a label. guide("creative").
 7. After each act: two or three sentences on what is in it and what you left out, then ask and stop.
-8. When nothing raw is left, play it through with t.check(). Offer a cold open. End on the story's ending. Export only when the person asks for it.
+8. The project has ONE edit: work in it. To try a different version, change it and rely on undo and history(); never copy it or make a second one (timeline() gives it).
+9. When nothing raw is left, play it through with t.check(). Offer a cold open. End on the story's ending. Export only when the person asks for it.

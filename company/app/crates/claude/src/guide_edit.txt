@@ -8,3 +8,4 @@ EDIT: one slice at a time
 7. "This", "here" and "this one" mean what project() says they are watching. Change only what they asked for, only in that slice, and show it again.
 8. They said good or go on: t.good(slice), then the next stretch. Never touch a good one unless they ask.
 9. Never export unless the person asks for it in this chat.
+10. One edit only: change it in place; the person goes back with undo and the history. Never copy it or start a second edit to try something.

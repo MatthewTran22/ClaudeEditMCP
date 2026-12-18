@@ -12,6 +12,7 @@ pub mod door;
 mod edits;
 mod help;
 mod host;
+mod loud;
 mod mcp;
 mod receipt;
 mod reel;

@@ -221,7 +221,8 @@ impl Session {
         match name {
             "project" => Ok(self.project_text()),
             "outline" => self.outline(media_id(arg(0))?, arg(1)),
-            "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2)),
+            "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2), arg(3)),
+            "loud" => self.loud(media_id(arg(0))?, arg(1), arg(2), arg(3)),
             "skim" => self.skim(media_id(arg(0))?, arg(1), arg(2)),
             "character" => self.character_make(arg(0)),
             "characters" => Ok(self.characters_text()),
@@ -476,11 +477,19 @@ impl Session {
             .filter(|m| !self.is_library_sound(m))
             .map(|m| self.media_line(m))
             .collect();
+        let the_one = self.the_edit();
         let edits: Vec<String> = project
             .timelines
             .iter()
+            .filter(|t| Some(t.id) == the_one)
             .flat_map(|t| [Some(timeline_line(t)), crate::reel::reel_line(t)])
             .flatten()
+            .collect();
+        let older: Vec<String> = project
+            .timelines
+            .iter()
+            .filter(|t| Some(t.id) != the_one)
+            .map(|t| format!("t{} \"{}\"", t.id.0, t.name))
             .collect();
         let mut out = vec![format!("window: {window}")];
         if files.is_empty() {
@@ -489,12 +498,15 @@ impl Session {
             out.push("files:".into());
             out.extend(files);
         }
-        out.push("edits:".into());
+        out.push("the edit (the project has one):".into());
         out.extend(edits);
-        out.push(match project.timelines.first() {
-            Some(t) => format!("open an edit: const t = timeline(\"t{}\") (its id or name)", t.id.0),
-            None => "open an edit: const t = timeline(\"Name\") makes one".to_string(),
-        });
+        if !older.is_empty() {
+            out.push(format!(
+                "older edits, in the bin or to be binned (remove_edit moves one to the bin; nothing else works on them): {}",
+                older.join(", ")
+            ));
+        }
+        out.push("open it: const t = timeline(). A name is only for the first call of a new project, when it names the edit.".to_string());
         out.extend(self.slices_in_project());
         out.extend(self.watching_line());
         out.extend(self.next_line());
@@ -643,10 +655,79 @@ impl Session {
         Ok(json!(lines))
     }
 
-    fn words_text(&mut self, id: MediaId, from: &Value, to: &Value) -> Res<Value> {
+    /// `loud(m, from, to, {most})`: the loudest moments of a stretch, to a tenth of a second.
+    fn loud(&mut self, id: MediaId, from: &Value, to: &Value, opts: &Value) -> Res<Value> {
+        let (from, to) = (ticks(from)?, ticks(to)?);
+        if to <= from {
+            return Err(bad("loud(m, from, to): `to` must be after `from`."));
+        }
+        if (to - from).seconds() > crate::story::MOST_SKIM {
+            return Err(refused("too_much", "Look for loud moments in at most 3 hours at a time."));
+        }
+        let most = opts.get("most").and_then(Value::as_u64).unwrap_or(8).clamp(1, 30) as usize;
+        self.need_words(id, from, to)?;
+        let speech = self
+            .speech(id)
+            .ok_or_else(|| bad("No words are made for this file yet."))?;
+        if speech.loudness.is_empty() {
+            return Err(bad(
+                "No loudness is known for this file. Use words(m, from, to) and find(): a yell often has !, or the same word twice.",
+            ));
+        }
+        let words = self.all_words(id)?;
+        let found = crate::loud::peaks(&speech.loudness, from.seconds(), to.seconds(), most);
+        self.seconds_read += (to - from).seconds() / 10.0;
+        if found.is_empty() {
+            return Ok(json!(
+                "No moment is clearly louder than the rest of this stretch. A push or a hit then lands on the words: words(m, from, to)."
+            ));
+        }
+        let usual = found[0].usual;
+        let mut lines = vec![format!(
+            "usual level {usual} (0 to 100). The {} loudest moments, at least 3 s apart, to a tenth of a second (a hit lands on the time, a little before the words):",
+            found.len()
+        )];
+        lines.extend(found.iter().map(|p| crate::loud::line(p, &words)));
+        Ok(json!(lines.join("\n")))
+    }
+
+    /// Every word of a short stretch with its time to a tenth of a second and its level.
+    fn each_word(&mut self, id: MediaId, from: Ticks, to: Ticks) -> Res<Value> {
+        if (to - from).seconds() > 120.0 {
+            return Err(refused(
+                "too_much",
+                "each_word is for a short stretch, at most 2 minutes: words(m, from, to, {each_word:true}). loud(m, from, to) finds the loud moments of a longer one.",
+            ));
+        }
+        self.need_words(id, from, to)?;
+        let speech = self.speech(id);
+        let words = self.all_words(id)?;
+        let a = words.partition_point(|w| w.start < from);
+        let b = words.partition_point(|w| w.start < to);
+        let level = |w: &ShownWord| -> Option<u32> {
+            let loud = &speech.as_ref()?.loudness;
+            let (x, y) = ((w.start.seconds() * 100.0) as usize, (w.end.seconds() * 100.0) as usize);
+            let part = loud.get(x..y.min(loud.len()))?;
+            (!part.is_empty()).then(|| part.iter().map(|l| u32::from(*l)).sum::<u32>() / part.len() as u32)
+        };
+        let lines: Vec<String> = words[a..b]
+            .iter()
+            .take(400)
+            .map(|w| match level(w) {
+                Some(l) => format!("{} {} ({l})", crate::loud::precise(w.start.seconds()), w.text),
+                None => format!("{} {}", crate::loud::precise(w.start.seconds()), w.text),
+            })
+            .collect();
+        Ok(json!(lines.join("\n")))
+    }
+
+    fn words_text(&mut self, id: MediaId, from: &Value, to: &Value, opts: &Value) -> Res<Value> {
         let (from, to) = (ticks(from)?, ticks(to)?);
         if to <= from {
             return Err(bad("words(m, from, to): `to` must be after `from`."));
+        }
+        if opts.get("each_word").and_then(Value::as_bool) == Some(true) {
+            return self.each_word(id, from, to);
         }
         if (to - from).seconds() > 2400.0 {
             return Err(refused(
@@ -868,54 +949,70 @@ impl Session {
 
     // ---- Opening an edit ----
 
-    fn timeline_open(&mut self, name: &Value, opts: &Value) -> Res<Value> {
-        let name = name.as_str().unwrap_or("").trim().to_string();
-        if name.is_empty() {
-            return Err(bad("timeline(\"name\"): give the edit a name."));
-        }
-        let lower = name.to_lowercase();
-        let found = self
-            .draft
+    /// The project's one edit: with several (an old project), the one that was added to last. The newest
+    /// clip or thing is the sign of that, since ids only grow.
+    pub fn the_edit(&self) -> Option<TimelineId> {
+        self.draft
             .project
             .timelines
             .iter()
-            .find(|t| t.name.to_lowercase() == lower || format!("t{}", t.id.0) == lower)
-            .map(|t| t.id);
-        let shape = opts
-            .get("shape")
-            .and_then(Value::as_str)
-            .map(shape_from)
-            .transpose()?;
-        let id = match found {
-            Some(id) => id,
-            None => {
-                // The empty "Edit 1" that every project starts with is used first.
-                let blank = self
-                    .draft
-                    .project
-                    .timelines
+            .max_by_key(|t| {
+                let newest = t
+                    .main
                     .iter()
-                    .find(|t| t.main.is_empty() && t.items.is_empty())
-                    .map(|t| t.id);
-                match blank.filter(|_| self.draft.project.timelines.len() == 1) {
-                    Some(id) => {
-                        self.apply(Command::RenameTimeline {
-                            timeline: id,
-                            name: name.clone(),
-                        })?;
-                        id
-                    }
-                    None => {
-                        let made = self.apply(Command::NewTimeline {
-                            name: name.clone(),
-                            shape: shape.map(|s| s.0),
-                        })?;
-                        *made
-                            .timelines
-                            .first()
-                            .ok_or_else(|| refused("not_made", "The edit was not made."))?
-                    }
+                    .map(|c| c.id.0)
+                    .chain(t.items.iter().map(|i| i.id.0))
+                    .max()
+                    .unwrap_or(0);
+                (newest, t.id.0)
+            })
+            .map(|t| t.id)
+    }
+
+    /// `timeline()` gives the project's one edit. A name is for making the first one only.
+    fn timeline_open(&mut self, name: &Value, opts: &Value) -> Res<Value> {
+        let name = name.as_str().unwrap_or("").trim().to_string();
+        let lower = name.to_lowercase();
+        let edit = self.the_edit();
+        let named = |t: &Timeline| t.name.to_lowercase() == lower || format!("t{}", t.id.0) == lower;
+        let current = edit.and_then(|id| self.draft.project.timeline(id).cloned());
+        let id = match current {
+            _ if name.is_empty() && edit.is_some() => edit.unwrap_or(TimelineId(0)),
+            Some(t) if !name.is_empty() && named(&t) => t.id,
+            Some(t) => {
+                // An older edit of a project from before there was one edit: only the bin is open to it.
+                if let Some(old) = self.draft.project.timelines.iter().find(|x| x.id != t.id && named(x)) {
+                    return Err(bad(format!(
+                        "t{} \"{}\" is an older edit of this project. The project has one edit, \"{}\": use timeline(). The older one can only be moved to the bin: remove_edit(\"t{}\").",
+                        old.id.0, old.name, t.name, old.id.0
+                    )));
                 }
+                let blank = t.main.is_empty()
+                    && t.items.is_empty()
+                    && t.slices.is_empty()
+                    && t.raw.is_empty()
+                    && t.story.is_none();
+                if !blank {
+                    return Err(bad(
+                        "This project has one edit. Change it; the person goes back with undo. timeline() gives it.",
+                    ));
+                }
+                // The empty edit every project starts with becomes the named one.
+                self.apply(Command::RenameTimeline {
+                    timeline: t.id,
+                    name: name.clone(),
+                })?;
+                t.id
+            }
+            None => {
+                let made = self.apply(Command::NewTimeline {
+                    name: if name.is_empty() { "Edit".into() } else { name.clone() },
+                    shape: None,
+                })?;
+                *made
+                    .timelines
+                    .first()
+                    .ok_or_else(|| refused("not_made", "The edit was not made."))?
             }
         };
         self.change_timeline(id, opts)?;

@@ -495,7 +495,7 @@ impl Session {
         let Some(say) = o
             .get("says")
             .or_else(|| o.get("say"))
-            .filter(|v| !v.is_null())
+            .filter(|v| !v.is_null() && **v != Value::Bool(false))
         else {
             return Ok(None);
         };
@@ -822,6 +822,11 @@ impl Session {
                 }
                 if bubble.is_some() {
                     *say = bubble;
+                } else if matches!(o.get("says"), Some(Value::Bool(false) | Value::Null))
+                    || matches!(o.get("say"), Some(Value::Bool(false) | Value::Null))
+                {
+                    // says:false (or null) takes the words away.
+                    *say = None;
                 }
                 "character"
             }
