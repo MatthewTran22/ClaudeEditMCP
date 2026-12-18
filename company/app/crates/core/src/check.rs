@@ -178,6 +178,7 @@ pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout
     found.extend(cuts_printed_words(&names, library, layout));
     found.extend(creative(&names, t, layout));
     found.extend(covers_printed_words(&names, library, t, layout));
+    found.extend(animated_crops(&names, library, t, layout));
     found.sort_by_key(|w| (w.at, w.to));
     found
 }
@@ -507,6 +508,76 @@ fn covers_printed_words(
                 clip: Some(clip.id),
                 item: Some(item.id),
             });
+        }
+    }
+    found
+}
+
+/// An animated crop that, at one of its keys, cuts off the face, when the picture's face box is known.
+fn animated_crops(names: &Names, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    use crate::animation::{Animated, Property, Target};
+    let mut found = Vec::new();
+    let resolve = layout.resolver(t);
+    for a in &t.animations {
+        if !matches!(a.property, Property::Crop(_) | Property::CellCrop(..)) {
+            continue;
+        }
+        for frame in a.keys.iter().filter_map(|k| resolve(&k.at)) {
+            let Some(on) = layout.clip_at(frame) else {
+                continue;
+            };
+            let now = Animated::at(t, layout, frame);
+            let clip = now.clips.get(&on.id).unwrap_or(&t.main[on.index]);
+            let Some(face) = clip
+                .media()
+                .and_then(|m| library.facts.get(&m))
+                .and_then(|f| f.face_box)
+            else {
+                continue;
+            };
+            let crop = match (a.property, a.target) {
+                (Property::Crop(_), Target::Clip(id)) if id == clip.id => clip.crop,
+                (Property::CellCrop(n, _), Target::Item(id)) => {
+                    let item = now.items.get(&id).or_else(|| t.item(id));
+                    match item.map(|i| &i.what) {
+                        Some(What::Split { cells, .. }) => match cells.get(usize::from(n)) {
+                            Some(cell) if cell.source == crate::creative::CellSource::Main => {
+                                clip.crop.then(&cell.crop)
+                            }
+                            _ => continue,
+                        },
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            let shown = crop.shown();
+            let eps = 0.005;
+            if shown.x > face.x + eps
+                || shown.y > face.y + eps
+                || shown.right() < face.right() - eps
+                || shown.bottom() < face.bottom() - eps
+            {
+                let what = match a.target {
+                    Target::Item(id) => names.item(id),
+                    Target::Clip(id) => format!("clip c{}", id.0),
+                };
+                found.push(Warning {
+                    at: frame,
+                    to: frame,
+                    kind: WarningKind::Creative,
+                    message: format!(
+                        "The animated crop of {what} ({}) cuts off the face at this key.",
+                        a.property.name()
+                    ),
+                    clip: Some(clip.id),
+                    item: match a.target {
+                        Target::Item(id) => Some(id),
+                        Target::Clip(_) => None,
+                    },
+                });
+                break;
+            }
         }
     }
     found

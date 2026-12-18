@@ -258,6 +258,7 @@ fn without_contents(t: &Timeline) -> Timeline {
         slices: t.slices.clone(),
         raw: t.raw.clone(),
         story: t.story.clone(),
+        animations: t.animations.clone(),
     }
 }
 

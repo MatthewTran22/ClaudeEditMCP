@@ -98,6 +98,7 @@ fn with_band() -> (Project, Library) {
         Facts {
             words_on_picture: Some(true),
             words_band: Some((0.80, 0.95)),
+            face_box: None,
         },
     );
     let clip = project.timelines[0].main[0].id;

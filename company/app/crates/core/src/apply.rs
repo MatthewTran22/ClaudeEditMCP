@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::change::Author;
+use crate::animation::*;
 use crate::command::*;
 use crate::creative::*;
 use crate::library::Library;
@@ -59,6 +60,8 @@ pub struct Made {
     pub items: Vec<ItemId>,
     /// New slices, in the order they were given.
     pub slices: Vec<SliceId>,
+    /// New animations.
+    pub animations: Vec<AnimationId>,
     /// Short sentences for the person, such as "Deleted clip and 2 things on it".
     pub notes: Vec<String>,
     /// What Claude wanted to change but the person had set by hand.
@@ -345,6 +348,31 @@ fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Res
         Command::RemoveFigure { figure, with_uses } => {
             creative::remove_figure(draft, *figure, *with_uses)
         }
+        Command::AddAnimation {
+            timeline,
+            target,
+            property,
+            keys,
+            braces,
+        } => edit(draft, library, by, *timeline, |e| {
+            e.add_animation(*target, *property, keys, braces)
+        }),
+        Command::SetKeyframes { animation, keys } => {
+            let id = timeline_of_animation(draft, *animation)?;
+            edit(draft, library, by, id, |e| e.set_keyframes(*animation, keys))
+        }
+        Command::RemoveKeyframes { animation, which } => {
+            let id = timeline_of_animation(draft, *animation)?;
+            edit(draft, library, by, id, |e| e.remove_keyframes(*animation, which))
+        }
+        Command::SetBraces { animation, braces } => {
+            let id = timeline_of_animation(draft, *animation)?;
+            edit(draft, library, by, id, |e| e.set_braces(*animation, braces))
+        }
+        Command::RemoveAnimation { animation } => {
+            let id = timeline_of_animation(draft, *animation)?;
+            edit(draft, library, by, id, |e| e.remove_animation(*animation))
+        }
         Command::AddItem { timeline, item } => {
             edit(draft, library, by, *timeline, |e| e.add_item(item))
         }
@@ -414,6 +442,15 @@ fn run(draft: &mut Project, library: &Library, by: By, command: &Command) -> Res
     }
 }
 
+fn timeline_of_animation(draft: &Project, id: AnimationId) -> Result<TimelineId, Refused> {
+    draft
+        .timelines
+        .iter()
+        .find(|t| t.animation(id).is_some())
+        .map(|t| t.id)
+        .ok_or_else(|| refused("no_such_animation", format!("There is no animation a{}.", id.0)))
+}
+
 fn timeline_of_slice(draft: &Project, slice: SliceId) -> Result<TimelineId, Refused> {
     draft
         .timeline_with_slice(slice)
@@ -455,6 +492,7 @@ fn edit(
     change(&mut e)?;
     e.settle_slices()?;
     e.settle_inside();
+    e.settle_animations();
     Ok(e.made)
 }
 
@@ -578,6 +616,29 @@ fn rename_contents(t: &mut Timeline, next_id: &mut u32) {
             point_at(anchor, &renamed);
         }
     }
+    // Animations follow what they animate to its new name, and keep their keys on the new clips.
+    t.animations.retain_mut(|a| {
+        a.target = match a.target {
+            Target::Item(i) => match items_renamed.get(&i) {
+                Some(n) => Target::Item(*n),
+                None => return false,
+            },
+            Target::Clip(c) => match renamed.get(&c) {
+                Some(n) => Target::Clip(*n),
+                None => return false,
+            },
+        };
+        a.id = AnimationId(new_id(next_id));
+        a.keys.iter_mut().for_each(|k| point_at(&mut k.at, &renamed));
+        a.braces.retain_mut(|b| match items_renamed.get(&b.item) {
+            Some(n) => {
+                b.item = *n;
+                true
+            }
+            None => false,
+        });
+        true
+    });
     // Things inside a split follow the split to its new name.
     for item in &mut t.items {
         if let Some((split, n)) = item.inside {
@@ -626,6 +687,7 @@ fn remove_media(draft: &mut Project, id: MediaId, with_clips: bool) -> Result<Ma
             t.items.retain(|i| i.what.media() != Some(id));
             drop_lost_items(t);
             creative::settle_inside(t);
+            creative::settle_animations_of(t);
         }
     }
     draft.media.retain(|m| m.id != id);

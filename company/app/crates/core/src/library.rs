@@ -79,6 +79,10 @@ pub struct Facts {
     /// None: not known, or none. Things on top are kept out of it, and `check()` says when one is not.
     #[serde(default)]
     pub words_band: Option<(f32, f32)>,
+    /// Where the streamer's face is on the picture, as parts of the picture. A crop that would cut it
+    /// is warned about. None: not known, and nothing is said.
+    #[serde(default)]
+    pub face_box: Option<crate::creative::Rect>,
 }
 
 impl Word {

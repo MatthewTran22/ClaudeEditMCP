@@ -89,6 +89,7 @@ impl Edit<'_> {
         self.t.main.insert(i + 1, second);
         rehome(
             &mut self.t.items,
+            &mut self.t.animations,
             &[a],
             &[(a, BEGINNING, boundary), (b, boundary, END)],
         );
@@ -312,7 +313,12 @@ impl Edit<'_> {
         add_missing(&mut a.by_hand, b.by_hand);
         add_missing(&mut a.kept, b.kept);
         let id = a.id;
-        rehome(&mut self.t.items, &[b.id], &[(id, BEGINNING, END)]);
+        rehome(
+            &mut self.t.items,
+            &mut self.t.animations,
+            &[b.id],
+            &[(id, BEGINNING, END)],
+        );
         true
     }
 
@@ -445,7 +451,7 @@ impl Edit<'_> {
             Edge::Start => vec![(h.id, BEGINNING, c.start), (c.id, c.start, END)],
             Edge::End => vec![(c.id, BEGINNING, c.end(rate)), (h.id, c.end(rate), END)],
         };
-        rehome(&mut self.t.items, &ids, &pieces);
+        rehome(&mut self.t.items, &mut self.t.animations, &ids, &pieces);
     }
 
     pub(super) fn move_clips(&mut self, clips: &[ClipId], after: Option<ClipId>) -> Outcome {
@@ -808,7 +814,12 @@ fn add_missing<T: PartialEq>(list: &mut Vec<T>, more: Vec<T>) {
 }
 
 /// Point anchors on any of the `old` clips at the piece that now holds their moment.
-fn rehome(items: &mut [Item], old: &[ClipId], pieces: &[(ClipId, Ticks, Ticks)]) {
+fn rehome(
+    items: &mut [Item],
+    animations: &mut [Animation],
+    old: &[ClipId],
+    pieces: &[(ClipId, Ticks, Ticks)],
+) {
     let point = |anchor: &mut Anchor| {
         if let Anchor::Moment { clip, at } = anchor
             && old.contains(clip)
@@ -824,5 +835,28 @@ fn rehome(items: &mut [Item], old: &[ClipId], pieces: &[(ClipId, Ticks, Ticks)])
         if let End::At(anchor) = &mut item.end {
             point(anchor);
         }
+        // The times inside a thing (moves, faces, the words in a bubble) follow the footage too.
+        match &mut item.what {
+            What::Character {
+                faces, moves, say, ..
+            } => {
+                faces.iter_mut().for_each(|(a, _)| point(a));
+                moves.iter_mut().for_each(|m| {
+                    point(&mut m.from);
+                    m.until.iter_mut().for_each(&point);
+                });
+                say.iter_mut().for_each(|b| point(&mut b.from));
+            }
+            What::Prop { moves, .. } | What::Picture { moves, .. } => {
+                moves.iter_mut().for_each(|m| {
+                    point(&mut m.from);
+                    m.until.iter_mut().for_each(&point);
+                });
+            }
+            _ => {}
+        }
+    }
+    for animation in animations {
+        animation.keys.iter_mut().for_each(|k| point(&mut k.at));
     }
 }

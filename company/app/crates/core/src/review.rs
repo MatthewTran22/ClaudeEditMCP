@@ -269,6 +269,17 @@ fn rows_for(cx: &mut Context, id: RowId, change: &Change) -> Vec<ReviewRow> {
                 row.undone |= slices.undone;
                 (row.at, row.length, row.slices) = (slices.at, slices.length, slices.involved);
             }
+            if row.title.is_empty() && before.animations != after.animations {
+                row.title = match before.animations.len().cmp(&after.animations.len()) {
+                    std::cmp::Ordering::Less => "Added an animation",
+                    std::cmp::Ordering::Greater => "Removed an animation",
+                    std::cmp::Ordering::Equal => "Changed an animation",
+                }
+                .into();
+            }
+            if row.title.is_empty() && before.story != after.story {
+                row.title = "Changed the story".into();
+            }
             if row.title.is_empty() {
                 Vec::new()
             } else {

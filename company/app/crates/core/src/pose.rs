@@ -20,6 +20,8 @@ use crate::creative::*;
 
 /// Frames over which a move reaches full strength, and goes away again.
 pub const RAMP: i64 = 6;
+/// How long a flinch lasts when it is not given an end.
+pub const FLINCH_FRAMES: i64 = 12;
 
 /// A move with its time worked out: frames after the item starts, `until` not included.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +31,8 @@ pub struct TimedMove {
     pub until: i64,
     pub strength: f32,
     pub speed: f32,
+    /// For a flinch: degrees, 0 right, 90 down.
+    pub angle: f32,
 }
 
 /// A pose and how far the whole body has moved (own units, y down).
@@ -186,6 +190,47 @@ pub fn pose_at(
                     pose.stretch_y *= 1.0 - 0.22 * s * squash;
                     pose.stretch_x *= 1.0 + 0.16 * s * squash;
                 }
+            }
+            MoveKind::Flinch => {
+                // Knocked away quickly (the first fifth), then back to rest by the last frame. Not
+                // eased by the ramp: its own shape is at rest at both ends.
+                let length = (m.until - m.from - 1).max(1) as f32;
+                let p = ((since - m.from) as f32 / length).clamp(0.0, 1.0);
+                let away = if p < 0.2 {
+                    smooth(p / 0.2)
+                } else {
+                    1.0 - smooth((p - 0.2) / 0.8)
+                };
+                let (sin, cos) = m.angle.to_radians().sin_cos();
+                let reach = 0.3 * m.strength * away;
+                shift.0 += reach * cos;
+                shift.1 += reach * sin;
+                pose.turn += 7.0 * m.strength * away * cos;
+            }
+            MoveKind::Brace => {
+                let length = (m.until - m.from - 1).max(1) as f32;
+                let p = ((since - m.from) as f32 / length).clamp(0.0, 1.0);
+                // `strain`: how squeezed it is (0 to 1, then a little stretched as it springs);
+                // `knock`: the recoil when the push gives.
+                let (strain, knock) = if p < 0.7 {
+                    ((p / 0.7).powi(3), 0.0)
+                } else {
+                    let u = (p - 0.7) / 0.3;
+                    let sine = (u * std::f32::consts::PI).sin();
+                    (1.0 - smooth((u * 1.6).min(1.0)) - 0.3 * sine, sine)
+                };
+                let (sin, cos) = m.angle.to_radians().sin_cos();
+                let squeeze = 0.1 * m.strength * strain;
+                // Squeezed toward the far edge of the push: the body's size shrinks along the push and
+                // its middle moves so that the far edge stays where it was.
+                pose.stretch_x *= 1.0 - squeeze * cos.abs();
+                pose.stretch_y *= 1.0 - squeeze * sin.abs();
+                shift.0 += squeeze * cos.abs() * cos.signum();
+                shift.1 += squeeze * sin.abs() * sin.signum();
+                let away = 0.22 * m.strength * knock + 0.04 * m.strength * strain.max(0.0);
+                shift.0 += away * cos;
+                shift.1 += away * sin;
+                pose.turn += 4.0 * m.strength * knock * cos;
             }
             MoveKind::Spin => {
                 // Whole turns, eased, ending upright on the last frame. Strength is not used.
