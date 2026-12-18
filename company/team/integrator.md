@@ -21,3 +21,8 @@ Merge the engineers' branches into editor-reel, test, build a release, check it 
 ## Open
 - The first-connection mystery in the founder's real window is not reproduced here.
 - Screenshots are in `editor/rel3-check`: allow-modal.png, captions-fit.png, lanes.png.
+
+## Added 17 Dec (player-import round)
+- Strict resource rules: at most one whisper at a time, only a 30-minute ask on the 2.5 h file; never "Get all the words"; check free memory (6 GB) and `whisper-cli` processes before heavy steps; stop my server and Chrome by pid between checks. Leftover `whisper-cli.exe` from other agents (rel-next) are not mine.
+- Add files = `{"Import": {"paths": [...], "to": {"Smart": {"timeline": 1}}}}` (long video becomes raw footage on Main). The page's API needs the cookie `editor_<port>=dev` and the Origin of the page; status (jobs, words_heard) is in `Everything`.
+- Scripts in `editor/rel4-check`: mon.py (monitor), c6a.py (import timing), rawclick.py (click raw footage, Play, Range log), c2/c3b/c5/c6c/c6d.py.
