@@ -205,6 +205,7 @@ impl Engine {
             }
             Request::OriginalPlays { media, how } => open.media.original_plays(media, how),
             Request::WriteDownWords { media } => open.media.write_down_words(media)?,
+            Request::GetWords { media, from, to } => open.media.ask_words(media, from, to, true)?,
             Request::Export { order } => return Ok(Reply::Job(open.media.export(&order)?)),
             Request::CancelJob { job } => open.media.cancel(job),
             Request::PauseJobs { paused } => open.media.pause(paused),

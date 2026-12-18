@@ -2,10 +2,66 @@
 //! Most are the plain page's, which already did them well.
 
 use editor_core::review::{REDO_ONE, RowKind, UNDO_ONE};
-use editor_core::{Command, Frames};
+use std::collections::HashMap;
+
+use editor_core::{Command, Frames, MediaId, Project, Ticks, Timeline};
 use editor_messages::{
-    AssistantState, AssistantStatus, FinishedVideo, History, Job, JobKind, JobState, Request,
+    AssistantState, AssistantStatus, FinishedVideo, History, Job, JobKind, JobState, MediaStatus,
+    Request, WordsStatus,
 };
+
+/// Footage of an edit whose words are not made: the file and the stretch of it, one for each run of clips.
+/// Files with no sound, the app's own sounds and files that are not known yet are left out.
+pub fn words_missing(
+    project: &Project,
+    t: &Timeline,
+    statuses: &HashMap<MediaId, MediaStatus>,
+) -> Vec<(MediaId, Ticks, Ticks)> {
+    let slack = Ticks::from_seconds(0.05);
+    let mut out: Vec<(MediaId, Ticks, Ticks)> = Vec::new();
+    for clip in t.main.iter().filter(|c| c.is_live()) {
+        let Some(id) = clip.media() else { continue };
+        let (Some(media), Some(status)) = (project.media(id), statuses.get(&id)) else {
+            continue;
+        };
+        if !media.kind.has_sound() || status.app_sound {
+            continue;
+        }
+        let (from, to) = (clip.start, clip.end(t.rate));
+        let made = matches!(status.words, WordsStatus::Done | WordsStatus::NoSpeech)
+            || status
+                .words_heard
+                .iter()
+                .any(|h| h.from <= from + slack && h.to + slack >= to);
+        if made {
+            continue;
+        }
+        match out.iter_mut().find(|m| m.0 == id && from <= m.2 + slack && to + slack >= m.1) {
+            Some(run) => {
+                run.1 = run.1.min(from);
+                run.2 = run.2.max(to);
+            }
+            None => out.push((id, from, to)),
+        }
+    }
+    out
+}
+
+/// "xqcTest.mp4 0:30:00 to 1:00:00, other.mp4 0:00:10 to 0:02:00"
+pub fn words_missing_text(project: &Project, missing: &[(MediaId, Ticks, Ticks)]) -> String {
+    missing
+        .iter()
+        .map(|(id, from, to)| {
+            format!(
+                "{} {} to {}",
+                project.media(*id).map_or("a file", |m| m.name.as_str()),
+                editor_core::words::clock(*from),
+                editor_core::words::clock(*to)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// "1:02:03" or "2:03", from seconds.
 pub fn clock_seconds(seconds: f64) -> String {
@@ -236,6 +292,101 @@ pub fn file_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use editor_core::{Clip, ClipId, Media, MediaKind, Rate, Source, Span};
+    use editor_messages::PlayFrom;
+    use std::sync::Arc;
+
+    fn seconds(s: f64) -> Ticks {
+        Ticks::from_seconds(s)
+    }
+
+    fn stream_project() -> (Project, Timeline) {
+        let mut project = Project::new("t");
+        project.media.push(Arc::new(Media {
+            id: MediaId(2),
+            name: "xqcTest.mp4".into(),
+            path: "x.mp4".into(),
+            fingerprint: "f".into(),
+            kind: MediaKind::Video {
+                length: seconds(30_000.0),
+                rate: Rate::THIRTY,
+                width: 1280,
+                height: 720,
+                has_sound: true,
+            },
+            word_fixes: Vec::new(),
+        }));
+        let mut t = Timeline::new(editor_core::TimelineId(1), "Edit");
+        t.captions.on = true;
+        // Two clips that touch, in the part of the file nobody asked words for.
+        t.main.push(Clip::new(
+            ClipId(1),
+            Source::Media(MediaId(2)),
+            seconds(1800.0),
+            Frames(30 * 60),
+        ));
+        t.main.push(Clip::new(
+            ClipId(2),
+            Source::Media(MediaId(2)),
+            seconds(1860.0),
+            Frames(30 * 60),
+        ));
+        (project, t)
+    }
+
+    fn words_status(words: WordsStatus, heard: Vec<Span>) -> HashMap<MediaId, MediaStatus> {
+        let mut all = HashMap::new();
+        all.insert(
+            MediaId(2),
+            MediaStatus {
+                id: MediaId(2),
+                missing: false,
+                plays: PlayFrom::Original,
+                ready: 100,
+                words,
+                app_sound: false,
+                words_heard: heard,
+            },
+        );
+        all
+    }
+
+    #[test]
+    fn footage_without_words_is_named_for_the_export_window_and_the_words_tab() {
+        let (project, t) = stream_project();
+        let none = words_status(WordsStatus::NotStarted, Vec::new());
+        let missing = words_missing(&project, &t, &none);
+        // Touching clips are one stretch: 30:00 to 32:00.
+        assert_eq!(missing, vec![(MediaId(2), seconds(1800.0), seconds(1920.0))]);
+        assert_eq!(
+            words_missing_text(&project, &missing),
+            "xqcTest.mp4 30:00 to 32:00"
+        );
+        // Words made for the first hour: nothing is missing.
+        let made = words_status(
+            WordsStatus::Partial { percent: 12 },
+            vec![Span {
+                from: Ticks::ZERO,
+                to: seconds(3600.0),
+            }],
+        );
+        assert!(words_missing(&project, &t, &made).is_empty());
+        // Words made for the first 31 minutes only: the second clip is still missing.
+        let part = words_status(
+            WordsStatus::Partial { percent: 5 },
+            vec![Span {
+                from: Ticks::ZERO,
+                to: seconds(1860.0),
+            }],
+        );
+        assert_eq!(
+            words_missing(&project, &t, &part),
+            vec![(MediaId(2), seconds(1860.0), seconds(1920.0))]
+        );
+        // A project from before: the words are all there.
+        let old = words_status(WordsStatus::Done, Vec::new());
+        assert!(words_missing(&project, &t, &old).is_empty());
+    }
     use editor_messages::{Connection, HistoryStep};
 
     fn status(state: AssistantState, changes: usize) -> AssistantStatus {

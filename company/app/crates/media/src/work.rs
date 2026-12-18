@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use editor_core::{
-    Media, MediaId, MediaKind, Project, Refused, Ticks, TimelineId, lay_out, refused,
+    Media, MediaId, MediaKind, Project, Refused, Span, Ticks, TimelineId, lay_out, refused,
 };
 use editor_desk::{Desk, Now};
 use editor_messages::{
@@ -26,6 +26,20 @@ use crate::procs::{Procs, last_lines};
 use crate::tools::Tools;
 
 /// What one stretch of the sound pass gives back: the wave and the loudness.
+/// Pictures: one sheet of small pictures covers this many seconds of video.
+pub const SHEET_SECONDS: u32 = editor_messages::address::THUMB_SECONDS * editor_messages::address::SHEET;
+
+/// One of the things that make a file ready, and how far it is.
+pub struct ReadyPart {
+    pub work: Work,
+    pub what: &'static str,
+    pub unit: &'static str,
+    /// 0 to 1, below 1 until it is whole.
+    pub fraction: f32,
+    /// Made so far, and in all, in `unit`s. None once whole.
+    pub counts: Option<(u32, u32)>,
+}
+
 type PassPart = Result<(Vec<u8>, Vec<u8>), Refused>;
 
 /// One piece of background work for ffmpeg.
@@ -55,6 +69,15 @@ impl Work {
     }
 }
 
+/// Someone asked for the words of `from..to` (seconds) of a file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WordsAsk {
+    pub id: u32,
+    pub media: MediaId,
+    pub from: f64,
+    pub to: f64,
+}
+
 pub struct ExportJob {
     pub id: JobId,
     pub timeline: TimelineId,
@@ -75,7 +98,13 @@ pub struct State {
     pub failed: HashMap<Work, String>,
     /// Asked for by someone, newest last. Done before everything else.
     pub wanted: Vec<Work>,
-    pub wanted_words: Option<(MediaId, f64, f64)>,
+    /// Stretches of files whose words someone asked for, newest last. Nothing is listened to without one.
+    pub words_asks: Vec<WordsAsk>,
+    pub next_ask: u32,
+    /// How many 10 ms frames of the sound each stretch of the sound pass has made so far, in all.
+    pub audio_frames: HashMap<MediaId, usize>,
+    /// When the work that is running began, to say how long is left.
+    pub began: HashMap<Work, Instant>,
     pub waves: HashMap<MediaId, Arc<Vec<u8>>>,
     pub ears: HashMap<MediaId, Arc<Ears>>,
     pub dirs: HashMap<MediaId, (String, PathBuf)>,
@@ -141,10 +170,6 @@ impl Shared {
 
     pub fn stopping(&self) -> bool {
         self.procs.is_stopping()
-    }
-
-    pub fn mark_media(&self, id: MediaId) {
-        self.lock().dirty_media.insert(id);
     }
 
     pub fn mark_jobs(&self) {
@@ -273,26 +298,33 @@ impl Shared {
                 original_plays: false,
             },
         };
-        let mut parts = Vec::new();
-        if media.kind.has_sound() {
-            parts.push(f32::from(u8::from(self.audio_done(media))));
-        }
-        if matches!(
-            media.kind,
-            MediaKind::Video { .. } | MediaKind::Image { .. } | MediaKind::Loop { .. }
-        ) {
-            parts.push(f32::from(u8::from(self.thumbs_done(media))));
-        }
-        if self.needs_pieces(media) {
-            parts.push(
-                self.pieces_ready(media).len() as f32 / Self::pieces_total(media).max(1) as f32,
-            );
-        }
+        let parts: Vec<f32> = self.parts(media).into_iter().map(|p| p.fraction).collect();
         let ready = if parts.is_empty() {
             100
         } else {
-            (parts.iter().sum::<f32>() / parts.len() as f32 * 100.0) as u8
+            // 100 only when every part is whole: a part that is nearly there shows 99.
+            let whole = parts.iter().all(|f| *f >= 1.0);
+            if whole {
+                100
+            } else {
+                ((parts.iter().sum::<f32>() / parts.len() as f32 * 100.0) as u8).min(99)
+            }
         };
+        let words_heard = now
+            .library
+            .speech
+            .get(&media.id)
+            .map(|s| {
+                if s.finished {
+                    vec![Span {
+                        from: Ticks::ZERO,
+                        to: media.kind.length().unwrap_or_default(),
+                    }]
+                } else {
+                    s.heard_stretches()
+                }
+            })
+            .unwrap_or_default();
         MediaStatus {
             id: media.id,
             missing,
@@ -300,7 +332,108 @@ impl Shared {
             ready,
             words: self.words_status(media, now),
             app_sound: is_library_sound(media, now),
+            words_heard,
         }
+    }
+
+    /// The things that make a file ready, each with how far it is: `what` for the job line, how many of how
+    /// many, and about how long is left.
+    pub fn parts(&self, media: &Media) -> Vec<ReadyPart> {
+        let mut out = Vec::new();
+        let length = media.kind.length().map_or(0.0, |l| l.seconds());
+        if media.kind.has_sound() {
+            let (fraction, counts) = if self.audio_done(media) {
+                (1.0, None)
+            } else {
+                let total = (length * 100.0).max(1.0);
+                let made = self
+                    .lock()
+                    .audio_frames
+                    .get(&media.id)
+                    .copied()
+                    .unwrap_or(0) as f64;
+                (
+                    (made / total).clamp(0.0, 0.99) as f32,
+                    Some((
+                        (made / 100.0 / 60.0).floor() as u32,
+                        (length / 60.0).ceil() as u32,
+                    )),
+                )
+            };
+            out.push(ReadyPart {
+                work: Work::Audio(media.id),
+                what: "Sound",
+                unit: "min",
+                fraction,
+                counts,
+            });
+        }
+        if matches!(
+            media.kind,
+            MediaKind::Video { .. } | MediaKind::Image { .. } | MediaKind::Loop { .. }
+        ) {
+            let (fraction, counts) = if self.thumbs_done(media) {
+                (1.0, None)
+            } else {
+                let total = Self::sheets_total(media).max(1);
+                let made = self.sheets_made(media).min(total);
+                (
+                    (made as f32 / total as f32).min(0.99),
+                    Some((made, total)),
+                )
+            };
+            out.push(ReadyPart {
+                work: Work::Thumbs(media.id),
+                what: "Pictures",
+                unit: "sheets",
+                fraction,
+                counts,
+            });
+        }
+        if self.needs_pieces(media) {
+            let (made, total) = (
+                self.pieces_ready(media).len() as u32,
+                Self::pieces_total(media).max(1),
+            );
+            out.push(ReadyPart {
+                work: Work::Piece(media.id, 0),
+                what: "Preview copy",
+                unit: "pieces",
+                fraction: made as f32 / total as f32,
+                counts: (made < total).then_some((made, total)),
+            });
+        }
+        out
+    }
+
+    /// How many sheets of small pictures a file has when all are made.
+    pub fn sheets_total(media: &Media) -> u32 {
+        match media.kind {
+            MediaKind::Video { length, .. } | MediaKind::Loop { length, .. } => {
+                (length.seconds() / f64::from(SHEET_SECONDS)).ceil().max(1.0) as u32
+            }
+            _ => 1,
+        }
+    }
+
+    /// How many sheets are on disk now.
+    pub fn sheets_made(&self, media: &Media) -> u32 {
+        std::fs::read_dir(self.dir(media).join("thumbs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".jpg"))
+            .count() as u32
+    }
+
+    /// About how many seconds are left of work that began `began` ago and is `fraction` done.
+    pub fn seconds_left(&self, work: Work, fraction: f32) -> Option<u32> {
+        let began = self.lock().began.get(&work).copied()?;
+        if fraction < 0.03 || fraction >= 1.0 {
+            return None;
+        }
+        let spent = began.elapsed().as_secs_f64();
+        Some((spent * f64::from(1.0 - fraction) / f64::from(fraction)).ceil() as u32)
     }
 
     pub fn words_status(&self, media: &Media, now: &Now) -> WordsStatus {
@@ -319,18 +452,33 @@ impl Shared {
             // Not kept as a failure of this file: once the model is put in place, the words start by themselves.
             return WordsStatus::Failed { message };
         }
-        let Some(speech) = speech else {
-            return WordsStatus::NotStarted;
-        };
-        if speech.finished {
+        if let Some(speech) = speech
+            && speech.finished
+        {
             return if speech.words.is_empty() {
                 WordsStatus::NoSpeech
             } else {
                 WordsStatus::Done
             };
         }
-        WordsStatus::Working {
-            percent: heard_percent(speech, media),
+        // What was asked for and is not there yet: the newest ask first, as it is made first.
+        let asked = self
+            .lock()
+            .words_asks
+            .iter()
+            .rev()
+            .find(|a| a.media == media.id)
+            .copied();
+        if let Some(ask) = asked {
+            return WordsStatus::Working {
+                percent: ask_percent(speech, &ask),
+            };
+        }
+        match speech {
+            Some(speech) if !speech.heard.is_empty() => WordsStatus::Partial {
+                percent: heard_percent(speech, media),
+            },
+            _ => WordsStatus::NotStarted,
         }
     }
 
@@ -418,6 +566,7 @@ impl Shared {
             .into_iter()
             .find(|(_, w)| !state.running.contains(w))?;
         state.running.insert(work);
+        state.began.insert(work, Instant::now());
         state.wanted.retain(|w| *w != work);
         state.dirty_jobs = true;
         Some(work)
@@ -452,6 +601,7 @@ impl Shared {
             let result = self.do_work(work);
             let mut state = self.lock();
             state.running.remove(&work);
+            state.began.remove(&work);
             if let Err(problem) = result
                 && !self.stopping()
             {
@@ -612,6 +762,37 @@ impl Shared {
         let folder = self.dir(media).join("thumbs");
         let _ = std::fs::remove_dir_all(&folder);
         make_dir(Some(&folder))?;
+        let ranges = thumb_ranges(media);
+        let results: Vec<Result<(), Refused>> = std::thread::scope(|scope| {
+            let started: Vec<_> = ranges
+                .iter()
+                .map(|range| {
+                    let folder = &folder;
+                    scope.spawn(move || self.thumbs_range(media, folder, *range))
+                })
+                .collect();
+            started
+                .into_iter()
+                .map(|t| {
+                    t.join()
+                        .unwrap_or_else(|_| Err(refused("internal", "The picture pass stopped.")))
+                })
+                .collect()
+        });
+        for result in results {
+            result?;
+        }
+        write_whole(&folder.join("done"), b"1").map_err(|e| refused("cannot_write", e.to_string()))
+    }
+
+    /// Make the sheets `first..first + count` (the last range goes to the end): one ffmpeg that looks at
+    /// its own part of the file. Sheets are numbered over the whole file, so the ranges do not meet.
+    fn thumbs_range(
+        &self,
+        media: &Media,
+        folder: &Path,
+        range: ThumbRange,
+    ) -> Result<(), Refused> {
         let tile = format!(
             "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,tile={n}x1",
             w = editor_messages::address::THUMB_WIDTH,
@@ -620,9 +801,15 @@ impl Shared {
         );
         let mut command = self.tools.ffmpeg();
         let filter = if matches!(media.kind, MediaKind::Video { .. }) {
-            // Only key frames are decoded, which is why a whole stream takes seconds. `fps` then
-            // makes exactly one picture every few seconds out of them.
-            command.args(["-skip_frame", "nokey"]);
+            // Only key frames are decoded. `fps` then makes exactly one picture every few seconds
+            // out of them. One thread each: the ranges run side by side.
+            command.args(["-threads", "1", "-skip_frame", "nokey"]);
+            if range.from_seconds > 0 {
+                command.args(["-ss", &range.from_seconds.to_string()]);
+            }
+            if let Some(count) = range.seconds {
+                command.args(["-t", &count.to_string()]);
+            }
             format!("fps=1/{},{tile}", editor_messages::address::THUMB_SECONDS)
         } else {
             tile
@@ -641,11 +828,16 @@ impl Shared {
             "-atomic_writing",
             "1",
             "-start_number",
-            "0",
+            &range.first_sheet.to_string(),
         ]);
+        // Exactly its own sheets: the picture filter may find one more frame at the very end of its part, and
+        // that would be a sheet that belongs to the next range.
+        if let Some(seconds) = range.seconds.filter(|_| matches!(media.kind, MediaKind::Video { .. })) {
+            command.args(["-frames:v", &(seconds / SHEET_SECONDS).to_string()]);
+        }
         command.arg(folder.join("%d.jpg"));
         self.procs.run_ok(command)?;
-        write_whole(&folder.join("done"), b"1").map_err(|e| refused("cannot_write", e.to_string()))
+        Ok(())
     }
 
     fn preview_piece(&self, media: &Media, n: u32) -> Result<(), Refused> {
@@ -895,8 +1087,10 @@ impl Shared {
                 joined.resize(joined.len() + frames_each.saturating_sub(part.len()), 0);
             }
         }
+        let made: usize = all.iter().map(Vec::len).sum();
         drop(all);
         let mut state = self.lock();
+        state.audio_frames.insert(media, made);
         state.waves.insert(media, Arc::new(joined));
         state.dirty_media.insert(media);
     }
@@ -926,10 +1120,23 @@ impl Shared {
 
     /// Sends what changed, at most four times a second.
     pub fn ticker_thread(self: &Arc<Self>) {
+        let mut ticks = 0u32;
         while !self.stopping() {
             std::thread::sleep(Duration::from_millis(250));
+            ticks = ticks.wrapping_add(1);
             let (media, jobs) = {
                 let mut state = self.lock();
+                // What is running moves on disk without anyone telling us: once a second, look again, so the
+                // counts and the time left never stand still while work goes on.
+                if ticks.is_multiple_of(4) {
+                    let busy: Vec<MediaId> = state.running.iter().map(|w| w.media()).collect();
+                    let words = state.words_running;
+                    if !busy.is_empty() || words.is_some() {
+                        state.dirty_media.extend(busy);
+                        state.dirty_media.extend(words);
+                        state.dirty_jobs = true;
+                    }
+                }
                 (
                     std::mem::take(&mut state.dirty_media),
                     std::mem::take(&mut state.dirty_jobs),
@@ -962,43 +1169,83 @@ impl Shared {
             .iter()
             .filter(|m| Path::new(&m.path).exists())
         {
-            let status = self.status(media, now);
-            if status.ready < 100
-                && !self
-                    .lock()
-                    .failed
-                    .keys()
-                    .any(|w| w.media() == media.id && !matches!(w, Work::Sound(..)))
-            {
-                let state = if running.contains(&media.id) {
-                    JobState::Running
-                } else {
-                    JobState::Waiting
-                };
-                jobs.push(Job {
-                    id: JobId(1_000_000 + media.id.0),
-                    kind: JobKind::GettingReady { media: media.id },
-                    title: format!("Getting {} ready", media.name),
-                    percent: status.ready,
-                    seconds_left: None,
-                    state,
-                });
+            let failed_here = self
+                .lock()
+                .failed
+                .keys()
+                .any(|w| w.media() == media.id && !matches!(w, Work::Sound(..)));
+            if !failed_here {
+                // Every part has its own line: its own count, and its own time left.
+                for part in self.parts(media).into_iter().filter(|p| p.fraction < 1.0) {
+                    let state = if running.contains(&media.id)
+                        && self.lock().running.iter().any(|w| {
+                            w.media() == media.id
+                                && std::mem::discriminant(w) == std::mem::discriminant(&part.work)
+                        }) {
+                        JobState::Running
+                    } else {
+                        JobState::Waiting
+                    };
+                    let title = match part.counts {
+                        Some((made, total)) => format!(
+                            "{} of {}: {made} of {total} {}",
+                            part.what, media.name, part.unit
+                        ),
+                        None => format!("{} of {}", part.what, media.name),
+                    };
+                    jobs.push(Job {
+                        id: JobId(1_000_000 + media.id.0 * 4 + part_number(part.work)),
+                        kind: JobKind::GettingReady { media: media.id },
+                        title,
+                        percent: (part.fraction * 100.0) as u8,
+                        seconds_left: if state == JobState::Running {
+                            self.seconds_left(part.work, part.fraction)
+                        } else {
+                            None
+                        },
+                        state,
+                    });
+                }
             }
-            if let WordsStatus::Working { percent } = status.words {
-                let state = if words_running == Some(media.id) {
-                    JobState::Running
-                } else {
-                    JobState::Waiting
-                };
-                jobs.push(Job {
-                    id: JobId(2_000_000 + media.id.0),
-                    kind: JobKind::Words { media: media.id },
-                    title: format!("Writing down words of {}", media.name),
-                    percent,
-                    seconds_left: None,
-                    state,
-                });
+        }
+        // One line for each ask for words, the one that is made first at the top.
+        let (asks, speed) = {
+            let state = self.lock();
+            (state.words_asks.clone(), state.words_speed)
+        };
+        for ask in asks.iter().rev() {
+            let Some(media) = now.project.media(ask.media) else {
+                continue;
+            };
+            if self.lock().words_failed.contains_key(&media.id) {
+                continue;
             }
+            let speech = now.library.speech.get(&media.id);
+            let percent = ask_percent(speech, ask);
+            let left = speech.map_or(ask.to - ask.from, |s| {
+                (ask.to - ask.from) - s.heard_within(Ticks::from_seconds(ask.from), Ticks::from_seconds(ask.to)).seconds()
+            });
+            let first = asks.iter().rev().find(|a| a.media == ask.media) == Some(ask);
+            let state = if words_running == Some(media.id) && first {
+                JobState::Running
+            } else {
+                JobState::Waiting
+            };
+            jobs.push(Job {
+                id: JobId(2_000_000 + ask.id),
+                kind: JobKind::Words { media: media.id },
+                title: format!(
+                    "Getting the words of {}, {} to {}",
+                    media.name,
+                    editor_core::words::clock(Ticks::from_seconds(ask.from)),
+                    editor_core::words::clock(Ticks::from_seconds(ask.to))
+                ),
+                percent,
+                seconds_left: speed
+                    .filter(|s| *s > 0.0)
+                    .map(|s| (left.max(0.0) / s).ceil() as u32),
+                state,
+            });
         }
         jobs
     }
@@ -1012,6 +1259,61 @@ pub fn make_dir(folder: Option<&Path>) -> Result<(), Refused> {
             format!("Can't make {}: {e}", folder.display()),
         )
     })
+}
+
+/// One of the stretches of the picture pass: where it starts, how long (None: to the end), and the number of its first sheet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThumbRange {
+    pub from_seconds: u32,
+    pub seconds: Option<u32>,
+    pub first_sheet: u32,
+}
+
+/// How many ffmpegs make the sheets of a long video side by side. With the three of the sound pass this
+/// is nine programs at most, one thread each.
+pub const THUMB_RANGES: u32 = 6;
+/// Shorter videos than this are one pass.
+const THUMB_SPLIT_FROM: f64 = 600.0;
+
+/// Cut the sheets of a file into stretches of whole sheets.
+pub fn thumb_ranges(media: &Media) -> Vec<ThumbRange> {
+    let total = Shared::sheets_total(media);
+    let long = matches!(media.kind, MediaKind::Video { .. })
+        && media.kind.length().is_some_and(|l| l.seconds() > THUMB_SPLIT_FROM);
+    if !long || total < 2 {
+        return vec![ThumbRange {
+            from_seconds: 0,
+            seconds: None,
+            first_sheet: 0,
+        }];
+    }
+    let each = total.div_ceil(THUMB_RANGES);
+    (0..THUMB_RANGES)
+        .map(|n| n * each)
+        .take_while(|first| *first < total)
+        .map(|first| ThumbRange {
+            from_seconds: first * SHEET_SECONDS,
+            seconds: (first + each < total).then_some(each * SHEET_SECONDS),
+            first_sheet: first,
+        })
+        .collect()
+}
+
+fn part_number(work: Work) -> u32 {
+    match work {
+        Work::Audio(_) => 0,
+        Work::Thumbs(_) => 1,
+        Work::Piece(..) => 2,
+        _ => 3,
+    }
+}
+
+/// Percent of what was asked for that has been listened to.
+pub fn ask_percent(speech: Option<&Arc<editor_core::Speech>>, ask: &WordsAsk) -> u8 {
+    let (from, to) = (Ticks::from_seconds(ask.from), Ticks::from_seconds(ask.to));
+    let Some(speech) = speech else { return 0 };
+    let total = (to - from).0.max(1);
+    (speech.heard_within(from, to).0 * 100 / total).clamp(0, 100) as u8
 }
 
 /// Percent of a file that has been listened to.
@@ -1069,3 +1371,61 @@ pub(crate) fn is_short_sound(media: &Media) -> bool {
 }
 
 const SOUND_EFFECT_SECONDS: f64 = 8.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor_core::Rate;
+
+    fn video(seconds: f64) -> Media {
+        Media {
+            id: MediaId(2),
+            name: "stream.mp4".into(),
+            path: "stream.mp4".into(),
+            fingerprint: "x".into(),
+            kind: MediaKind::Video {
+                length: Ticks::from_seconds(seconds),
+                rate: Rate::THIRTY,
+                width: 1280,
+                height: 720,
+                has_sound: true,
+            },
+            word_fixes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_short_video_is_one_picture_pass_and_a_long_one_is_side_by_side_ranges() {
+        assert_eq!(thumb_ranges(&video(300.0)).len(), 1);
+        // The 8 h 35 min stream: 309 sheets, six ranges that meet exactly and are numbered over the file.
+        let media = video(30_898.944);
+        assert_eq!(Shared::sheets_total(&media), 309);
+        let ranges = thumb_ranges(&media);
+        assert_eq!(ranges.len(), THUMB_RANGES as usize);
+        assert_eq!(ranges[0].first_sheet, 0);
+        for pair in ranges.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            assert_eq!(a.from_seconds + a.seconds.expect("a length"), b.from_seconds);
+            assert_eq!(b.first_sheet * SHEET_SECONDS, b.from_seconds);
+        }
+        assert_eq!(ranges.last().expect("last").seconds, None);
+    }
+
+    #[test]
+    fn ranges_never_leave_a_sheet_out_or_make_one_twice() {
+        for length in [601.0, 999.0, 1250.0, 5000.0, 31_000.0] {
+            let media = video(length);
+            let total = Shared::sheets_total(&media);
+            let ranges = thumb_ranges(&media);
+            let mut next = 0;
+            for r in &ranges {
+                assert_eq!(r.first_sheet, next, "{length}");
+                next = match r.seconds {
+                    Some(s) => r.first_sheet + s / SHEET_SECONDS,
+                    None => total,
+                };
+            }
+            assert_eq!(next, total, "{length}");
+        }
+    }
+}

@@ -14,6 +14,8 @@ use crate::work::Shared;
 /// The first part is short, so the words under the playhead come quickly. The rest is in big parts.
 const FIRST_SECONDS: f64 = 60.0;
 const PART_SECONDS: f64 = 600.0;
+/// With a graphics card a part is shorter, so that what was asked for moves every 15 seconds or so.
+const GPU_PART_SECONDS: f64 = 300.0;
 /// A part should take about this long to write down, so the percentage moves every minute or so.
 const PART_WORK_SECONDS: f64 = 60.0;
 /// Sound heard on each side of a part and then thrown away, so words at the edge are whole.
@@ -49,55 +51,69 @@ impl Shared {
         }
     }
 
-    /// The next part of the next file to listen to, in seconds.
+    /// The next part to listen to, in seconds: inside the newest ask that is not all heard. Nothing is
+    /// listened to that nobody asked for.
     fn pick_words(&self) -> Option<(Media, f64, f64)> {
         // Nothing to try while Whisper or its model is missing: that is shown as it is, not as a failure.
         if self.tools.whisper_missing().is_some() {
             return None;
         }
         let now = self.desk.now();
-        let focus = self.focus(&now.project);
-        let (wanted, failed) = {
+        let (asks, failed) = {
             let s = self.lock();
-            (s.wanted_words, s.words_failed.clone())
-        };
-        let mut media: Vec<&Media> = now
-            .project
-            .media
-            .iter()
-            .map(|m| m.as_ref())
-            .filter(|m| {
-                m.kind.has_sound() && Path::new(&m.path).exists() && !failed.contains_key(&m.id)
-            })
-            .filter(|m| !now.library.speech.get(&m.id).is_some_and(|s| s.finished))
-            .filter(|m| !crate::work::is_library_sound(m, &now) && !crate::work::is_short_sound(m))
-            // Whisper needs the sound pass to be over: its numbers are what the words are checked with.
-            .filter(|m| {
-                self.dir(m).join("audio16k.s16").exists() && self.dir(m).join("loud.bin").exists()
-            })
-            .collect();
-        media.sort_by_key(|m| (wanted.is_none_or(|w| w.0 != m.id), focus.rank(m.id), m.id));
-        let file = *media.first()?;
-        let length = file.kind.length()?.seconds();
-        let heard: Vec<(f64, f64)> = now
-            .library
-            .speech
-            .get(&file.id)
-            .map(|s| {
-                s.heard
-                    .iter()
-                    .map(|h| (h.from.seconds(), h.to.seconds()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let target = match (wanted, focus.playhead) {
-            (Some((m, from, _)), _) if m == file.id => from,
-            (_, Some((m, at))) if m == file.id => at.seconds(),
-            _ => 0.0,
+            (s.words_asks.clone(), s.words_failed.clone())
         };
         let size = part_size(self.lock().words_speed, self.tools.whisper_on_gpu());
-        let (from, to) = next_part(&heard, length, target, size)?;
-        Some((file.clone(), from, to))
+        let mut done = Vec::new();
+        let mut found = None;
+        for ask in asks.iter().rev() {
+            let Some(file) = now.project.media.iter().find(|m| m.id == ask.media) else {
+                done.push(ask.id);
+                continue;
+            };
+            let speech = now.library.speech.get(&file.id);
+            if speech.is_some_and(|s| s.finished) || failed.contains_key(&file.id) {
+                done.push(ask.id);
+                continue;
+            }
+            if !file.kind.has_sound()
+                || crate::work::is_library_sound(file, &now)
+                || crate::work::is_short_sound(file)
+            {
+                done.push(ask.id);
+                continue;
+            }
+            if !Path::new(&file.path).exists() {
+                continue;
+            }
+            // Whisper needs the sound pass to be over: its numbers are what the words are checked with.
+            if !(self.dir(file).join("audio16k.s16").exists()
+                && self.dir(file).join("loud.bin").exists())
+            {
+                continue;
+            }
+            let length = file.kind.length()?.seconds();
+            let heard: Vec<(f64, f64)> = speech
+                .map(|s| {
+                    s.heard
+                        .iter()
+                        .map(|h| (h.from.seconds(), h.to.seconds()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            match next_part_in(&heard, ask.from.max(0.0), ask.to.min(length), size) {
+                Some((from, to)) => {
+                    found = Some((file.as_ref().clone(), from, to));
+                    break;
+                }
+                None => done.push(ask.id),
+            }
+        }
+        if !done.is_empty() {
+            self.lock().words_asks.retain(|a| !done.contains(&a.id));
+            self.changed.notify_all();
+        }
+        found
     }
 
     fn hear_part(&self, media: &Media, from: f64, to: f64) -> Result<(), String> {
@@ -259,10 +275,40 @@ fn cpu_args(cores: usize) -> Vec<String> {
 /// minute to write down, from the speed of the last part, so the percentage keeps moving.
 fn part_size(speed: Option<f64>, gpu: bool) -> f64 {
     match speed {
-        _ if gpu => PART_SECONDS,
+        _ if gpu => GPU_PART_SECONDS,
         Some(speed) => (speed * PART_WORK_SECONDS).clamp(30.0, PART_SECONDS),
         None => 60.0,
     }
+}
+
+/// The next part to listen to inside `lo..hi`: from the first moment there that is not heard, up to `size`
+/// long (a minute for the very first part of the ask, so that the first words come quickly). None when all
+/// of it is heard.
+pub fn next_part_in(heard: &[(f64, f64)], lo: f64, hi: f64, size: f64) -> Option<(f64, f64)> {
+    let mut spans: Vec<(f64, f64)> = heard.to_vec();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut at = lo;
+    let mut gap_end = hi;
+    let mut any = false;
+    for (a, b) in spans {
+        if b <= at {
+            continue;
+        }
+        if a > at + 0.05 {
+            gap_end = gap_end.min(a);
+            break;
+        }
+        any = true;
+        at = b;
+    }
+    if at >= hi - 0.05 {
+        return None;
+    }
+    let size = if any { size } else { size.min(FIRST_SECONDS) };
+    let to = (at + size).min(gap_end);
+    // Do not leave a sliver at the end of a gap.
+    let to = if gap_end - to < 5.0 { gap_end } else { to };
+    Some((at, to))
 }
 
 /// The next stretch to listen to, given what is heard. From `target` on if that is not heard, else
@@ -338,11 +384,32 @@ mod tests {
         assert_eq!(part_size(Some(0.5), false), 30.0);
         assert_eq!(part_size(Some(2.0), false), 120.0);
         assert_eq!(part_size(Some(500.0), false), PART_SECONDS);
-        assert_eq!(part_size(Some(0.5), true), PART_SECONDS);
+        assert_eq!(part_size(Some(0.5), true), GPU_PART_SECONDS);
         let args = cpu_args(20);
         assert!(args.windows(2).any(|w| w == ["-bs", "1"]));
         assert!(args.windows(2).any(|w| w == ["-t", "10"]));
         assert_eq!(cpu_args(2)[1], "4");
+    }
+
+    #[test]
+    fn an_ask_listens_to_its_own_stretch_only_a_minute_first() {
+        let first = next_part_in(&[], 1800.0, 3600.0, 300.0);
+        assert_eq!(first, Some((1800.0, 1860.0)));
+        let second = next_part_in(&[(1800.0, 1860.0)], 1800.0, 3600.0, 300.0);
+        assert_eq!(second, Some((1860.0, 2160.0)));
+        // A part never goes past the end of the ask.
+        assert_eq!(
+            next_part_in(&[(1800.0, 3500.0)], 1800.0, 3600.0, 300.0),
+            Some((3500.0, 3600.0))
+        );
+        assert_eq!(next_part_in(&[(1700.0, 3600.0)], 1800.0, 3600.0, 300.0), None);
+    }
+
+    #[test]
+    fn an_ask_skips_what_is_heard_and_stops_at_a_gap() {
+        // Heard 0..100 and 200..300: the ask 0..300 has its hole at 100..200 and no more.
+        let part = next_part_in(&[(0.0, 100.0), (200.0, 300.0)], 0.0, 300.0, 600.0);
+        assert_eq!(part, Some((100.0, 200.0)));
     }
 
     #[test]

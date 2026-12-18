@@ -510,6 +510,17 @@ fn ExportWindow() -> impl IntoView {
             .with(|all| all.values().filter(|m| m.missing && !m.app_sound).count())
     });
     let raw = Memo::new(move |_| say::raw_warning(e.timeline.read().raw_left().seconds()));
+    // Captions on, and footage whose words nobody has made: the captions would be missing there.
+    let words_missing = Memo::new(move |_| {
+        let (project, statuses) = (e.project.get(), e.media.get());
+        let open_id = chosen.get();
+        project
+            .timelines
+            .iter()
+            .filter(|t| open_id.contains(&t.id) && t.captions.on)
+            .flat_map(|t| say::words_missing(&project, t, &statuses))
+            .collect::<Vec<_>>()
+    });
     let summary = move || {
         let lengths: Vec<f64> = e.project.with(|p| {
             chosen
@@ -600,6 +611,13 @@ fn ExportWindow() -> impl IntoView {
                             <button aria-pressed=move || (size.get() == s).to_string() on:click=move |_| size.set(s)>{label}</button>
                         }).collect_view()}
                     </div></div>
+                <Show when=move || !words_missing.read().is_empty()>
+                    <div class="ask"><span></span><span class="pair">
+                        {move || format!("Captions are on, but the words are not made yet for {}. They will be missing from the video.", say::words_missing_text(&e.project.read(), &words_missing.read()))}
+                        <button class="b box" on:click=move |_| for (media, from, to) in words_missing.get_untracked() {
+                            e.send(Request::GetWords { media, from: Some(from), to: Some(to) });
+                        }>"Get the words"</button></span></div>
+                </Show>
                 <Show when=move || missing.get() != 0>
                     <div class="ask"><span></span><label class="pair"><input type="checkbox" class="check" on:change=move |ev| black.set(event_target_checked(&ev))/>
                         {move || format!("{} missing. Export without it (black).", if missing.get() == 1 { "1 file is".to_string() } else { format!("{} files are", missing.get()) })}</label></div>

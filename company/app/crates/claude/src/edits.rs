@@ -826,14 +826,21 @@ impl Session {
         };
         let near = o.get("near").map(ticks).transpose()?;
         let by_words = |v: &Value| matches!(v, Value::String(s) if !looks_like_time(s));
-        // With near, only the part around it must be written down. Without it, everything.
+        // With near, only the 10 minutes around it are made.
         match near {
             Some(n) => self.need_words(
                 m,
                 (n - Ticks::from_seconds(300.0)).max(Ticks::ZERO),
                 (n + Ticks::from_seconds(300.0)).min(length),
             )?,
-            None if by_words(from) || by_words(to) => self.need_words(m, Ticks::ZERO, length)?,
+            // Words are not made for the whole file here: the ones that exist are used, and Claude is told
+            // which stretches have none.
+            None if by_words(from) || by_words(to) => {
+                let note = self.words_note(m);
+                if !note.is_empty() {
+                    self.log.push(note);
+                }
+            }
             None => {}
         }
         let words = self.all_words(m)?;
@@ -1013,7 +1020,7 @@ impl Session {
         };
         let speech = self
             .speech(m)
-            .ok_or_else(|| refused("words_not_ready", "The words are not written down yet."))?;
+            .ok_or_else(|| refused("words_not_ready", "No words are made for this file yet. Ask for a stretch with words(m, from, to) first, then try again."))?;
         editor_core::words::span_of_words(&speech, first, last)
     }
 
@@ -2225,6 +2232,7 @@ fn hint_for(kind: editor_core::check::WarningKind) -> &'static str {
         }
         Overlap => "talk: 40 on the sound, or move one with at.",
         TwiceCaptioned => "t.captions({on: false}).",
+        NoWords => "words(m, from, to) for that stretch makes the words; then check again.",
     }
 }
 

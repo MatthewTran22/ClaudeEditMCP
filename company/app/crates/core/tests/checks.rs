@@ -414,3 +414,50 @@ fn it_is_quick_with_a_thousand_clips() {
     );
     assert!(start.elapsed().as_millis() < 500);
 }
+
+#[test]
+fn footage_whose_words_were_never_made_warns_and_made_words_do_not() {
+    // Words made for the first 30 seconds only: a piece from 40 to 44 has none.
+    let (mut project, _, media) = setup(360);
+    let mut speech = talk(&sentences());
+    speech.finished = false;
+    speech.heard = vec![span(0.0, 30.0)];
+    let library = library_with(media, speech);
+    put(&mut project, &library, media, &[(9.8, 14.2), (39.8, 44.2)]);
+    let found = warnings(&project, &library);
+    let no_words: Vec<&Warning> = found
+        .iter()
+        .filter(|w| w.kind == WarningKind::NoWords)
+        .collect();
+    assert_eq!(no_words.len(), 1, "{found:?}");
+    assert!(no_words[0].message.contains("not made"), "{no_words:?}");
+    // Nothing was heard at all: also a warning, and the captions are named when they are on.
+    let (mut project, _, media) = setup(360);
+    let library = Library::default();
+    put(&mut project, &library, media, &[(9.8, 14.2)]);
+    assert!(kinds(&warnings(&project, &library)).contains(&WarningKind::NoWords));
+    // The words are there (a project from before words were made on request): no warning.
+    let (mut project, library, media) = setup(360);
+    put(&mut project, &library, media, &[(9.8, 14.2), (39.8, 44.2)]);
+    assert!(!kinds(&warnings(&project, &library)).contains(&WarningKind::NoWords));
+}
+
+#[test]
+fn speech_knows_which_stretches_were_heard() {
+    let mut speech = talk(&sentences());
+    speech.finished = false;
+    speech.heard = vec![span(0.0, 30.0), span(30.0, 60.0), span(100.0, 130.0)];
+    assert!(speech.covers(seconds(5.0), seconds(55.0)), "parts that meet join");
+    assert!(!speech.covers(seconds(55.0), seconds(105.0)));
+    assert!(speech.covers(seconds(100.0), seconds(130.0)));
+    assert_eq!(speech.heard_within(seconds(0.0), seconds(200.0)), seconds(90.0));
+    assert_eq!(speech.heard_within(seconds(50.0), seconds(110.0)), seconds(20.0));
+    assert_eq!(
+        speech.heard_stretches(),
+        vec![span(0.0, 60.0), span(100.0, 130.0)]
+    );
+    // A file that is finished is covered everywhere, whatever its list of parts says (older projects).
+    speech.finished = true;
+    speech.heard.clear();
+    assert!(speech.covers(seconds(0.0), seconds(9000.0)));
+}

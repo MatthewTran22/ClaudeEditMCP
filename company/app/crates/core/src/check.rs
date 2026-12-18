@@ -36,6 +36,8 @@ pub enum WarningKind {
     Overlap,
     /// Our captions on a picture that already has words.
     TwiceCaptioned,
+    /// Footage in the edit whose words were never made: cuts in it cannot be checked, captions would be missing.
+    NoWords,
 }
 
 /// Names things the way a person would: a slice by its name, a label by its text, with the id behind.
@@ -165,12 +167,62 @@ pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout
             item: None,
         });
     }
+    found.extend(missing_words(&names, library, t, layout));
     found.extend(joins(&names, library, t, layout));
     found.extend(soft(&names, t, layout));
     found.extend(overlaps(&names, library, t, layout));
     found.extend(sentence_edges(&names, library, layout));
     found.extend(cuts_printed_words(&names, library, layout));
     found.sort_by_key(|w| (w.at, w.to));
+    found
+}
+
+/// Footage in the main lane whose words were never made. Words are made when someone asks, so this is
+/// normal for a long recording, but cuts there cannot be checked and captions would be missing.
+fn missing_words(names: &Names, library: &Library, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    let mut found = Vec::new();
+    let mut told = std::collections::HashSet::new();
+    for placed in &layout.clips {
+        let clip = &t.main[placed.index];
+        let Some(id) = clip.media() else { continue };
+        let Some(media) = names.project.media(id) else {
+            continue;
+        };
+        let is_app_sound = library
+            .sounds
+            .iter()
+            .any(|s| s.media.fingerprint == media.fingerprint);
+        if !media.kind.has_sound() || is_app_sound {
+            continue;
+        }
+        let end = clip.end(t.rate);
+        if library
+            .speech
+            .get(&id)
+            .is_some_and(|s| s.covers(clip.start, end))
+            || !told.insert(id)
+        {
+            continue;
+        }
+        let what = if t.captions.on {
+            "Cuts there cannot be checked, and the captions will be missing there."
+        } else {
+            "Cuts there cannot be checked."
+        };
+        found.push(Warning {
+            at: placed.from,
+            to: placed.to,
+            kind: WarningKind::NoWords,
+            message: format!(
+                "The words of {} are not made for {} to {}. {what} Get the words for this stretch first.",
+                media.name,
+                crate::words::clock(clip.start),
+                crate::words::clock(end),
+            ),
+            clip: Some(clip.id),
+            item: None,
+        });
+    }
     found
 }
 

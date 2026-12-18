@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use editor_core::words as spoken;
 use editor_core::*;
+use editor_messages::Request;
 use editor_ui_kit::{ClaudeMark, Dropdown, Icon, IconButton, Picture, times};
 use editor_ui_state::{Carried, SourceView, editor};
 use leptos::ev;
@@ -426,6 +427,38 @@ pub fn WordsTab() -> impl IntoView {
         };
         say::words_progress(&e.media.read(), &ids)
     };
+    // Footage whose words nobody has asked for yet. They are made when asked: here, or by Claude.
+    let missing = Memo::new(move |_| {
+        let (project, statuses) = (e.project.get(), e.media.get());
+        if whole.get() {
+            let Some(id) = current.get() else {
+                return Vec::new();
+            };
+            let length = project.media(id).and_then(|m| m.kind.length());
+            match (statuses.get(&id).map(|s| &s.words), length) {
+                (
+                    Some(
+                        editor_messages::WordsStatus::NotStarted
+                        | editor_messages::WordsStatus::Partial { .. },
+                    ),
+                    Some(length),
+                ) => vec![(id, editor_core::Ticks::ZERO, length)],
+                _ => Vec::new(),
+            }
+        } else {
+            crate::right::say::words_missing(&project, &e.timeline.get(), &statuses)
+        }
+    });
+    let get_words = move |_| {
+        for (id, from, to) in missing.get_untracked() {
+            let whole_file = whole.get_untracked();
+            e.send(Request::GetWords {
+                media: id,
+                from: (!whole_file).then_some(from),
+                to: (!whole_file).then_some(to),
+            });
+        }
+    };
     let nothing_to_show = move || {
         if rows.read().lines.is_empty() {
             Some(if e.timeline.read().main.is_empty() && !whole.get() {
@@ -433,7 +466,9 @@ pub fn WordsTab() -> impl IntoView {
             } else if whole.get() && current.get().is_none() {
                 "No file with sound yet."
             } else if heard_state().is_some() {
-                "The words are being written down."
+                "The words are being made."
+            } else if !missing.read().is_empty() {
+                "Words not made yet."
             } else {
                 "No words in this file."
             })
@@ -482,6 +517,14 @@ pub fn WordsTab() -> impl IntoView {
             </div>
         </Show>
         {move || heard_state().map(|text| view! { <p class="progress"><i class="spin"></i>{text}</p> })}
+        <Show when=move || heard_state().is_none() && !missing.read().is_empty()>
+            <div class="progress">
+                <span>{move || format!("Words not made yet for {}.", crate::right::say::words_missing_text(&e.project.read(), &missing.read()))}</span>
+                <button class="b box" on:click=get_words>
+                    {move || if whole.get() { "Get all the words" } else { "Get the words" }}
+                </button>
+            </div>
+        </Show>
         <div class="scroll words" node_ref=scroller on:scroll=on_scroll
             on:pointerdown=on_down on:pointermove=on_move
             on:dblclick=move |ev| if let Some(word) = word_under(ev.target()) { begin_fix(word) }>

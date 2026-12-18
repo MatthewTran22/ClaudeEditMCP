@@ -152,3 +152,36 @@ Small changes (hours): 3, 8, 10, the flags in 7, the text parts of 1. Medium: 1 
 - Do asks survive a restart? Suggested: no.
 - Should an export with captions on get the missing words by itself, or stop and ask? Suggested: stop, say which minutes, one button.
 - I could not see the window: whether the video plays at once and which "plays" answer the page gave was not observed. Worth one look by the tester by hand.
+
+## 9. After: what was built on branch player-import (17 December)
+
+Built: words only on request (asks list, per-ask percent and time left, "Get the words" in the Words tab and the file menu, warnings in check() and the export window, Claude's tools use only the words that exist), picture sheets in 6 parallel ranges, and counts with time left for every part of getting a file ready.
+
+### Sheets, measured on the real VOD (read only, output in scratchpad/editor/import-check, nothing else running, CPU about 8%)
+
+| | Before (one ffmpeg) | After (6 ffmpegs, one thread each) |
+|---|---|---|
+| Wall time | 184 s (3 min 4 s; the founder's own run in the app was 3 min 25 s while the sound pass ran beside it) | **32 s** |
+| Sheets | 309 | 309, every one the same size as the single pass (309 of 309) |
+| Threads | 1 | 6 (the app also runs the 3 sound ffmpegs beside it, so 9 at most) |
+| Speed | 168x real time | 960x real time |
+
+Gain: **5.7x**, 2 min 30 s saved. The single pass is CPU-bound (208 CPU seconds in the app), so a warm file cache does not explain the gain; the file was probably partly cached for the second run, which can only make "after" look a little better (not measured cold).
+
+A first try without a limit on the number of sheets in each range made one sheet wrong (the range before wrote one extra sheet over the first sheet of the next). Each range now stops after exactly its own sheets (`-frames:v`), and a test looks for it.
+
+### Import time now (estimate, from the measured parts)
+
+| Step | Before | After |
+|---|---|---|
+| Sound pass | 44 s | 44 s |
+| Sheets | 205 s (beside the sound pass) | about 35 s |
+| Words | 28.5 min on the GPU, nobody asked | 0 until asked; 0:00 to 30:00 about 95 s after the ask, the first minute about 15 s |
+| Getting ready bar | 50% for 2 min 40 s, then 100% | moves every second: "Sound of stream.mp4: 12 of 515 min", "Pictures of stream.mp4: 140 of 309 sheets", each with percent and about how long is left |
+
+Import is done in about 1 minute (sound pass 44 s, sheets in parallel beside it, facts 13 s). The GPU is idle until someone asks for words.
+
+### Not done
+- No "work ahead" setting (the founder has not decided). A Stop button for a words ask. Asking from the timeline for a chosen stretch (the Words tab asks for the footage of the open edit, or the whole file). Hardware decode for sheets and Whisper flags for the RTX card are untried.
+- Not seen in a page: no release build was made (the integrator builds). Everything is checked by tests, clippy native and wasm.
+- Four tests in media/tests/real.rs, `sounds::every_sound_is_listed_and_exists`, `the_model_message_names_a_real_folder_without_dots` and `the_two_guides_are_the_words_of_the_plan` fail in this worktree because they need untracked files (sounds, the speech model, bed_light_ragtime.wav) at paths outside it. They do not touch the changed code.

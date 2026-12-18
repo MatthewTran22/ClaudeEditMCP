@@ -263,7 +263,7 @@ impl MediaRoom {
 
     // ---- Words ----
 
-    /// Forget the words of a file and listen again.
+    /// Forget the words of a file and listen to all of it again.
     pub fn write_down_words(&self, media: MediaId) -> Result<(), Refused> {
         let file = self
             .shared
@@ -275,17 +275,80 @@ impl MediaRoom {
                 format!("{} has no sound to write down.", file.name),
             ));
         }
-        self.shared.lock().words_failed.remove(&media);
         self.shared.lock().delays.remove(&media);
         // Measured again for the new listening.
         let _ = std::fs::remove_file(self.shared.dir_of(&file).join("delay.txt"));
         self.shared.desk.forget_speech(media);
-        self.shared.mark_media(media);
+        self.ask_words(media, None, None, true)
+    }
+
+    /// Ask for the words of a stretch of a file (None: from the start, to the end). The words that are
+    /// there stay. The newest ask is made first. `retry`: a person asking again after a failure.
+    pub fn ask_words(
+        &self,
+        media: MediaId,
+        from: Option<Ticks>,
+        to: Option<Ticks>,
+        retry: bool,
+    ) -> Result<(), Refused> {
+        let file = self
+            .shared
+            .media_of(media)
+            .ok_or_else(|| refused("no_such_media", "That file is not in the project."))?;
+        if !file.kind.has_sound() {
+            return Err(refused(
+                "no_sound",
+                format!("{} has no sound to write down.", file.name),
+            ));
+        }
+        let length = file.kind.length().map_or(0.0, |l| l.seconds());
+        let from = from.map_or(0.0, |t| t.seconds()).clamp(0.0, length);
+        let to = to.map_or(length, |t| t.seconds()).clamp(0.0, length);
+        if to <= from {
+            return Ok(());
+        }
+        {
+            let mut state = self.shared.lock();
+            if retry {
+                state.words_failed.remove(&media);
+            }
+            // The same ask again goes to the front, it is not made twice.
+            state
+                .words_asks
+                .retain(|a| !(a.media == media && a.from == from && a.to == to));
+            state.next_ask += 1;
+            let id = state.next_ask;
+            state.words_asks.push(work::WordsAsk {
+                id,
+                media,
+                from,
+                to,
+            });
+            let extra = state.words_asks.len().saturating_sub(40);
+            state.words_asks.drain(..extra);
+            state.dirty_media.insert(media);
+            state.dirty_jobs = true;
+        }
         self.shared.wake.notify_all();
         Ok(())
     }
 
+    /// How far the words of a stretch are: percent, and about how many seconds are left.
+    pub fn words_progress(&self, media: MediaId, from: Ticks, to: Ticks) -> (u8, Option<u32>) {
+        let now = self.shared.desk.now();
+        let speech = now.library.speech.get(&media);
+        let total = (to - from).seconds().max(0.001);
+        let heard = speech.map_or(0.0, |s| s.heard_within(from, to).seconds());
+        let percent = (heard / total * 100.0).clamp(0.0, 100.0) as u8;
+        let speed = self.shared.lock().words_speed.filter(|s| *s > 0.0);
+        (
+            percent,
+            speed.map(|s| ((total - heard).max(0.0) / s).ceil() as u32),
+        )
+    }
+
     /// Wait until the words of a stretch are there. False if they still are not after `longest`.
+    /// The ask stays when it runs out: the words go on being made.
     pub fn wait_for_words(
         &self,
         media: MediaId,
@@ -303,12 +366,12 @@ impl MediaRoom {
         if self.shared.tools.whisper_missing().is_some() {
             return false;
         }
-        self.shared.lock().wanted_words = Some((media, from.seconds(), to.seconds()));
-        self.shared.wake.notify_all();
+        if self.ask_words(media, Some(from), Some(to), false).is_err() {
+            return false;
+        }
         let mut state = self.shared.lock();
         loop {
             if self.shared.words_ready(media, from, to) {
-                state.wanted_words = None;
                 return true;
             }
             if state.words_failed.contains_key(&media) || self.shared.stopping() {

@@ -1,6 +1,6 @@
 use editor_core::review::{ReviewRow, RowId};
 use editor_core::{
-    Command, Frames, InsertAt, LaneKind, Made, MediaId, SliceId, Speech, Stretch, TimelineId,
+    Command, Frames, InsertAt, LaneKind, Made, MediaId, SliceId, Speech, Stretch, Ticks, TimelineId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -121,8 +121,16 @@ pub enum Request {
     },
     /// The sounds that come with the app.
     Sounds,
+    /// Forget the words of a file and listen to all of it again.
     WriteDownWords {
         media: MediaId,
+    },
+    /// Make the words of a stretch of a file (None: from the start, to the end). The words that are
+    /// there stay. The newest ask goes first.
+    GetWords {
+        media: MediaId,
+        from: Option<Ticks>,
+        to: Option<Ticks>,
     },
     Export {
         order: ExportOrder,

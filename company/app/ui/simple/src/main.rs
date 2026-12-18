@@ -437,6 +437,9 @@ fn media_state(
         WordsStatus::Working { percent } => {
             view! { <span class="dim">{format!("words {percent}%")}</span> }.into_any()
         }
+        WordsStatus::Partial { percent } => {
+            view! { <span class="dim">{format!("words {percent}%")}</span> }.into_any()
+        }
         WordsStatus::Done => view! { <span class="dim">"words ready"</span> }.into_any(),
         WordsStatus::NoSpeech => view! { <span class="dim">"no speech"</span> }.into_any(),
         WordsStatus::Failed { message } => view! {

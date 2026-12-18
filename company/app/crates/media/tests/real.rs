@@ -691,6 +691,55 @@ fn words_on_the_stream_are_checked_against_the_sound() {
 }
 
 #[test]
+fn a_long_video_gets_its_sheets_side_by_side_and_says_how_far_each_part_is() {
+    let r = room("sheets-parallel");
+    let path = r.fixture("long.mp4", 1250);
+    // Nothing runs while it is paused, so the counts can be looked at.
+    r.media.pause(true);
+    let id = r.add(&path);
+    let titles = |r: &Room| r.media.jobs().into_iter().map(|j| (j.title, j.percent)).collect::<Vec<_>>();
+    let first = titles(&r);
+    assert!(
+        first.iter().any(|(t, p)| t == "Sound of long.mp4: 0 of 21 min" && *p == 0),
+        "{first:?}"
+    );
+    assert!(
+        first.iter().any(|(t, p)| t == "Pictures of long.mp4: 0 of 13 sheets" && *p == 0),
+        "{first:?}"
+    );
+    // Five of the 13 sheets are there: "5 of 13", 38 percent, and the file is a fifth ready (sound 0, pictures 38).
+    let folder = r.media.cache_folder(id).expect("folder").join("thumbs");
+    std::fs::create_dir_all(&folder).unwrap();
+    for n in 0..5 {
+        std::fs::write(folder.join(format!("{n}.jpg")), b"x").unwrap();
+    }
+    let now = titles(&r);
+    assert!(
+        now.iter().any(|(t, p)| t == "Pictures of long.mp4: 5 of 13 sheets" && *p == 38),
+        "{now:?}"
+    );
+    assert_eq!(r.media.statuses()[0].ready, 19);
+    // Let it work: every sheet is made once, numbered over the whole file, and the marker comes last.
+    r.media.pause(false);
+    r.wait("the file to be ready", 240, |r| r.media.statuses()[0].ready == 100);
+    let folder = r.media.cache_folder(id).expect("folder").join("thumbs");
+    for n in 0..13 {
+        let sheet = folder.join(format!("{n}.jpg"));
+        assert!(sheet.exists(), "sheet {n} is missing");
+        assert!(std::fs::metadata(&sheet).unwrap().len() > 100, "sheet {n} is empty");
+    }
+    assert!(!folder.join("13.jpg").exists(), "a sheet too many");
+    // Every sheet but the last holds its twenty pictures: none is a leftover of the range before it.
+    let mut sizes: Vec<u64> = (0..12)
+        .map(|n| std::fs::metadata(folder.join(format!("{n}.jpg"))).unwrap().len())
+        .collect();
+    sizes.sort_unstable();
+    let middle = sizes[sizes.len() / 2];
+    assert!(sizes[0] * 2 > middle, "a sheet with few pictures: {sizes:?}");
+    assert!(folder.join("done").exists());
+}
+
+#[test]
 fn words_go_through_the_whole_way_with_corrected_times() {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let tools_dir = std::env::temp_dir().join(format!("editor-fake-tools-{}", std::process::id()));
@@ -743,24 +792,69 @@ fn words_go_through_the_whole_way_with_corrected_times() {
         .made
         .media[0];
     media.new_files(&[id]);
-    // The first part is a minute at the playhead; then we stop, as if the app was closed, and open again:
-    // the rest follows by itself from where it was.
+    // Importing starts no words: wait until the sound is looked at, then see that nothing listens.
+    let end = Instant::now() + Duration::from_secs(60);
+    while media.statuses()[0].ready < 100 {
+        assert!(Instant::now() < end, "{:?}", media.statuses());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(media.statuses()[0].words, WordsStatus::NotStarted);
+    assert!(!desk.now().library.speech.contains_key(&id));
+    assert!(
+        !media
+            .jobs()
+            .iter()
+            .any(|j| matches!(j.kind, editor_messages::JobKind::Words { .. }))
+    );
+    // A stretch asked for is the only thing made: 10 to 50 seconds, with its own words and nothing past it.
     assert!(media.wait_for_words(
         id,
         Ticks::from_seconds(10.0),
         Ticks::from_seconds(50.0),
         Duration::from_secs(60)
     ));
+    let one = desk.now().library.speech.get(&id).expect("speech").clone();
+    assert_eq!(one.heard_stretches().len(), 1, "{:?}", one.heard);
+    assert!((one.heard_stretches()[0].from.seconds() - 10.0).abs() < 0.1);
+    assert!((one.heard_stretches()[0].to.seconds() - 50.0).abs() < 0.1);
+    assert!(!one.words.is_empty());
+    assert!(
+        one.words
+            .iter()
+            .all(|w| w.start.seconds() > 9.5 && w.start.seconds() < 50.5)
+    );
+    assert!(matches!(
+        media.statuses()[0].words,
+        WordsStatus::Partial { .. }
+    ));
+    assert_eq!(media.statuses()[0].words_heard.len(), 1);
+    // A second ask that overlaps the first only makes the new part, and the two join without doubled words.
+    assert!(media.wait_for_words(
+        id,
+        Ticks::from_seconds(40.0),
+        Ticks::from_seconds(90.0),
+        Duration::from_secs(60)
+    ));
+    let two = desk.now().library.speech.get(&id).expect("speech").clone();
+    assert_eq!(two.heard_stretches().len(), 1, "{:?}", two.heard);
+    assert!((two.heard_stretches()[0].to.seconds() - 90.0).abs() < 0.1);
+    assert!(two.words.len() > one.words.len());
+    for pair in two.words.windows(2) {
+        assert_ne!(pair[0].key(), pair[1].key(), "a word at the join twice");
+    }
+    // Stopped and opened again: nothing carries on by itself.
     media.stop();
     assert_eq!(media.programs_running(), 0);
-    let before = desk
-        .now()
-        .library
-        .speech
-        .get(&id)
-        .map_or(0, |s| s.words.len());
-    assert!(before > 0 && !matches!(media.statuses()[0].words, WordsStatus::Done));
     let media = MediaRoom::start(desk.clone(), tools.clone());
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(matches!(
+        media.statuses()[0].words,
+        WordsStatus::Partial { .. }
+    ));
+    assert_eq!(desk.now().library.speech.get(&id).expect("speech").heard.len(), 2);
+    // "Get all the words": the rest is made, and the file is finished.
+    media.ask_words(id, None, None, true).expect("ask");
     let end = Instant::now() + Duration::from_secs(60);
     while !matches!(media.statuses()[0].words, WordsStatus::Done) {
         assert!(Instant::now() < end, "{:?}", media.statuses()[0].words);
