@@ -16,6 +16,7 @@ editor-messages = { path = "crates/messages" }
 editor-desk = { path = "crates/desk" }
 editor-playback = { path = "crates/playback" }
 editor-media = { path = "crates/media" }
+editor-draw = { path = "crates/draw" }
 editor-engine = { path = "crates/engine" }
 editor-desktop = { path = "crates/desktop" }
 editor-ui-kit = { path = "ui/kit" }

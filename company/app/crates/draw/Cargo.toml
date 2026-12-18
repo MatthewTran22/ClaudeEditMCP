@@ -1,0 +1,19 @@
+[package]
+name = "editor-draw"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Draws the little characters and props into pixels. The export (native) and the page (wasm) use the same code, so both look the same. No files, no threads, no fonts."
+
+[dependencies]
+editor-core.workspace = true
+tiny-skia = "0.12"
+
+[features]
+# Only for the native-against-wasm check: builds the small program `tools/compare.mjs` loads.
+wasm-probe = []
+
+[[example]]
+name = "wasm_probe"
+crate-type = ["cdylib"]
+required-features = ["wasm-probe"]
