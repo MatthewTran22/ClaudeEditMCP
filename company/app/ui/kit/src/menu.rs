@@ -5,6 +5,8 @@ use leptos::ev;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::on_window;
+
 /// One row of a menu.
 #[derive(Clone)]
 pub enum Entry {
@@ -163,7 +165,7 @@ pub fn MenuLayer(menus: Menus) -> impl IntoView {
         }
     });
 
-    window_event_listener(ev::pointerdown, move |e| {
+    on_window(ev::pointerdown, move |e| {
         let inside = node.get_untracked().is_some_and(|menu| {
             e.target()
                 .and_then(|t| t.dyn_into::<web_sys::Node>().ok())
@@ -173,8 +175,8 @@ pub fn MenuLayer(menus: Menus) -> impl IntoView {
             menus.close();
         }
     });
-    window_event_listener(ev::resize, move |_| menus.close());
-    window_event_listener(ev::blur, move |_| menus.close());
+    on_window(ev::resize, move |_| menus.close());
+    on_window(ev::blur, move |_| menus.close());
 
     let on_key = move |e: web_sys::KeyboardEvent| {
         let Some(menu) = node.get_untracked() else {

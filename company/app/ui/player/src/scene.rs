@@ -11,13 +11,67 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlElement, HtmlImageElement, HtmlVideoElement};
 
-use crate::pure::{layer_css, needs_seek, source_of, video_trouble};
+use crate::pure::{SPARE_VIDEOS, layer_css, needs_seek, opens_in_windows, source_of, video_trouble};
 use crate::text;
+
+thread_local! {
+    /// Files whose windows did not work (the engine could not make one): they are opened as a whole.
+    static NO_WINDOWS: std::cell::RefCell<HashSet<MediaId>> = std::cell::RefCell::new(HashSet::new());
+}
+
+thread_local! {
+    /// The windows the page asked the engine to make ahead of time, the latest few. The engine keeps
+    /// `KEPT` windows of a file, so this list is as short.
+    static WARMED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Asks the engine to make the windows of videos that start soon, so that a cut finds its picture ready:
+/// a window is made on the first ask, which takes about a second. Only a header comes back.
+pub fn warm(layers: &[Layer], what: &Show) {
+    for layer in layers {
+        let Paint::Video { media, at, .. } = &layer.paint else {
+            continue;
+        };
+        let plays = what.media.get(media).map(|s| s.plays.clone()).unwrap_or_default();
+        let (url, _) = source_of(*media, &plays, *at, in_windows(what.project, *media));
+        if !url.contains("/window/") {
+            continue;
+        }
+        let new = WARMED.with(|w| {
+            let mut w = w.borrow_mut();
+            if w.contains(&url) {
+                return false;
+            }
+            w.push(url.clone());
+            if w.len() > 6 {
+                w.remove(0);
+            }
+            true
+        });
+        if new {
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = gloo_net::http::Request::get(&url)
+                    .method(gloo_net::http::Method::HEAD)
+                    .send()
+                    .await;
+            });
+        }
+    }
+}
+
+/// Whether a file is opened through windows now.
+fn in_windows(project: &Project, media: MediaId) -> bool {
+    let file = project.media(media);
+    let failed = NO_WINDOWS.with(|n| n.borrow().contains(&media));
+    opens_in_windows(
+        file.and_then(|m| m.kind.length()),
+        file.is_some_and(|m| m.kind.size().is_some()),
+        failed,
+    )
+}
 
 /// How long before a cut the next video starts running, hidden, in seconds.
 const PREROLL: f64 = 0.1;
-/// How many unused videos are kept open.
-const SPARE: usize = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -72,6 +126,8 @@ pub struct Scene {
     spare: Vec<(String, HtmlVideoElement)>,
     on_load: Closure<dyn FnMut()>,
     redraw: RwSignal<u32>,
+    /// The clock runs: videos are playing, not standing at exact places.
+    moving: bool,
 }
 
 impl Scene {
@@ -84,10 +140,12 @@ impl Scene {
             // Words get their size from their picture, which is not known until it has loaded.
             on_load: Closure::new(move || redraw.update(|n| *n += 1)),
             redraw,
+            moving: false,
         }
     }
 
     pub fn show(&mut self, what: &Show) -> Seen {
+        self.moving = what.running;
         self.stop_direct();
         let mut seen = Seen::default();
         let mut wanted = HashSet::new();
@@ -134,7 +192,7 @@ impl Scene {
                         .get(media)
                         .map(|s| s.plays.clone())
                         .unwrap_or_default();
-                    source_of(*media, &plays, *at).0
+                    source_of(*media, &plays, *at, in_windows(what.project, *media)).0
                 }
                 _ => String::new(),
             };
@@ -176,10 +234,16 @@ impl Scene {
                     seen.to_try.push(*media);
                 }
                 if let Ok(video) = entry.el.clone().dyn_into::<HtmlVideoElement>() {
-                    let (url, seconds) = source_of(*media, &plays, *at);
+                    let (url, seconds) = source_of(*media, &plays, *at, in_windows(what.project, *media));
                     if entry.url != url {
                         video.set_src(&url);
                         entry.url = url;
+                    }
+                    // A window that could not be made: from now on this file is opened as a whole.
+                    if video.error().is_some() && entry.url.contains("/window/") {
+                        NO_WINDOWS.with(|n| n.borrow_mut().insert(*media));
+                        entry.url.clear();
+                        what.redraw.update(|n| *n += 1);
                     }
                     let rate = *speed_percent as f64 / 100.0;
                     let free = what.running && what.speed == 1.0;
@@ -276,7 +340,7 @@ impl Scene {
     /// A video that is not wanted now is kept for the next jump, up to a few.
     fn put_away(&mut self, entry: Entry) {
         match entry.el.clone().dyn_into::<HtmlVideoElement>() {
-            Ok(video) if self.spare.len() < SPARE => {
+            Ok(video) if self.spare.len() < SPARE_VIDEOS => {
                 video.pause().ok();
                 entry.el.style().set_property("visibility", "hidden").ok();
                 self.spare.push((entry.url, video));
@@ -327,6 +391,24 @@ impl Scene {
         Some(el)
     }
 
+    /// Lets go of the videos kept for the next jump. Each one of a long recording holds about 190 MB.
+    /// Does nothing while playing.
+    pub fn release_idle(&mut self) {
+        if !self.moving {
+            self.drop_spares();
+        }
+    }
+
+    fn drop_spares(&mut self) {
+        for (_, video) in self.spare.drain(..) {
+            free(&Entry {
+                el: video.unchecked_into(),
+                kind: Kind::Video,
+                url: String::new(),
+            });
+        }
+    }
+
     /// Shows a file as it is, with its own sound, for raw footage and the source view.
     pub fn show_direct(
         &mut self,
@@ -337,9 +419,12 @@ impl Scene {
         what: &Show,
     ) -> Seen {
         let mut seen = Seen::default();
+        self.moving = what.running;
         for (_, entry) in self.entries.drain() {
             free(&entry);
         }
+        // The file plays in the element below: the videos kept for the reel would only hold memory.
+        self.drop_spares();
         let status = what.media.get(&media);
         seen.missing = problem_with(media, status, what.project);
         let plays = status.map(|s| s.plays.clone()).unwrap_or_default();
@@ -362,10 +447,16 @@ impl Scene {
             self.direct = Some((video, String::new()));
         }
         if let Some((video, url)) = &mut self.direct {
-            let (address, seconds) = source_of(media, &plays, at);
+            let (address, seconds) = source_of(media, &plays, at, in_windows(what.project, media));
             if *url != address {
                 video.set_src(&address);
                 *url = address;
+            }
+            // A window that could not be made: from now on this file is opened as a whole.
+            if video.error().is_some() && url.contains("/window/") {
+                NO_WINDOWS.with(|n| n.borrow_mut().insert(media));
+                url.clear();
+                what.redraw.update(|n| *n += 1);
             }
             video.set_volume(volume.clamp(0.0, 1.0));
             video.set_muted(false);
@@ -392,9 +483,10 @@ impl Scene {
 
     /// Where the file shown with `show_direct` is, and whether it came to its end.
     pub fn direct_position(&self) -> Option<(f64, bool)> {
+        // A window begins somewhere in the file: its seconds are counted from there.
         self.direct
             .as_ref()
-            .map(|(v, _)| (v.current_time(), v.ended()))
+            .map(|(v, url)| (crate::pure::start_of(url) + v.current_time(), v.ended()))
     }
 
     pub fn stop_direct(&mut self) {

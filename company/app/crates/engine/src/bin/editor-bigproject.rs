@@ -23,7 +23,11 @@ fn main() {
         })?;
         let media = engine.open().media.probe(&video)?;
         engine.close();
-        bigproject::make(&folder, media)
+        if std::env::args().any(|a| a == "--like-a-real-edit") {
+            bigproject::make_like_a_real_edit(&folder, media)
+        } else {
+            bigproject::make(&folder, media)
+        }
     })();
     match result {
         Ok(made) => println!("{made:?}"),

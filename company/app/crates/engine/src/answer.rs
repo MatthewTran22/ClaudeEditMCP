@@ -37,14 +37,20 @@ impl Engine {
         match request {
             Request::Everything => return Ok(Reply::Everything(Box::new(self.snapshot()))),
             Request::Speech { media } => {
-                let mut speech = desk
+                // The page has no use for the loudness (3 MB for 8 hours): it is not copied at all.
+                let speech = desk
                     .now()
                     .library
                     .speech
                     .get(&media)
-                    .map(|s| s.as_ref().clone())
+                    .map(|s| editor_core::library::Speech {
+                        words: s.words.clone(),
+                        loudness: Vec::new(),
+                        quiet: s.quiet.clone(),
+                        heard: s.heard.clone(),
+                        finished: s.finished,
+                    })
                     .unwrap_or_default();
-                speech.loudness = Vec::new();
                 return Ok(Reply::Speech(Box::new(speech)));
             }
 

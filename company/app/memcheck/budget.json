@@ -1,0 +1,19 @@
+{
+  "idle": {
+    "page_mb": 175,
+    "engine_mb": 70,
+    "ffmpeg_programs": 0,
+    "videos_open": 1,
+    "above_floor_mb": 160
+  },
+  "busy": {
+    "page_mb": 220,
+    "engine_mb": 110,
+    "videos_open": 3
+  },
+  "no_growth": {
+    "page_mb": 10,
+    "engine_mb": 5
+  },
+  "window_keydown_listeners": 40
+}

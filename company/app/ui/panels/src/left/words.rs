@@ -8,6 +8,7 @@ use editor_core::words as spoken;
 use editor_core::*;
 use editor_messages::Request;
 use editor_ui_kit::{ClaudeMark, Dropdown, Icon, IconButton, Picture, times};
+use editor_ui_kit::on_window;
 use editor_ui_state::{Carried, SourceView, editor};
 use leptos::ev;
 use leptos::prelude::*;
@@ -385,7 +386,7 @@ pub fn WordsTab() -> impl IntoView {
             });
         }
     };
-    window_event_listener(ev::pointerup, move |_| {
+    on_window(ev::pointerup, move |_| {
         let Some(d) = down.get_value() else { return };
         down.set_value(None);
         let one = picked.get_untracked().is_some_and(|(a, b)| a == b);
@@ -397,7 +398,7 @@ pub fn WordsTab() -> impl IntoView {
             jump(d.word);
         }
     });
-    window_event_listener(ev::keydown, move |k| {
+    on_window(ev::keydown, move |k| {
         if is_typing(&k) {
             return;
         }

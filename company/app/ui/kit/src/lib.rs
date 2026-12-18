@@ -16,6 +16,18 @@ pub use icons::{Icon, Picture};
 pub use menu::{Entry, MenuLayer, Menus, step as menu_step};
 pub use window::Window;
 
+/// A listener on the window that goes away with the part of the page that made it. Leptos'
+/// `window_event_listener` alone never removes it: every field the Details panel made left a listener
+/// and everything it captured behind, for good (216 `keydown` listeners after 50 edits).
+pub fn on_window<E>(event: E, cb: impl Fn(E::EventType) + 'static)
+where
+    E: leptos::tachys::html::event::EventDescriptor + 'static,
+    E::EventType: wasm_bindgen::JsCast,
+{
+    let handle = window_event_listener(event, cb);
+    on_cleanup(move || handle.remove());
+}
+
 /// Whether a key goes to a field the person types in. Then letters and Space are theirs, not the
 /// editor's.
 pub fn typing(ev: &web_sys::KeyboardEvent) -> bool {

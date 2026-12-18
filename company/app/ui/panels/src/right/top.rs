@@ -1,5 +1,6 @@
 use editor_messages::{AssistantOrder, JobKind, JobState, Request, SaveState};
 use editor_ui_kit::{Icon, IconButton, Picture};
+use editor_ui_kit::on_window;
 use editor_ui_state::{Dialog, Tab, editor};
 use leptos::prelude::*;
 
@@ -27,7 +28,7 @@ pub fn TopBar() -> impl IntoView {
         SaveState::Failed { .. } => "Not saved".to_string(),
     };
     let export = Memo::new(move |_| e.jobs.with(|jobs| say::running_export(jobs)));
-    window_event_listener(leptos::ev::keydown, move |k| {
+    on_window(leptos::ev::keydown, move |k| {
         if editor_ui_kit::typing(&k) {
             return;
         }
