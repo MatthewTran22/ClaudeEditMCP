@@ -24,7 +24,7 @@ pub fn bounds(figure: &Figure) -> [f32; 4] {
         b[3] = b[3].max(y + grow);
     };
     for part in &figure.parts {
-        let half = part.width / 2.0 + 0.01;
+        let half = part.width.max(LIMB) / 2.0 + EDGE + RIM;
         match &part.shape {
             FigureShape::Rect { x, y, w, h, .. } => {
                 take(x - w.abs() / 2.0, y - h.abs() / 2.0, half);
@@ -116,27 +116,66 @@ fn grown(shape: &FigureShape, by: f32) -> Option<Path> {
     }
 }
 
+/// The light rim round every part, so that a dark outline or a dark limb still shows on a dark picture.
+const RIM: f32 = 0.035;
+/// The dark edge round a thick line.
+const EDGE: f32 = 0.04;
+/// The least width of an arm or a leg: thick enough to see at 64 px.
+const LIMB: f32 = 0.16;
+
+fn rim_colour() -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(0xf4, 0xf4, 0xf4, 0xff)
+}
+
+fn is_limb(tag: PartTag) -> bool {
+    matches!(
+        tag,
+        PartTag::ArmLeft | PartTag::ArmRight | PartTag::LegLeft | PartTag::LegRight
+    )
+}
+
 fn draw_part(pix: &mut Pixmap, figure: &Figure, part: &FigurePart, pose: &Pose, body: Transform) {
     let Some(path) = shape_path(&part.shape) else {
         return;
     };
     let ts = moved(body, pose.part(part.tag), pivot(&part.shape));
     let outline = figure.outline.as_deref().map(parse);
+    // A figure with no outline of its own gets no rim either: the person asked for plain shapes.
+    let framed = outline.is_some();
     // A rectangle or oval gets its outline as a slightly larger dark shape underneath: a fill costs a
     // fraction of a stroke, and a character has many of them.
     if let (None, Some(colour), true) = (
         &part.line,
         outline,
         part.fill.is_some() && part.width > NO_OUTLINE,
-    ) && let Some(grown) = grown(&part.shape, part.width)
+    ) && let Some(big) = grown(&part.shape, part.width + 2.0 * RIM)
+        && let Some(edge) = grown(&part.shape, part.width)
     {
-        fill(pix, &grown, colour, ts);
+        fill(pix, &big, rim_colour(), ts);
+        fill(pix, &edge, colour, ts);
+    }
+    if let (Some(line_colour), Some(edge_colour)) = (&part.line, outline)
+        && part.fill.is_none()
+    {
+        // A stick: a rim, a dark edge, then its own colour, and thick enough to see when small.
+        let w = if is_limb(part.tag) {
+            part.width.max(LIMB)
+        } else {
+            part.width
+        };
+        stroke(pix, &path, rim_colour(), w + 2.0 * (EDGE + RIM), ts);
+        stroke(pix, &path, edge_colour, w + 2.0 * EDGE, ts);
+        stroke(pix, &path, parse(line_colour), w, ts);
+        return;
+    }
+    if framed && part.fill.is_some() && grown(&part.shape, 0.0).is_none() {
+        // A polygon: its rim is a wide stroke under it.
+        stroke(pix, &path, rim_colour(), part.width + 2.0 * RIM, ts);
     }
     if let Some(colour) = &part.fill {
         fill(pix, &path, parse(colour), ts);
     }
     match (&part.line, outline) {
-        // A line of its own is the part's drawing (a stick) or its edge.
         (Some(colour), _) => stroke(pix, &path, parse(colour), part.width, ts),
         (None, Some(colour))
             if part.fill.is_some()
