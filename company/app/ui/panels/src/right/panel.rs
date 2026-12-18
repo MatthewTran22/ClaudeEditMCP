@@ -267,7 +267,7 @@ fn ItemDetails(item: editor_core::ItemId) -> impl IntoView {
         _ => None,
     };
     let title = move || match current().map(|i| i.what) {
-        Some(What::Text { .. }) => "Text".to_string(),
+        Some(What::Text { .. }) => "Title".to_string(),
         Some(What::Sound { .. }) => "Sound".to_string(),
         Some(What::Picture { .. }) => "Picture".to_string(),
         Some(what) => editor_ui_state::placing::effect_name(&what),

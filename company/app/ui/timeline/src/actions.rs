@@ -205,26 +205,6 @@ pub fn stretch_again(t: &Timeline, slice: SliceId) -> Option<Vec<Command>> {
     ])
 }
 
-/// A new, empty edit, opened as soon as it exists.
-pub fn new_edit() {
-    let e = editor();
-    let taken = e.project.read_untracked().timelines.len();
-    let request = editor_messages::Request::Edit {
-        title: "New edit".into(),
-        commands: vec![Command::NewTimeline {
-            name: format!("Edit {}", taken + 1),
-            shape: None,
-        }],
-    };
-    leptos::task::spawn_local(async move {
-        if let Some(editor_messages::Reply::Made(made)) = e.ask_or_tell(request).await
-            && let Some(id) = made.timelines.first()
-        {
-            e.open_timeline.set(*id);
-        }
-    });
-}
-
 /// All of the reel and the raw footage in view.
 pub fn zoom_fit() {
     let e = editor();

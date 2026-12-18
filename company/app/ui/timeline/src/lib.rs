@@ -34,10 +34,28 @@ thread_local! {
     pub static FITTED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
+/// The lanes on screen, top to bottom. Captions only when they are on and there are some; every other
+/// lane is always there, empty or not, so that its hint says what it is for.
+pub fn lanes_shown(captions_on: bool, has_captions: bool) -> Vec<LaneKind> {
+    let mut all = Vec::new();
+    if captions_on && has_captions {
+        all.push(LaneKind::Captions);
+    }
+    all.extend([
+        LaneKind::Text,
+        LaneKind::Overlay,
+        LaneKind::Effects,
+        LaneKind::Main,
+        LaneKind::Music,
+        LaneKind::SoundEffects,
+    ]);
+    all
+}
+
 fn lane_name(lane: LaneKind) -> (&'static str, &'static str, &'static str) {
     match lane {
         LaneKind::Captions => ("Captions", "captions", "captions"),
-        LaneKind::Text => ("Text", "text", "text"),
+        LaneKind::Text => ("Titles", "text", "text"),
         LaneKind::Overlay => ("Overlay", "overlay", "overlay"),
         LaneKind::Effects => ("Effects", "effects", "effects"),
         LaneKind::Main => ("Main", "main", "main"),
@@ -76,33 +94,10 @@ pub fn TimelinePart() -> impl IntoView {
 
     let lanes = Memo::new(move |_| {
         let t = e.timeline.get();
-        let s = scene.read();
-        let mut all = Vec::new();
-        if t.captions.on && s.lanes.contains_key(&LaneKind::Captions) {
-            all.push(LaneKind::Captions);
-        }
-        all.push(LaneKind::Text);
-        all.push(LaneKind::Overlay);
-        // Always there, so that its hint says what it is for when nothing is on it.
-        all.push(LaneKind::Effects);
-        all.extend([LaneKind::Main, LaneKind::Music, LaneKind::SoundEffects]);
-        all
+        let has_captions = scene.read().lanes.contains_key(&LaneKind::Captions);
+        lanes_shown(t.captions.on, has_captions)
     });
 
-    let edits = move || {
-        e.project
-            .get()
-            .timelines
-            .iter()
-            .map(|t| {
-                (
-                    t.id,
-                    t.name.clone(),
-                    clock(editor_core::lay_out(t).length, t.rate),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
     let empty = move || e.timeline.read().main.is_empty() && e.timeline.read().raw.is_empty();
     let has_slices = move || !scene.read().stretches.is_empty();
 
@@ -240,18 +235,6 @@ pub fn TimelinePart() -> impl IntoView {
 
     view! {
         <section id="time">
-            <div id="edits" role="tablist">
-                <For each=edits key=|edit| edit.clone() let((id, name, length))>
-                    <button class="edit" role="tab" aria-selected=move || (e.open_timeline.get() == id).to_string() on:click=move |_| e.open_timeline.set(id)>
-                        <span class="n">{name}</span>
-                        {move || e.marks.read().counts.get(&id).copied().filter(|n| *n > 0).map(|n| view! {
-                            <span class="touched"><i class="mark"></i>{n}</span>
-                        })}
-                        <span class="num">{length}</span>
-                    </button>
-                </For>
-                <IconButton icon=Icon::Plus title="New edit" on_click=actions::new_edit/>
-            </div>
             <div id="tools">
                 <button class="b" data-do="split" title="Split (Ctrl+B)" disabled=empty on:click=move |_| actions::split()><Picture icon=Icon::Split/><span>"Split"</span></button>
                 <button class="b" data-do="delete" title="Delete (Delete)" disabled=move || !remove::can_delete() on:click=move |_| actions::delete(false)><Picture icon=Icon::Delete/><span>"Delete"</span></button>
@@ -363,7 +346,7 @@ fn lane_view(
 /// What a lane with nothing on it says it is for, in plain words.
 fn lane_hint(lane: LaneKind) -> Option<&'static str> {
     match lane {
-        LaneKind::Text => Some("Titles and words you add"),
+        LaneKind::Text => Some("Titles and labels you add"),
         LaneKind::Overlay => Some("Pictures and videos on top"),
         LaneKind::Effects => Some("Zooms and shakes"),
         LaneKind::Music => Some("Music"),
@@ -448,5 +431,21 @@ fn paint(f: &Frame) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_lane_but_captions_is_always_shown_and_the_text_lane_is_called_titles() {
+        let all = lanes_shown(false, false);
+        assert_eq!(all.len(), 6);
+        assert!(all.contains(&LaneKind::Effects) && !all.contains(&LaneKind::Captions));
+        assert_eq!(lanes_shown(true, true)[0], LaneKind::Captions);
+        assert_eq!(lanes_shown(true, false).len(), 6);
+        assert_eq!(lane_name(LaneKind::Text).0, "Titles");
+        assert_eq!(lane_hint(LaneKind::Text), Some("Titles and labels you add"));
     }
 }

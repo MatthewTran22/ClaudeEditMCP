@@ -287,7 +287,7 @@ impl Editor {
                 .get()
                 .or_else(|| project.timeline(open_timeline.get()).cloned());
             // The open timeline may just have been undone.
-            open.or_else(|| project.timelines.first().cloned())
+            open.or_else(|| project.timelines.last().cloned())
                 .unwrap_or_else(|| Arc::new(Timeline::new(TimelineId(0), "")))
         });
         let layout = Memo::new(move |_| Arc::new(lay_out(&timeline.get())));
@@ -558,13 +558,15 @@ impl Editor {
             })
         });
         self.version.set(all.version);
-        if all
-            .project
-            .timeline(self.open_timeline.get_untracked())
-            .is_none()
-            && let Some(first) = all.project.timelines.first()
+        // The project opens on its one edit; an old one with several opens on the last.
+        if (!self.connected.get_untracked()
+            || all
+                .project
+                .timeline(self.open_timeline.get_untracked())
+                .is_none())
+            && let Some(shown) = crate::edits::shown_edit(&all.project)
         {
-            self.open_timeline.set(first.id);
+            self.open_timeline.set(shown);
         }
         self.project.set(all.project.clone());
         self.folder.set(all.folder);
@@ -640,7 +642,11 @@ impl Editor {
                     self.report(note);
                 }
             }
-            Event::Reopened => self.load_everything().await,
+            Event::Reopened => {
+                // Another project: it opens on its own edit, not on the id the last one had.
+                self.open_timeline.set(TimelineId(0));
+                self.load_everything().await
+            }
             Event::Heard { media, part } => self.library.update(|l| {
                 let speech = Arc::make_mut(l).speech.entry(media).or_default();
                 Arc::make_mut(speech).put(&part);
@@ -701,9 +707,9 @@ impl Editor {
             Frames(moved.unwrap_or(was).0.clamp(0, layout.length.0))
         });
         if project.timeline(open).is_none()
-            && let Some(first) = project.timelines.first()
+            && let Some(shown) = crate::edits::shown_edit(&project)
         {
-            self.open_timeline.set(first.id);
+            self.open_timeline.set(shown);
         }
         self.project.set(Arc::new(project));
         if now != was {

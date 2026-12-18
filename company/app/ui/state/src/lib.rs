@@ -3,6 +3,7 @@
 
 mod connection;
 mod editor;
+pub mod edits;
 mod files;
 pub mod placing;
 
