@@ -224,3 +224,13 @@ After watching Claude's first cut of an 8.5 hour stream, the founder said it was
 **Story first.** A long recording becomes a video with a story: what they set out to do, how it went, where it ended. Not the best moments in a row. Claude works the story out from the whole recording before cutting.
 
 Also found the same day: Claude can start an export but cannot stop one; exports must not be bigger than the footage (720p was blown up to 1080p); a stopped export must say it was cancelled, not that it failed. Claude never exports unless the person asks.
+
+## Answers to the lead's five questions (17 December)
+
+These beat the recommendations in CREATIVE.md.
+
+1. **Whole recording's words for a story: yes.** Claude asking is a request. It just never starts by itself on import.
+2. **No fixed length.** No minimum, and no 25-minute cap: some videos should run an hour. The only limits: shorter than the recording, and never over 2 hours. The length follows the story and what the person asks for.
+3. **Chat pop-ups show the real Twitch chat**, with the real names and lines from that moment of the stream. Not made-up lines.
+4. **Built-in characters and props are fine as defaults, and nothing the person brings is blocked.** If they import Super Mario, their own art, or the ChatGPT, Claude or Gemini logo, the editor and Claude use it like any other picture and animate it the same way. No checks, no refusals, no warnings. (We just do not ship other companies' logos inside the app ourselves.)
+5. **Creative fill about every 30 seconds**, not once a minute.
