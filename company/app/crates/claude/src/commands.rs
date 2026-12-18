@@ -194,7 +194,7 @@ pub fn nearest(name: &str) -> Option<String> {
                 .map(|(_, c)| c)
         })?;
     let how = if found.at == Where::Edit {
-        " (a command of an edit: t = timeline(\"t1\") first)"
+        " (a command of an edit: const t = timeline(\"t1\") first)"
     } else {
         ""
     };

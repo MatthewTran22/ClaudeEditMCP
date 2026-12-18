@@ -205,3 +205,9 @@ Nothing on the screen is untouchable. Every thing drawn on the timeline (clips, 
 ## Who it is for: people with a real graphics card (17 December)
 
 Customers are streamers and people who record and edit videos. Assume they have a strong computer with an Nvidia RTX card, because streaming and rendering already need one. Weak laptops are not a worry and nothing is held back for them. The app must still say so plainly, and not just fail, on a computer that cannot run it.
+
+## Words are made when asked for, not on import (17 December)
+
+Importing a video must be quick: it shows up and plays straight away. Getting the words (speech to text) does NOT start by itself on import. It runs when it is asked for: when the person asks, or when Claude starts on a stretch and needs the words of that stretch. Only the part that is needed is done, not the whole recording. While it runs, the app says plainly that it is getting the words, for which part, and how long is left. A progress bar never sits still for minutes.
+
+Decided the same day: strictly on request. No working ahead in the background and no setting for it.

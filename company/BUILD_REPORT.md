@@ -33,3 +33,13 @@ Release folder: `C:\Users\yourl\AppData\Local\Temp\claude\s\298755144717\scratch
 - No test for the folder made absolute (a relative folder in a test would land in the source tree).
 
 Tests: `cargo test --workspace` 386 passed, 0 failed, 15 ignored. Clippy clean natively and for wasm.
+
+## 17 Dec 2026: three branches merged (integrator)
+
+Merged into editor-reel: timeline (0bb41be), core (631114a), right panels (b4922cb). One conflict, in `crates/claude/src/lib.rs` (two `mod` lines for tests); both kept. door.rs and host.rs merged on their own.
+
+- Tests, main checkout: `cargo test --workspace --no-fail-fast` 418 passed, 0 failed, 15 ignored. The 7 worktree failures did not happen here (sounds and tools present). Clippy native (`--workspace --all-targets`) and wasm32 on the ui crates: no warnings.
+- Release build offline (`release.ps1`, trunk --offline, nothing downloaded): scratchpad `rel-3`.
+- Checked in headless muted Chrome with real mouse and key events, on a copy of the qa project and a fresh home: one caption chosen per click at Fit and zoomed in, Delete hides it, Ctrl+Z brings it back; Text, Effects and Overlay are blocks; empty Sound effects lane shows its hint; the Allow question is a modal in the middle, Space, Enter, Esc and "Don't allow" all refuse (nothing changed), a real click on Allow runs the waiting call; search("look") finds t.look, project() shows how to open an edit, t.look("0:30") gives a picture, with the overlay file renamed it still gives a picture and one line names the missing picture (file name only, no folder, no program text); `edit("t1")` error names timeline.
+- Found and fixed: the "open an edit" hint said `t = timeline("t1")`, which fails in the sandbox (`t is not defined`). Now `const t = timeline("t1")` in project(), the tool description, search and the error text.
+- Still open: why a fresh client was once allowed in the founder's real window is not reproduced (never in the hidden check); Space and Enter on "Don't allow" both refuse by design.
