@@ -238,3 +238,7 @@ These beat the recommendations in CREATIVE.md.
 ## Playback never pauses to save memory (17 December)
 
 Playing must be smooth: no stop in the picture or the sound, on raw footage or on the edit, however long the recording. A pause every 2 minutes "ruins the experience". Where it is a choice between a worse experience and more disk space, use the disk. Memory savings are wanted, but never paid for with stutter, waiting or pauses the person can notice.
+
+## One project, one edit: no tabs (17 December)
+
+A project holds ONE edit of the video. There are no tabs of different edit versions. The founder opened the app, was on one tab while Claude had changed another, saw nothing, and called the tabs "really dumb". Claude never makes a second edit to try something: it changes the one edit, and the person goes back with undo and the history if they do not like it. The "+" for a new edit and the row of edit tabs go away. Old projects that hold several edits open on the one changed last; the others go to the bin, never deleted for good.
