@@ -200,7 +200,12 @@ pub fn run_script_as(claude: &Claude, who: &Who, script: &str) -> Answer {
                 ..problem
             };
             (
-            format!("{}\nNothing was changed.", problem),
+            // The code word is for scripts; a refused connection is only the sentence.
+            if matches!(problem.code.as_str(), "removed" | "not_allowed") {
+                format!("{}\nNothing was changed.", problem.message)
+            } else {
+                format!("{}\nNothing was changed.", problem)
+            },
             Vec::new(),
             Outcome::Failed(problem),
             )
@@ -659,7 +664,8 @@ fn after_saved(
         })
         .collect();
     if !shots.is_empty() {
-        match open.media.sheet(&shots, 960) {
+        let grid = posts.iter().any(|p| matches!(p, Post::Grid));
+        match open.media.sheet_with_grid(&shots, 960, grid) {
             Ok(jpeg) => pictures.push(jpeg),
             Err(problem) => text.push_str(&format!(
                 "\npictures: {}",
@@ -727,7 +733,7 @@ fn after_saved(
                 text.push_str(&crate::reel::show(claude, open, *timeline, *slice))
             }
             Post::Kept => open.desk.keep_all(),
-            Post::Look { .. } => {}
+            Post::Look { .. } | Post::Grid => {}
         }
     }
     (text, pictures)

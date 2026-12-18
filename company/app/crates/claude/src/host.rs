@@ -23,9 +23,6 @@ pub fn bad(message: impl Into<String>) -> Refused {
     refused("bad_input", message)
 }
 
-/// `look(.., {grid:true})` is accepted now; the drawing of the grid is the player's (`media/sheet.rs`).
-const GRID_NOTE: &str = "grid: the 10 by 10 grid is drawn on the pictures once the player part has it. Until then read a box off the picture by eye: 0 is the left and top edge, 1 the right and bottom edge.";
-
 /// Slow work that starts only after the step is saved.
 #[derive(Clone, Debug)]
 pub enum Post {
@@ -36,6 +33,8 @@ pub enum Post {
         size: editor_messages::ExportSize,
         upscale: bool,
     },
+    /// The pictures of this script's looks are drawn with a grid: a line at every tenth, labelled 0.1 to 0.9.
+    Grid,
     /// Moments to look at, as one sheet of small pictures.
     Look { shots: Vec<Shot> },
     /// Put a slice (or the whole edit) in front of the person, and wait until it can be played.
@@ -215,8 +214,9 @@ impl Session {
         // look(.., {grid:true}): the pictures get a 10 x 10 grid, so a box can be read off one of them.
         if matches!(name, "look" | "t.look")
             && args.iter().any(|a| a.get("grid").and_then(Value::as_bool) == Some(true))
+            && !self.post.iter().any(|p| matches!(p, Post::Grid))
         {
-            self.log.push(GRID_NOTE.to_string());
+            self.post.push(Post::Grid);
         }
         match name {
             "project" => Ok(self.project_text()),
@@ -227,18 +227,22 @@ impl Session {
             "characters" => Ok(self.characters_text()),
             "remove_character" => self.character_remove(arg(0), arg(1)),
             "remove_edit" => {
-                // The bin, as for the person: it can be brought back with restore("t2").
+                // The bin, as for the person: it can be brought back with restore("t7").
+                let mut gone = Vec::new();
                 for id in match arg(0) {
                     Value::Array(list) => list.clone(),
                     one => vec![one.clone()],
                 } {
-                    self.apply(Command::DeleteTimeline {
-                        timeline: timeline_id(&id)?,
-                    })?;
+                    let timeline = timeline_id(&id)?;
+                    self.apply(Command::DeleteTimeline { timeline })?;
+                    gone.push(format!("t{}", timeline.0));
                 }
-                Ok(json!(
-                    "moved to the bin. Nothing is deleted for good: restore(\"t2\") brings an edit back, and so can the person."
-                ))
+                let restore: Vec<String> = gone.iter().map(|t| format!("restore(\"{t}\")")).collect();
+                Ok(json!(format!(
+                    "{} moved to the bin. Nothing is deleted for good: {} brings it back, and so can the person.",
+                    gone.join(", "),
+                    restore.join(" or ")
+                )))
             }
             "stop" => {
                 let job = id_number(arg(0), 'j')?;

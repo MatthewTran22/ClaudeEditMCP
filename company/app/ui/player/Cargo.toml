@@ -7,6 +7,7 @@ description = "The picture itself: players, pictures and words on top, and sound
 
 [dependencies]
 editor-core.workspace = true
+editor-draw.workspace = true
 editor-messages.workspace = true
 editor-ui-kit.workspace = true
 editor-ui-state.workspace = true
@@ -18,4 +19,4 @@ serde_json.workspace = true
 wasm-bindgen-futures = "0.4"
 gloo-timers = { version = "0.3", features = ["futures"] }
 futures-util = { version = "0.3", default-features = false }
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlVideoElement", "HtmlMediaElement", "HtmlImageElement", "AudioContext", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "BaseAudioContext", "GainNode", "AudioParam", "AudioNode", "AudioScheduledSourceNode", "Performance", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "AddEventListenerOptions", "EventTarget", "Event", "HtmlDivElement", "AudioContextState", "Node", "DomRectReadOnly", "KeyboardEvent", "MediaError"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "HtmlElement", "HtmlVideoElement", "HtmlMediaElement", "HtmlImageElement", "AudioContext", "AudioBuffer", "AudioBufferSourceNode", "AudioDestinationNode", "BaseAudioContext", "GainNode", "AudioParam", "AudioNode", "AudioScheduledSourceNode", "Performance", "CssStyleDeclaration", "Blob", "BlobPropertyBag", "Url", "AddEventListenerOptions", "EventTarget", "Event", "HtmlDivElement", "AudioContextState", "Node", "DomRectReadOnly", "KeyboardEvent", "MediaError", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData"] }

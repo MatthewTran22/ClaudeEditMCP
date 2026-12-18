@@ -20,11 +20,13 @@ mod colour;
 mod droplets;
 mod face;
 pub mod figure;
+mod layer;
 mod props;
 pub mod samples;
 mod shapes;
 
 pub use bubble::draw_bubble;
+pub use layer::{bubble_line, draw_layer, straight_rgba};
 pub use figure::{EXPRESSIONS, bounds, draw_figure, draw_figure_into, fit};
 pub use props::{draw_prop, draw_prop_into};
 pub use tiny_skia::{Color, Pixmap};

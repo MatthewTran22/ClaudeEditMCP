@@ -171,6 +171,7 @@ fn a_client_that_is_not_allowed_is_refused_and_nothing_changes() {
     let ran = run.join().expect("thread");
     assert!(ran.failed());
     assert!(ran.text.contains("did not allow"), "{}", ran.text);
+    assert!(!ran.text.contains("removed:"), "no code word in front: {}", ran.text);
     let searched = search.join().expect("thread").expect_err("refused");
     assert!(
         searched.message.contains("did not allow"),

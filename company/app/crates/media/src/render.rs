@@ -253,10 +253,32 @@ impl Renderer {
                 }
             }
             // Characters and props are drawn from slice P2 on; until then nothing.
+            // Characters, props, speech bubbles and a face over a picture: one drawer, `editor_draw`, which
+            // the page uses too. A box of this many pixels, then placed like any picture.
             Paint::Figure { .. }
             | Paint::Prop { .. }
             | Paint::Bubble { .. }
-            | Paint::Decor { .. } => {}
+            | Paint::Decor { .. } => {
+                let (pw, ph) = (
+                    (l.width * w).round().max(2.0) as u32,
+                    (l.height * h).round().max(2.0) as u32,
+                );
+                let under = self.figure_picture(&l.paint, pw, ph)?;
+                if let Some(pix) =
+                    editor_draw::draw_layer(&l.paint, &self.project.figures, pw, ph, under.as_ref())
+                {
+                    place(
+                        canvas,
+                        &pix,
+                        l,
+                        (l.x * w, l.y * h),
+                        (pw as f32, ph as f32),
+                        l.opacity,
+                        false,
+                        mask.as_ref(),
+                    );
+                }
+            }
             Paint::BlurBox => {
                 let (bw, bh) = (l.width * w, l.height * h);
                 let rect = IntRect::from_xywh(
@@ -343,6 +365,41 @@ impl Renderer {
             }
         }
         Ok(())
+    }
+
+    /// The person's own picture behind a character that has one, scaled to the box.
+    fn figure_picture(
+        &mut self,
+        paint: &Paint,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<Pixmap>, Refused> {
+        let Paint::Figure { figure, .. } = paint else {
+            return Ok(None);
+        };
+        let Some(media) = self
+            .project
+            .figures
+            .iter()
+            .find(|f| f.id == *figure)
+            .and_then(|f| f.picture)
+        else {
+            return Ok(None);
+        };
+        let picture = self.image(media)?;
+        let Some(mut scaled) = Pixmap::new(width, height) else {
+            return Ok(None);
+        };
+        let transform = Transform::from_scale(
+            width as f32 / picture.width() as f32,
+            height as f32 / picture.height() as f32,
+        );
+        let paint = PixmapPaint {
+            quality: FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        scaled.draw_pixmap(0, 0, picture.as_ref().as_ref(), &paint, transform, None);
+        Ok(Some(scaled))
     }
 
     /// Draws a picture where the layer says, and blurs the whole canvas if it is the blurred copy behind.
@@ -442,7 +499,7 @@ impl Renderer {
             "-frames:v",
             "1",
             "-vf",
-            &format!("scale={fw}:{fh}:flags=lanczos,format=rgba"),
+            &format!("{}scale={fw}:{fh}:flags=lanczos,format=rgba", hd_matrix(&file.kind)),
             "-f",
             "rawvideo",
             "-",
@@ -513,7 +570,7 @@ impl Decoder {
         command.args([
             "-an",
             "-vf",
-            &format!("fps={rate_out:.6},scale={width}:{height}:flags=lanczos,format=rgba"),
+            &format!("fps={rate_out:.6},{}scale={width}:{height}:flags=lanczos,format=rgba", hd_matrix(&file.kind)),
             "-f",
             "rawvideo",
             "-",
@@ -603,6 +660,19 @@ impl Decoder {
 }
 
 /// Pictures are not decoded larger than twice the frame: nothing shows more than that.
+/// A video of 720 lines or more that does not say which colour matrix it uses is BT.709 for the page's
+/// player and BT.601 for ffmpeg, so the export's colours would differ from what was seen. This reads every
+/// such video as BT.709, like the page. (It sets the matrix whatever the file says: a rare HD video that
+/// says BT.601 is then read wrongly here. Pictures are left alone: a JPEG is BT.601 for both.)
+fn hd_matrix(kind: &MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Video { height, .. } if *height >= 720 => {
+            "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709,"
+        }
+        _ => "",
+    }
+}
+
 fn decode_size(kind: &MediaKind, frame_width: u32) -> (u32, u32) {
     let (w, h) = kind.size().unwrap_or((frame_width, frame_width));
     let limit = frame_width * 2;

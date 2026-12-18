@@ -481,26 +481,6 @@ fn what_the_person_set_by_hand_in_a_split_is_left_alone() {
 
 // ---- look with a grid ----
 
-#[test]
-fn look_takes_grid_true_and_says_what_it_does_today() {
-    let lab = lab("c1-grid");
-    made(&lab, "G");
-    let answer = run(
-        &lab,
-        r##"const t = timeline("G"); return look(t, ["0:10"], {grid: true})"##,
-    );
-    assert!(
-        answer.text.contains("grid:") && answer.text.contains("0 is the left and top edge"),
-        "{}",
-        answer.text
-    );
-    let answer = run(
-        &lab,
-        r##"const t = timeline("G"); return look(t, ["0:10"])"##,
-    );
-    assert!(!answer.text.contains("grid:"), "{}", answer.text);
-}
-
 // ---- search finds them ----
 
 #[test]
@@ -519,4 +499,133 @@ fn search_finds_crop_and_split_screen_with_an_example() {
     }
     assert!(crate::help::search("t.split").contains("left_right"));
     assert!(crate::help::search("crop").contains("t.crop("));
+}
+
+// ---- Small joins: the grid is drawn, words for t.look, ids in remove_edit, good slices ----
+
+#[test]
+fn look_with_grid_draws_the_grid_and_the_old_note_is_gone() {
+    let lab = lab("c1-grid-real");
+    let Some(v) = crate::tools_tests::make(&lab, "stream.mp4", 12) else {
+        return;
+    };
+    let script = |opts: &str| {
+        format!(
+            r##"const t = timeline("G"); t.add("m{}", {{from: 1, to: 10}}); return look(t, ["0:03"]{opts})"##,
+            v.0
+        )
+    };
+    let plain = run(&lab, &script(""));
+    let grid = run(&lab, &script(", {grid: true}"));
+    assert_eq!(plain.pictures.len(), 1, "{}", plain.text);
+    assert_eq!(grid.pictures.len(), 1, "{}", grid.text);
+    assert_ne!(
+        plain.pictures[0], grid.pictures[0],
+        "the grid is drawn on the picture"
+    );
+    assert!(
+        !grid.text.contains("grid:") && !grid.text.contains("not drawn"),
+        "{}",
+        grid.text
+    );
+    // And t.look takes it too.
+    let again = run(
+        &lab,
+        r##"const t = timeline("G"); return t.look(["0:03"], {grid: true})"##,
+    );
+    assert!(!again.failed(), "{}", again.text);
+}
+
+#[test]
+fn t_look_takes_words_said_on_the_edit_as_well_as_times() {
+    let lab = lab("c1-look-words");
+    made(&lab, "W");
+    let answer = run(&lab, r##"return timeline("W").look("the alarm goes")"##);
+    let text = ok(&answer);
+    // The alarm is said 10 seconds into this edit.
+    assert!(text.contains("0:10"), "{text}");
+    let answer = run(
+        &lab,
+        r##"return timeline("W").look(["0:20", "we are fine"])"##,
+    );
+    assert!(
+        ok(&answer).contains("0:20") && answer.text.contains("0:14"),
+        "{}",
+        answer.text
+    );
+    // Words that are not said still get a plain sentence, not "is not a time".
+    let answer = run(&lab, r##"return timeline("W").look("never said at all")"##);
+    assert!(
+        answer.failed() && answer.text.contains("is not said in this edit"),
+        "{}",
+        answer.text
+    );
+}
+
+#[test]
+fn remove_edit_names_the_real_id_to_restore() {
+    let lab = lab("c1-remove-edit");
+    made(&lab, "Gone");
+    let id = edit(&lab, "Gone").id.0;
+    let answer = run(&lab, &format!(r##"return remove_edit("t{id}")"##));
+    let text = ok(&answer);
+    assert!(text.contains(&format!("restore(\"t{id}\")")), "{text}");
+    if id != 2 {
+        assert!(!text.contains("restore(\"t2\")"), "{text}");
+    }
+}
+
+/// "Best of" with one slice from the footage, given its moment and marked good.
+fn a_good_slice(lab: &Lab) {
+    video(lab, "Stream.mp4", 600.0, PLANTS);
+    ok(&run(
+        lab,
+        r##"const t = timeline("Best of");
+t.slices([{name: "the alarm", why: "x", m: "m1", from: "so the alarm goes off", to: "we are fine"}]);
+return t"##,
+    ));
+    let t = edit(lab, "Best of");
+    let id = t.slices[0].id.0;
+    ok(&run(
+        lab,
+        &format!(
+            r##"const t = timeline("Best of"); t.add("m1", {{slice: "s{id}"}}); return t.good("s{id}")"##
+        ),
+    ));
+}
+
+#[test]
+fn a_split_a_crop_and_a_character_on_a_good_slice_say_to_open_it_again() {
+    let lab = lab("c1-good");
+    a_good_slice(&lab);
+    let id = edit(&lab, "Best of").slices[0].id.0;
+    let again = format!("t.open_again(\"s{id}\")");
+    // Something on a good slice: refused, and the way out is named.
+    let clip = edit(&lab, "Best of").main[0].id.0;
+    let crop = format!(r##"t.crop("c{clip}", [0, 0, 0.5, 0.5])"##);
+    for call in [
+        r##"t.split({at: 1, for: 2, layout: "left_right"})"##,
+        r##"t.character({who: "blob", at: 1, for: 2})"##,
+        crop.as_str(),
+    ] {
+        let answer = run(&lab, &format!(r##"const t = timeline("Best of"); {call}"##));
+        let text = answer.text.replace('\\', "");
+        assert!(
+            answer.failed() && text.contains("open_again") && text.contains(&format!("s{id}")),
+            "{call}: {text}"
+        );
+        let _ = &again;
+    }
+    // Everything at once: the good slice is left alone, and the answer says so.
+    let before = edit(&lab, "Best of").main.clone();
+    let answer = run(
+        &lab,
+        r##"const t = timeline("Best of"); t.add("m1", {from: "pull up pull up", to: "pull up pull up"}); return t.crop(undefined, [0, 0, 0.5, 0.5])"##,
+    );
+    let text = ok(&answer);
+    assert!(
+        text.contains("because they are good") && text.contains("open_again"),
+        "{text}"
+    );
+    assert_eq!(edit(&lab, "Best of").main[0], before[0]);
 }

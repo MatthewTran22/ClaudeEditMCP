@@ -478,7 +478,14 @@ impl Session {
             }
             let mut frames = Vec::new();
             for time in list {
-                let at = ticks(time)?;
+                // Words said on the edit work as they do for `at`: the picture is of the moment they are said.
+                let at = match time {
+                    Value::String(words) if !looks_like_time(words) => {
+                        let spot = self.when(tid, time, &crate::edits::Pick::default(), None)?;
+                        Ticks::from_seconds(spot.frame.seconds(t.rate))
+                    }
+                    other => ticks(other)?,
+                };
                 let frame = Frames::from_seconds(at.seconds(), t.rate);
                 if frame >= layout.length {
                     return Err(bad(format!(
