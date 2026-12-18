@@ -11,7 +11,7 @@ mod text;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use editor_core::layers::{LayerKey, Paint, layers_at};
+use editor_core::layers::{LayerKey, Paint, layers_at_in};
 use editor_ui_state::editor;
 use leptos::html;
 use leptos::prelude::*;
@@ -69,6 +69,7 @@ pub fn Stage() -> impl IntoView {
             );
             let (speed, playing) = (e.play_speed.get(), e.playing.get());
             let media = e.media.read();
+            let library = e.library.read();
             let source = e.source.get();
             let raw = e.raw_at.get();
             let volume = e.listening_volume.get();
@@ -90,10 +91,10 @@ pub fn Stage() -> impl IntoView {
                 .clip_at(frame)
                 .map_or(f64::MAX, |c| (c.to - frame).seconds(t.rate));
             let (layers_now, coming) = if raw.is_none() && source.is_none() {
-                let now = layers_at(&project, &t, &layout, &captions, frame);
+                let now = layers_at_in(&project, Some(&**library), &t, &layout, &captions, frame);
                 (
                     now,
-                    coming_clips(&project, &t, &layout, &captions, frame, moving),
+                    coming_clips(&project, &library, &t, &layout, &captions, frame, moving),
                 )
             } else {
                 (Vec::new(), Vec::new())
@@ -119,7 +120,7 @@ pub fn Stage() -> impl IntoView {
             if !playing {
                 p.scene.pause_all();
             }
-            drop((p, media));
+            drop((p, media, library));
             // Never a black stage without a reason.
             let empty_reel = raw.is_none() && source.is_none() && layout.length == editor_core::Frames::ZERO;
             let empty_note = empty_reel.then(|| {
@@ -153,6 +154,7 @@ pub fn Stage() -> impl IntoView {
 /// The first picture of the clip that comes next, if a cut is near: its video is made ready early.
 fn coming_clips(
     project: &editor_core::Project,
+    library: &editor_core::Library,
     t: &editor_core::Timeline,
     layout: &editor_core::layout::Layout,
     captions: &[editor_core::captions::Caption],
@@ -166,7 +168,7 @@ fn coming_clips(
     if placed.to - frame > near || placed.to >= layout.main_length {
         return Vec::new();
     }
-    layers_at(project, t, layout, captions, placed.to)
+    layers_at_in(project, Some(library), t, layout, captions, placed.to)
         .into_iter()
         .filter(|l| {
             matches!(l.key, LayerKey::Clip(_) | LayerKey::Behind(_))

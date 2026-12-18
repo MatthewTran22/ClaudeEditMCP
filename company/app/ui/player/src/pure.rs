@@ -72,6 +72,35 @@ pub fn needs_seek(shown: f64, target: f64, running: bool) -> bool {
     (shown - target).abs() > allowed
 }
 
+/// A layer with a window, placed inside the window: its place and size as parts of the window, for an
+/// element that sits in a box of the window's size.
+pub fn inside_window(layer: &Layer) -> Layer {
+    let mut inside = layer.clone();
+    if let Some(win) = layer.window {
+        let (w, h) = (win.width.max(1e-4), win.height.max(1e-4));
+        inside.x = (layer.x - win.x) / w;
+        inside.y = (layer.y - win.y) / h;
+        inside.width = layer.width / w;
+        inside.height = layer.height / h;
+        inside.window = None;
+    }
+    inside
+}
+
+/// The box that holds a windowed layer: the window's place in the frame, cutting off what lies outside,
+/// with round corners (a part of the frame's height, as pixels here).
+pub fn window_css(layer: &Layer, frame_height: f64) -> Option<String> {
+    let win = layer.window?;
+    Some(format!(
+        "position:absolute;left:{:.4}%;top:{:.4}%;width:{:.4}%;height:{:.4}%;overflow:hidden;border-radius:{:.2}px;pointer-events:none;",
+        win.x * 100.0,
+        win.y * 100.0,
+        win.width * 100.0,
+        win.height * 100.0,
+        layer.round as f64 * frame_height
+    ))
+}
+
 /// The style of one layer: where it is, how big, and what is done to it. Text is as big as its
 /// picture, which the page sizes once it has loaded.
 pub fn layer_css(layer: &Layer, frame_height: f64) -> String {
@@ -106,10 +135,17 @@ pub fn layer_css(layer: &Layer, frame_height: f64) -> String {
     if matches!(layer.paint, Paint::BlurBox) {
         css += &format!("backdrop-filter:{blur};");
     }
+    // The crop is the part of the picture that is shown, and that part fills the layer's box, which has
+    // its shape (so nothing is stretched). `object-view-box` does that; the export cuts it out and places it.
     let c = layer.crop;
-    if c.left > 0.0 || c.top > 0.0 || c.right > 0.0 || c.bottom > 0.0 {
+    if (c.left > 0.0 || c.top > 0.0 || c.right > 0.0 || c.bottom > 0.0)
+        && matches!(
+            layer.paint,
+            Paint::Video { .. } | Paint::Image { .. } | Paint::Loop { .. } | Paint::Frozen { .. }
+        )
+    {
         css += &format!(
-            "clip-path:inset({:.3}% {:.3}% {:.3}% {:.3}%);",
+            "object-fit:fill;object-view-box:inset({:.3}% {:.3}% {:.3}% {:.3}%);",
             c.top * 100.0,
             c.right * 100.0,
             c.bottom * 100.0,
@@ -183,12 +219,46 @@ mod tests {
 
     #[test]
     fn crop_and_grey_are_applied() {
-        let mut l = layer(colour());
+        let mut l = layer(Paint::Video {
+            media: MediaId(1),
+            at: Ticks::ZERO,
+            speed_percent: 100,
+        });
         l.grey = true;
         l.crop.left = 0.1;
         let css = layer_css(&l, 500.0);
         assert!(css.contains("grayscale(1)"));
-        assert!(css.contains("clip-path:inset(0.000% 0.000% 0.000% 10.000%)"));
+        // The crop is the part shown, and it fills the box: the view box, not a clip that hides the edges.
+        assert!(css.contains("object-view-box:inset(0.000% 0.000% 0.000% 10.000%)"));
+        assert!(css.contains("object-fit:fill"));
+        assert!(!css.contains("clip-path"));
+        // Something that is not a picture has no crop.
+        let mut c = layer(colour());
+        c.crop.left = 0.1;
+        assert!(!layer_css(&c, 500.0).contains("object-view-box"));
+    }
+
+    #[test]
+    fn a_window_is_a_box_that_cuts_off_the_rest_and_the_layer_sits_inside_it() {
+        let mut l = layer(colour());
+        l.x = 0.75;
+        l.y = 0.5;
+        l.width = 0.5;
+        l.height = 1.0;
+        l.round = 0.05;
+        l.window = Some(editor_core::Rect::new(0.5, 0.0, 0.5, 1.0));
+        let css = window_css(&l, 720.0).expect("a window");
+        assert!(css.contains("left:50.0000%") && css.contains("width:50.0000%"));
+        assert!(css.contains("overflow:hidden") && css.contains("border-radius:36.00px"));
+        // Inside the window, the layer fills it.
+        let inside = inside_window(&l);
+        assert!((inside.x - 0.5).abs() < 1e-6 && (inside.width - 1.0).abs() < 1e-6);
+        assert!((inside.height - 1.0).abs() < 1e-6 && inside.window.is_none());
+        // No window: nothing changes.
+        let mut free = layer(colour());
+        free.window = None;
+        assert!(window_css(&free, 720.0).is_none());
+        assert_eq!(inside_window(&free), free);
     }
 
     #[test]

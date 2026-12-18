@@ -23,6 +23,9 @@ fn draw_a_few_to_look_at() {
                 widest: 0.8,
                 frame_width: 1280,
                 frame_height: 720,
+                lead: None,
+                one_line: false,
+                round: 0.0,
             },
         ),
         (
@@ -42,6 +45,9 @@ fn draw_a_few_to_look_at() {
                 widest: 0.84,
                 frame_width: 1280,
                 frame_height: 720,
+                lead: None,
+                one_line: false,
+                round: 0.0,
             },
         ),
     ];

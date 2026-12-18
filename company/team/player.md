@@ -1,25 +1,21 @@
 # player
 
-Owns how a video is taken in and made ready: crates/media (ffmpeg, ffprobe, sheets, sound shapes, preview copies, Whisper) and crates/engine/src/import.rs. Read company/IMPORT_SPEED.md first: it has the measured times for the 8 h 35 min VOD.
+Owns how a video is taken in and made ready, and how it is drawn twice: crates/media (ffmpeg, sheets, preview copies, Whisper, export, render.rs) and engine import.rs, plus ui/player. Read company/IMPORT_SPEED.md and company/CREATIVE.md first.
 
-## What I built (branch player-import, 17 Dec)
-- **Words only on request.** Import starts no Whisper. `Shared.state.words_asks` is a list of asks (`WordsAsk`: file, from, to), newest first. `hear.rs pick_words` only listens inside an ask (`next_part_in`: first part a minute, then 300 s parts, never past the ask, 2 s overlap each side kept by `hear_part`). `MediaRoom::ask_words` (page: `Request::GetWords`, Claude: `need_words`, `wait_for_words`) adds an ask. `write_down_words` is "listen again from the start" and asks for the whole file.
-- Coverage helpers on `Speech` (core/library.rs): `covers`, `heard_within`, `heard_stretches`. A `finished` speech covers everything, so projects from before keep working.
-- `MediaStatus.words_heard`, `WordsStatus::Partial`, `check()` warning `WarningKind::NoWords`, Words tab "Words not made yet" with "Get the words" / "Get all the words", export window line when captions are on and words are missing.
-- Claude: `find`, `fix_words`, `t.add` by words use the words that exist and say which stretches have none (`words_note`); `words(m, from, to)` asks for exactly that stretch and says "Getting the words ... N%, about S s left. Call again." The ask stays after the call ends.
-- **Sheets in 6 parallel ranges** (`thumb_ranges`, `thumbs_range`), numbered over the file, one ffmpeg thread each.
-- **Progress:** `parts()` gives each part (sound, pictures, preview copy) its own fraction, counts ("140 of 309 sheets") and time left; the ticker refreshes running work once a second.
-
-## Limits (branch player-play)
-- `crates/media/src/limits.rs`: one Whisper on the whole computer (lock file in temp, exclusive open), sheet ffmpeg count from free memory and cores (`EDITOR_MEMORY_MB` overrides). Whisper runs below normal priority and reads only its part of the audio.
-- Page: `Play` with an empty reel plays the recording; the probe must never call `editor()` after an `await`; sheet and wave caches in the timeline are bounded.
-- Never restart dev engines on a project with a file in it without killing their children: old builds start Whisper by themselves.
+## Built
+- **Words on request** (hear.rs, work.rs `WordsAsk`): import starts no Whisper; asks make only their stretch; `Speech::covers`; `check()` warns `NoWords`; Words tab "Get the words".
+- **Limits** (media/src/limits.rs): one Whisper per computer (lock file), sheet ffmpegs by free memory and cores, below-normal priority; page caches bounded.
+- **Sheets** in parallel ranges (`thumb_ranges`); progress parts with counts and time left (`parts()`).
+- **Page**: Play with an empty reel plays the recording; the probe never calls `editor()` after an `await`; a video that cannot show says why.
+- **Creative drawing (P1)**: the crop is the part shown and fills its box, in both drawers (`object-view-box` in pure.rs `layer_css`; render.rs `place`). `Layer::window`/`round`: page wraps in `div.window` (scene.rs `sit_in_window`), export uses a tiny-skia mask. Colour fills its own box. Cells of one video share one decoder in the export (`Renderer::group`); the page uses one `<video>` per cell (the plan's fallback). Both call `layers_at_in`. `TextPicture` has `lead`, `one_line`, `round`.
+- **Export (P0)**: `output_size(..., upscale)` is a most; `ExportOrder::upscale`; a stopped export is Cancelled; failures carry ffmpeg's last lines.
+- **Sameness test**: `company/tests/sameness/` (README, run.mjs); project from `crates/media/tests/sameness.rs`.
 
 ## Watch for
-- A part of the file with no `done` marker: the page shows sheets as they appear; only `done` makes pictures 100%.
-- `seconds_left` for Words comes from `words_speed` (audio seconds per wall second of the last part): None until the first part is done.
-- Tests that need `sounds/`, the speech model or `bed_light_ragtime.wav` fail inside a worktree (untracked files, relative paths). They are not related to words: `sounds::every_sound_is_listed`, `the_model_message_names_a_real_folder`, `the_two_guides_are_the_words_of_the_plan`, four tests in media/tests/real.rs.
-- Asks are not saved: after a restart nothing carries on by itself (the founder's rule). The words already made stay.
+- Worktrees that share a target folder can reuse each other's artifacts: after a merge, `touch crates/*/src/lib.rs`. Copy a built exe aside before running it.
+- Tests that fail only in a worktree (missing untracked files): `sounds::every_sound_is_listed_and_exists`, `the_model_message_names_a_real_folder_without_dots`, `the_two_guides_are_the_words_of_the_plan`, four in media/tests/real.rs.
+- Never restart dev engines without stopping their children; old builds start Whisper by themselves.
+- A recording without a colour tag is BT.709 in Chrome and BT.601 in ffmpeg: colours differ.
 
 ## Open
-- No work-ahead setting (founder has not decided). A "Stop" for a words ask. Asking for the chosen stretch from the timeline (only "this edit" and "whole file" exist). Hardware decode for sheets is untried. Whisper flags for RTX are untried.
+- P2: `Paint::Figure`/`Prop` in render.rs and a `<canvas>` entry in scene.rs (needs crates/draw). One `<video>` plus canvas copies for same-file cells. `look(...,{grid:true})` in sheet.rs. Whisper work-ahead, Stop for words.

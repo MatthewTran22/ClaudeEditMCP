@@ -420,6 +420,7 @@ fn an_export_with_cuts_zoom_image_text_music_and_speed_has_the_right_length_and_
         size: ExportSize::SameAsVideo,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let began = Instant::now();
     let job = r.media.export(&order).expect("export starts");
@@ -576,6 +577,7 @@ fn stopping_ends_every_program_we_started() {
         size: ExportSize::P1080,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let job = r.media.export(&order).unwrap();
     r.media.original_plays(m[0], Plays::Slowly);
@@ -931,6 +933,7 @@ fn an_export_from_the_long_stream_is_right_and_fast() {
             size,
             without_missing: false,
             stretch: None,
+            upscale: false,
         };
         let began = Instant::now();
         let job = r.media.export(&order).unwrap();
@@ -1087,6 +1090,7 @@ fn missing_files_are_noticed_and_an_export_says_so() {
         size: ExportSize::Preview,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let job = r.media.export(&order).unwrap();
     let done = r.media.wait_for_job(job, Duration::from_secs(60)).unwrap();
@@ -1125,6 +1129,7 @@ fn a_cancelled_export_leaves_nothing_behind() {
         size: ExportSize::P1080,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let job = r.media.export(&order).unwrap();
     r.wait("running", 30, |r| {
@@ -1174,6 +1179,7 @@ fn a_title_that_cannot_be_drawn_stops_the_export_and_the_sheet() {
         size: ExportSize::Preview,
         without_missing: false,
         stretch: None,
+        upscale: false,
     };
     let job = r.media.export(&order).expect("export starts");
     let done = r

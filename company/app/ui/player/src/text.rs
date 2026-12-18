@@ -19,6 +19,7 @@ pub fn picture(
     text: &str,
     look: &TextLook,
     highlight: &Option<Highlight>,
+    chat: (&Option<(String, String)>, bool, f32),
     widest: f32,
     frame: (u32, u32),
     redraw: RwSignal<u32>,
@@ -30,6 +31,9 @@ pub fn picture(
         widest,
         frame_width: frame.0,
         frame_height: frame.1,
+        lead: chat.0.clone(),
+        one_line: chat.1,
+        round: chat.2,
     };
     let key = serde_json::to_string(&what).unwrap_or_default();
     let known = PICTURES.with(|p| p.borrow().get(&key).cloned());

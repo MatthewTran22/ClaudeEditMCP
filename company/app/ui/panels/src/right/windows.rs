@@ -551,6 +551,7 @@ fn ExportWindow() -> impl IntoView {
                 size: size.get_untracked(),
                 without_missing: black.get_untracked(),
                 stretch: None,
+                upscale: false,
             },
         });
         // The window stays: it shows how far the export is, and the file when it is ready.
