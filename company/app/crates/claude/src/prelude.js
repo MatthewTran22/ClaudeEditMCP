@@ -23,7 +23,7 @@
   const methods = ["add", "cut", "bring_back", "remove", "move", "trim", "split", "freeze", "speed", "volume", "sound_early", "fade", "reframe", "shorten_pauses",
     "zoom", "flash", "shake", "black", "grey", "cover", "text", "sound", "music", "place", "captions", "settings", "hide_words",
     "check", "export", "clips", "items", "rename",
-    "hide_jumps", "story",
+    "hide_jumps", "story", "crop",
     "stretch", "done", "slices", "keep", "drop", "good", "open_again", "order", "show", "look"];
   const timeline = (name, opts) => {
     const made = run("timeline", name, opts ?? {});
@@ -61,7 +61,7 @@
     remove_edit: (t) => run("remove_edit", Array.isArray(t) ? t.map((x) => String(id(x))) : String(id(t))),
     wait_for: (j) => run("wait_for", j),
     // Pictures of a file at its times, or of an edit as it will be exported: the same as t.look(times).
-    look: (what, times) => (/^t\d+$/.test(String(id(what))) ? run("t.look", id(what), times === undefined ? {} : times) : run("look", id(what), times)),
+    look: (what, times, o) => (/^t\d+$/.test(String(id(what))) ? run("t.look", id(what), times === undefined ? {} : times, o ?? {}) : run("look", id(what), times, o ?? {})),
     person_asked: (yes) => run("person_asked", yes !== false),
     fix_words: (m, heard, text) => run("fix_words", id(m), heard, text),
     restore: (t) => run("restore", id(t)),

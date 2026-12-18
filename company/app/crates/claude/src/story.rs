@@ -5,18 +5,15 @@
 //! sentence a minute. Level 3, `words(m, from, to)`, is in `host.rs`. All of these are plain functions
 //! over the words, so that they are tested without a project.
 //!
-//! The plan itself (`t.story`) is a STAND-IN: core does not have `Timeline::story` on this branch yet, so
-//! the plan is kept in a small file in the project's folder, per edit, behind `plan_set` and `plan_get`.
-//! When core's `Story` and `Command::SetStory` are merged, only those two functions change.
+//! The plan itself (`t.story`) is core's `Timeline::story`, set with `Command::SetStory`.
 
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
+use std::collections::HashMap;
 
 use editor_core::words::{ShownWord, clock, ends_sentence, plain};
-use editor_core::{Ticks, refused};
-use serde_json::{Value, json};
+use editor_core::{Act, Beat, BeatKind, Frames, MediaId, Rate, Story, Ticks};
+use serde_json::Value;
 
-use crate::host::{Res, bad, ticks};
+use crate::host::{Res, bad, media_id, ticks};
 
 /// A stretch in the story outline: ten minutes.
 pub const STORY_STEP: f64 = 600.0;
@@ -220,40 +217,7 @@ pub fn skim_text(words: &[ShownWord], from: Ticks, to: Ticks) -> String {
     }
 }
 
-// ---- The plan (a stand-in until core has Timeline::story) ----
-
-const PLANS_FILE: &str = "claude-story.json";
-
-type Plans = BTreeMap<u32, Value>;
-
-fn read_all(folder: &Path) -> Plans {
-    std::fs::read(folder.join(PLANS_FILE))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
-}
-
-/// Remembers the plan of an edit. THE ONE PLACE to switch to core's `Command::SetStory`.
-pub fn plan_set(folder: &Path, timeline: u32, name: &str, plan: &Value) -> Res<()> {
-    let mut all = read_all(folder);
-    // The name is kept with it: an edit that was never saved gives its number to the next one.
-    all.insert(timeline, json!({"name": name, "plan": plan}));
-    let draft = folder.join("claude-story.new");
-    std::fs::write(&draft, serde_json::to_vec_pretty(&all).unwrap_or_default())
-        .and_then(|()| std::fs::rename(&draft, folder.join(PLANS_FILE)))
-        .map_err(|e| {
-            refused(
-                "not_saved",
-                format!("The plan could not be written down: {e}"),
-            )
-        })
-}
-
-/// The plan of an edit, if one was written. THE ONE PLACE to switch to core's `Timeline::story`.
-pub fn plan_get(folder: &Path, timeline: u32, name: &str) -> Option<Value> {
-    let kept = read_all(folder).remove(&timeline)?;
-    (kept["name"].as_str() == Some(name)).then(|| kept["plan"].clone())
-}
+// ---- The plan: core's `Timeline::story`, set with `Command::SetStory` (one undo step) ----
 
 fn text_of(o: &Value, key: &str) -> String {
     o.get(key)
@@ -263,12 +227,8 @@ fn text_of(o: &Value, key: &str) -> String {
         .to_string()
 }
 
-fn time_text(v: &Value) -> Res<String> {
-    Ok(clock(ticks(v)?))
-}
-
-/// Checks what Claude wrote and turns the times into clock text. Gives the plan as it is kept.
-pub fn plan_from(o: &Value) -> Res<Value> {
+/// What Claude wrote, as core's `Story`. `default_media` is the file the acts are in when they do not say.
+pub fn story_from(o: &Value, default_media: Option<MediaId>, rate: Rate) -> Res<Story> {
     let premise = text_of(o, "premise");
     if premise.is_empty() {
         return Err(bad(
@@ -281,14 +241,21 @@ pub fn plan_from(o: &Value) -> Res<Value> {
     if acts_in.is_empty() {
         return Err(bad("t.story needs at least one act."));
     }
+    let top_media = o.get("m").map(media_id).transpose()?.or(default_media);
     let mut acts = Vec::new();
     for (n, a) in acts_in.iter().enumerate() {
         let name = text_of(a, "name");
         if name.is_empty() {
             return Err(bad(format!("Act {} has no name.", n + 1)));
         }
+        let media = a
+            .get("m")
+            .map(media_id)
+            .transpose()?
+            .or(top_media)
+            .ok_or_else(|| bad(format!("Act \"{name}\": which file? Add m:\"m2\".")))?;
         let (from, to) = match (a.get("from"), a.get("to")) {
-            (Some(f), Some(t)) => (time_text(f)?, time_text(t)?),
+            (Some(f), Some(t)) => (ticks(f)?, ticks(t)?),
             _ => {
                 return Err(bad(format!(
                     "Act \"{name}\" needs from and to: where it is in the recording."
@@ -321,62 +288,87 @@ pub fn plan_from(o: &Value) -> Res<Value> {
                         .to_string(),
                 ),
             };
-            if !["setup", "turn", "payoff", "breather"].contains(&kind.as_str()) {
-                return Err(bad(format!(
-                    "Beat \"{what}\": kind is setup, turn, payoff or breather, not \"{kind}\"."
-                )));
-            }
-            beats.push(json!([time_text(&at)?, what, kind]));
+            let kind = match kind.as_str() {
+                "setup" => BeatKind::Setup,
+                "turn" => BeatKind::Turn,
+                "payoff" => BeatKind::Payoff,
+                "breather" => BeatKind::Breather,
+                other => {
+                    return Err(bad(format!(
+                        "Beat \"{what}\": kind is setup, turn, payoff or breather, not \"{other}\"."
+                    )));
+                }
+            };
+            beats.push(Beat {
+                at: ticks(&at)?,
+                what,
+                kind,
+            });
         }
-        acts.push(json!({"name": name, "from": from, "to": to, "change": text_of(a, "change"), "beats": beats}));
+        acts.push(Act {
+            name,
+            from: (media, from),
+            to,
+            change: text_of(a, "change"),
+            beats,
+        });
     }
-    let length = match o.get("length") {
-        Some(v) if !v.is_null() => time_text(v)?,
-        _ => String::new(),
+    let length_goal = match o.get("length") {
+        Some(v) if !v.is_null() => Frames::from_seconds(ticks(v)?.seconds(), rate),
+        _ => Frames::ZERO,
     };
-    let threads: Vec<String> = o
+    let threads = o
         .get("threads")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|t| t.as_str().map(str::to_string))
         .collect();
-    Ok(json!({
-        "premise": premise, "goal": text_of(o, "goal"), "ending": text_of(o, "ending"),
-        "length": length, "acts": acts, "threads": threads,
-    }))
+    Ok(Story {
+        premise,
+        goal: text_of(o, "goal"),
+        ending: text_of(o, "ending"),
+        length_goal,
+        acts,
+        threads,
+    })
 }
 
 /// The plan in a few lines, as `t.story()` reads it back.
-pub fn plan_text(plan: &Value) -> String {
-    let mut lines = vec![format!("premise: {}", text_of(plan, "premise"))];
-    for key in ["goal", "ending", "length"] {
-        let t = text_of(plan, key);
-        if !t.is_empty() {
-            lines.push(format!("{key}: {t}"));
-        }
+pub fn story_text(story: &Story, rate: Rate) -> String {
+    let mut lines = vec![format!("premise: {}", story.premise)];
+    if !story.goal.is_empty() {
+        lines.push(format!("goal: {}", story.goal));
     }
-    for (n, a) in plan["acts"].as_array().into_iter().flatten().enumerate() {
-        let beats: Vec<String> = a["beats"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    if !story.ending.is_empty() {
+        lines.push(format!("ending: {}", story.ending));
+    }
+    if story.length_goal > Frames::ZERO {
+        lines.push(format!(
+            "length: {}",
+            clock(Ticks::from_seconds(story.length_goal.seconds(rate)))
+        ));
+    }
+    for (n, a) in story.acts.iter().enumerate() {
+        let beats: Vec<String> = a
+            .beats
+            .iter()
             .map(|b| {
                 format!(
                     "{} {} ({})",
-                    b[0].as_str().unwrap_or(""),
-                    b[1].as_str().unwrap_or(""),
-                    b[2].as_str().unwrap_or("")
+                    clock(b.at),
+                    b.what,
+                    format!("{:?}", b.kind).to_lowercase()
                 )
             })
             .collect();
         lines.push(format!(
             "act {} \"{}\" {} to {}: {}{}",
             n + 1,
-            text_of(a, "name"),
-            text_of(a, "from"),
-            text_of(a, "to"),
-            text_of(a, "change"),
+            a.name,
+            clock(a.from.1),
+            clock(a.to),
+            a.change,
             if beats.is_empty() {
                 String::new()
             } else {
@@ -384,27 +376,21 @@ pub fn plan_text(plan: &Value) -> String {
             }
         ));
     }
-    let threads: Vec<&str> = plan["threads"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if !threads.is_empty() {
-        lines.push(format!("threads: {}", threads.join("; ")));
+    if !story.threads.is_empty() {
+        lines.push(format!("threads: {}", story.threads.join("; ")));
     }
     lines.join("\n")
 }
 
 /// What Claude is told after it writes the plan: tell the person, then stop.
-pub fn after_plan(plan: &Value) -> String {
-    let acts = plan["acts"].as_array().map_or(0, Vec::len);
+pub fn after_plan(story: &Story) -> String {
+    let acts = story.acts.len();
     let few = if (3..=6).contains(&acts) {
         String::new()
     } else {
         format!(" ({acts} acts: 3 to 6 is usual.)")
     };
     format!(
-        "Plan written down, {acts} acts.{few} It is not shown in the editor yet, so say it in your reply: five short lines (what it is about, the goal, the acts, how it ends, the length). Ask: cut to this plan, or change it? Then stop and wait, unless the person said \"just make it\" or \"do all of it\"."
+        "Plan saved with the edit (one undo step).{few} Say it in your reply too: five short lines (what it is about, the goal, the acts, how it ends, the length). Ask: cut to this plan, or change it? Then stop and wait, unless the person said \"just make it\" or \"do all of it\"."
     )
 }

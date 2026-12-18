@@ -186,7 +186,7 @@ fn the_plan_is_written_down_read_back_and_comes_with_the_order_to_stop() {
     video(&lab, "Stream.mp4", 3600.0, PLANTS);
     let answer = run(
         &lab,
-        r#"const t = timeline("Story");
+        r#"const t = timeline("Story"); t.add("m1", {from: 100, to: 130});
 return t.story({premise: "He builds a game with an AI", goal: "a game that runs", ending: "it runs, barely", length: "20:00",
   acts: [{name: "Setup", from: "0:00", to: "10:00", change: "the plan is made", beats: [["2:10", "first build fails", "turn"]]},
          {name: "The fix", from: 600, to: 1800, change: "it finally builds"}],
@@ -215,8 +215,30 @@ return t.story({premise: "He builds a game with an AI", goal: "a game that runs"
         "{}",
         answer.text
     );
+    // The plan is core's own: one undo step takes it back, and it is in the project the editor shows.
+    assert!(
+        lab.engine
+            .open()
+            .desk
+            .now()
+            .project
+            .timelines
+            .iter()
+            .any(|t| t.story.is_some())
+    );
+    ok(&run(&lab, "undo()"));
+    assert!(
+        lab.engine
+            .open()
+            .desk
+            .now()
+            .project
+            .timelines
+            .iter()
+            .all(|t| t.story.is_none())
+    );
     // No plan yet says how to write one.
-    let answer = run(&lab, r#"return timeline("Other").story()"#);
+    let answer = run(&lab, r#"return timeline("Story").story()"#);
     assert!(ok(&answer).contains("No plan yet"), "{}", answer.text);
 }
 
