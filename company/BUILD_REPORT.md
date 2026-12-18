@@ -84,3 +84,10 @@ Merged core 1ac1fe8, bridge 61ddcb0 (with player-p2) and memory 3305f15. Conflic
 - Memory (this 2.5 h project, headless Chrome): engine 33 to 42 MB; biggest page process 194 MB idle, 250 MB after 1 minute of play; 1 video element idle, 2 while playing; 0 ffmpeg.
 - Raw footage plays at 3 places; long files open in 150 s windows (`/media/2/window/N`, one every 120 s). Playing across the boundary at 2:00:00 (window 59 to 60): no stall over 250 ms at 40 ms sampling, no black frame, no error.
 - Export of the reel with the scene: 640x360, same as the footage.
+
+## 17 Dec 2026: animation merged and seen moving in a page (integrator)
+
+Merged core 72d04bb (animation), one-edit 5064ed5 (no edit tabs, Titles lane) and bridge 8f9d92b (t.animate, t.push, t.animations), all without conflicts. `cargo check --workspace --tests` clean; editor-core, editor-ui-player, editor-ui-timeline: 231 passed, 0 failed. Release: scratchpad `rel-9` (rebuilt once after the bridge merge). Timings: merges 9 s; check 1.5 min; tests 2.6 min; first release build 5 min (another engineer was compiling), rebuild after the bridge merge 6 min; page checks about 4 min each.
+- A left_right split with a Divide animation (made first with the raw core command, then with the real `t.push(s.id, {beats:[[8,0.6],[9,0.7],[10,0.8],[12,1.0]], ease:"resist", over:0.5, brace:c.item})`) moves in the page while it plays: the line goes 731 to 802 to 872 to 943 to the edge (x of 1085), each push overshoots a few pixels and settles; the bot is squeezed to nothing; the cropped video keeps its shape. No player fix was needed. 0 console errors. `t.look` mid-push shows the line between old and new place; exported frames match: line at 0.700 (9.6 s), 0.800 (11 s), 0.544 (mid-push at 8.25 s), gone at 13 s. The export of the whole 19 min reel with the animation took 132 s.
+- No edit tabs in the page; `timeline()` gave the edit the page shows ("Reel").
+- Contact sheet of the first and last push: scratchpad `editor/rel9-check/push-sheet.png`.
