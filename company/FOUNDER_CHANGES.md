@@ -211,3 +211,16 @@ Customers are streamers and people who record and edit videos. Assume they have 
 Importing a video must be quick: it shows up and plays straight away. Getting the words (speech to text) does NOT start by itself on import. It runs when it is asked for: when the person asks, or when Claude starts on a stretch and needs the words of that stretch. Only the part that is needed is done, not the whole recording. While it runs, the app says plainly that it is getting the words, for which part, and how long is left. A progress bar never sits still for minutes.
 
 Decided the same day: strictly on request. No working ahead in the background and no setting for it.
+
+## Creativity is rewarded: split screens, little animations, chat pop-ups (17 December)
+
+After watching Claude's first cut of an 8.5 hour stream, the founder said it was a pile of highlights with no story, and that the editor must let an agent be creative. Claude, through the two tools, must be able to make these, and a person must be able to make and change them by hand:
+
+- **Crop and split screen.** Any video can be cropped, and the picture laid out in parts: for example the streamer on the left and something else on the right.
+- **Little animated characters.** Simple, janky, blocky is fine and wanted: a character that shakes because it is stressed, sweats, waddles across the screen. "I don't think there's a floor for it." The agent must be able to make such a character itself, without a picture file from the person.
+- **Chat reactions popping up** over the video ("lol", and so on), looking like a chat.
+- These are used across a video to fill the dull stretches and tell the joke, not once.
+
+**Story first.** A long recording becomes a video with a story: what they set out to do, how it went, where it ended. Not the best moments in a row. Claude works the story out from the whole recording before cutting.
+
+Also found the same day: Claude can start an export but cannot stop one; exports must not be bigger than the footage (720p was blown up to 1080p); a stopped export must say it was cancelled, not that it failed. Claude never exports unless the person asks.
