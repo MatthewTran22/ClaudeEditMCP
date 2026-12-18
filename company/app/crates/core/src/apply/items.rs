@@ -6,6 +6,7 @@ use crate::time::Frames;
 
 impl Edit<'_> {
     fn check_item(&self, item: &Item) -> Outcome {
+        self.check_creative(item)?;
         if !item.what.fits(item.lane) {
             return Err(refused(
                 "wrong_lane",
@@ -96,6 +97,15 @@ impl Edit<'_> {
                     .push(format!("i{}: set by the person", id.0));
                 continue;
             }
+            if let What::Split { cells, .. } = &item.what {
+                let cells = cells.clone();
+                let freed = super::creative::free_inside_of(self.t, *id, &cells);
+                if freed > 0 {
+                    self.made.notes.push(format!(
+                        "{freed} things that were inside the split went back to the full frame"
+                    ));
+                }
+            }
             self.t.items.retain(|i| i.id != *id);
         }
         Ok(())
@@ -140,6 +150,7 @@ impl Edit<'_> {
                 under_talk_percent: 100,
             },
             by_hand: Vec::new(),
+            inside: None,
         };
         clip.muted = true;
         self.add_item(&item)
@@ -166,8 +177,12 @@ impl Edit<'_> {
             self.hand_on_pasted(first, what.clips.len());
         }
         let layout = lay_out(self.t);
+        let mut item_names: HashMap<ItemId, ItemId> = HashMap::new();
         for copied in &what.items {
             let mut item = copied.item.clone();
+            if item.inside.is_some_and(|(s, _)| self.t.item(s).is_none()) {
+                item.inside = None;
+            }
             let known =
                 |a: &Anchor| matches!(a, Anchor::Moment { clip, .. } if renamed.contains_key(clip));
             if known(&item.start) {
@@ -180,6 +195,18 @@ impl Edit<'_> {
                 end => *end = End::After(copied.length),
             }
             self.add_item(&item)?;
+            if let Some(new) = self.made.items.last() {
+                item_names.insert(copied.item.id, *new);
+            }
+        }
+        // A pasted thing sits in the pasted split, when that was copied with it.
+        for new in item_names.values() {
+            if let Some(item) = self.t.items.iter_mut().find(|i| i.id == *new)
+                && let Some((split, n)) = item.inside
+                && let Some(copy) = item_names.get(&split)
+            {
+                item.inside = Some((*copy, n));
+            }
         }
         Ok(())
     }

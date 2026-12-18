@@ -1,0 +1,192 @@
+{
+  "bin": [],
+  "format": 1,
+  "media": [
+    {
+      "fingerprint": "stream.mp4",
+      "id": 2,
+      "kind": {
+        "Video": {
+          "has_sound": true,
+          "height": 1080,
+          "length": 42336000000,
+          "rate": {
+            "frames": 30,
+            "seconds": 1
+          },
+          "width": 1920
+        }
+      },
+      "name": "stream.mp4",
+      "path": "stream.mp4",
+      "word_fixes": []
+    }
+  ],
+  "name": "test",
+  "next_id": 7,
+  "timelines": [
+    {
+      "captions": {
+        "look": "Clean",
+        "on": true,
+        "place": "Low",
+        "size_percent": 100,
+        "words": 5
+      },
+      "even_loudness": true,
+      "fit": "Fill",
+      "id": 1,
+      "items": [
+        {
+          "by_hand": [],
+          "end": {
+            "After": 60
+          },
+          "id": 4,
+          "lane": "Text",
+          "row": 0,
+          "start": {
+            "Moment": {
+              "at": 1411200000,
+              "clip": 3
+            }
+          },
+          "what": {
+            "Text": {
+              "enter": {
+                "kind": "None",
+                "length": 8
+              },
+              "leave": {
+                "kind": "None",
+                "length": 8
+              },
+              "look": {
+                "background": null,
+                "bold": true,
+                "colour": "#ffffff",
+                "font": "Segoe UI",
+                "outline": "#000000",
+                "size": 0.09000000357627869
+              },
+              "place": {
+                "opacity": 1.0,
+                "turn": 0.0,
+                "width": 0.5,
+                "x": 0.5,
+                "y": 0.5
+              },
+              "text": "Wait for it"
+            }
+          }
+        },
+        {
+          "by_hand": [],
+          "end": {
+            "After": 60
+          },
+          "id": 5,
+          "lane": "Overlay",
+          "row": 0,
+          "start": {
+            "Moment": {
+              "at": 1411200000,
+              "clip": 3
+            }
+          },
+          "what": {
+            "Picture": {
+              "crop": {
+                "bottom": 0.0,
+                "left": 0.10000000149011612,
+                "right": 0.0,
+                "top": 0.0
+              },
+              "enter": {
+                "kind": "None",
+                "length": 8
+              },
+              "from": 0,
+              "leave": {
+                "kind": "None",
+                "length": 8
+              },
+              "media": 2,
+              "place": {
+                "opacity": 1.0,
+                "turn": 0.0,
+                "width": 0.5,
+                "x": 0.5,
+                "y": 0.5
+              },
+              "volume": 0
+            }
+          }
+        },
+        {
+          "by_hand": [],
+          "end": {
+            "After": 60
+          },
+          "id": 6,
+          "lane": "Effects",
+          "row": 0,
+          "start": {
+            "Moment": {
+              "at": 1411200000,
+              "clip": 3
+            }
+          },
+          "what": {
+            "Zoom": {
+              "amount": 1.399999976158142,
+              "arrive": 10,
+              "ease": "Soft",
+              "leave": 10,
+              "x": 0.5,
+              "y": 0.5
+            }
+          }
+        }
+      ],
+      "lanes": {},
+      "main": [
+        {
+          "by_hand": [],
+          "caption_edits": [],
+          "cut": null,
+          "fade_in": 0,
+          "fade_out": 0,
+          "fit": null,
+          "framing": {
+            "scale": 1.0,
+            "x": 0.5,
+            "y": 0.5
+          },
+          "id": 3,
+          "kept": [],
+          "length": 1800,
+          "muted": false,
+          "slice": null,
+          "sound_early": 0,
+          "source": {
+            "Media": 2
+          },
+          "speed_percent": 100,
+          "start": 0,
+          "volume": 100
+        }
+      ],
+      "name": "Edit 1",
+      "rate": {
+        "frames": 30,
+        "seconds": 1
+      },
+      "raw": [],
+      "shape": "Wide",
+      "shape_chosen": true,
+      "slices": [],
+      "volume": 100
+    }
+  ]
+}

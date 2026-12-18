@@ -92,6 +92,7 @@ fn title_at(clip: ClipId, at: f64, length: i64) -> Item {
         end: End::After(Frames(length)),
         what,
         by_hand: vec![],
+        inside: None,
     }
 }
 
@@ -472,6 +473,7 @@ fn zoom_at(clip: ClipId, at: f64, length: i64) -> Item {
         end: End::After(Frames(length)),
         what,
         by_hand: vec![],
+        inside: None,
     }
 }
 
@@ -605,6 +607,7 @@ fn a_zoom_a_title_and_a_sound_return_with_the_line_they_were_on() {
         end: End::After(Frames(45)),
         what: sound,
         by_hand: vec![],
+        inside: None,
     };
     do_it(
         &mut project,

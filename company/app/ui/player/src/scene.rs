@@ -119,7 +119,10 @@ impl Scene {
             Paint::Video { .. } => Kind::Video,
             Paint::Image { .. } | Paint::Loop { .. } | Paint::Frozen { .. } => Kind::Image,
             Paint::Text { .. } => Kind::Text,
-            Paint::Colour { .. } | Paint::BlurBox => Kind::Box,
+            // Characters and props are drawn from slice P2 on: an empty box until then.
+            Paint::Colour { .. } | Paint::BlurBox | Paint::Figure { .. } | Paint::Prop { .. } => {
+                Kind::Box
+            }
         };
         if self.entries.get(&layer.key).is_some_and(|e| e.kind != kind)
             && let Some(old) = self.entries.remove(&layer.key)
@@ -220,6 +223,7 @@ impl Scene {
                 text,
                 look,
                 highlight,
+                ..
             } => {
                 let url =
                     text::picture(text, look, highlight, layer.width, what.frame, what.redraw);
@@ -247,7 +251,7 @@ impl Scene {
             Paint::Colour { colour } => {
                 entry.el.style().set_property("background", colour).ok();
             }
-            Paint::BlurBox => {}
+            Paint::BlurBox | Paint::Figure { .. } | Paint::Prop { .. } => {}
         }
         entry
             .el

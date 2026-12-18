@@ -257,6 +257,9 @@ fn place(
                     volume: 100,
                     enter: Motion::default(),
                     leave: Motion::default(),
+                    moves: Vec::new(),
+                    path: Vec::new(),
+                    face: None,
                 },
             )
         }
@@ -270,6 +273,7 @@ fn place(
         end: End::After(length),
         what,
         by_hand: Vec::new(),
+        inside: None,
     };
     Some((Command::AddItem { timeline, item }, length))
 }

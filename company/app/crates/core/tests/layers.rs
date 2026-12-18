@@ -67,6 +67,7 @@ fn add(
         end: End::After(Frames(frames)),
         what,
         by_hand: vec![],
+        inside: None,
     };
     run(
         project,

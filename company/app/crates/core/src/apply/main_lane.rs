@@ -658,9 +658,13 @@ impl Edit<'_> {
         let sound = to.volume.is_some() || to.muted.is_some() || to.sound_early.is_some();
         let look = to.framing.is_some()
             || to.fit.is_some()
+            || to.crop.is_some()
             || to.speed_percent.is_some()
             || to.fade_in.is_some()
             || to.fade_out.is_some();
+        if let Some(crop) = &to.crop {
+            super::creative::check_crop(crop)?;
+        }
         for id in clips {
             let i = self.index(*id)?;
             if (sound && self.is_left_alone(i, Part::Sound))
@@ -693,6 +697,7 @@ impl Edit<'_> {
                 };
             }
             clip.fit = to.fit.or(clip.fit);
+            clip.crop = to.crop.unwrap_or(clip.crop);
             if sound {
                 self.remember_by_hand(i, Part::Sound);
             }

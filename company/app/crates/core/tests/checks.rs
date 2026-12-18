@@ -82,6 +82,7 @@ fn effect(what: What, clip: ClipId, at: f64, frames: i64) -> Command {
         end: End::After(Frames(frames)),
         what,
         by_hand: vec![],
+        inside: None,
     };
     Command::AddItem {
         timeline: TimelineId(1),
@@ -281,6 +282,7 @@ fn sound_at(
         end: End::After(Frames(60)),
         what,
         by_hand: vec![],
+        inside: None,
     };
     run(
         project,
@@ -385,6 +387,7 @@ fn two_texts_on_top_of_each_other_warn() {
                 end: End::After(Frames(90)),
                 what,
                 by_hand: vec![],
+                inside: None,
             },
         }
     };

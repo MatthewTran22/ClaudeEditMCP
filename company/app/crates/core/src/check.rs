@@ -38,6 +38,9 @@ pub enum WarningKind {
     TwiceCaptioned,
     /// Footage in the edit whose words were never made: cuts in it cannot be checked, captions would be missing.
     NoWords,
+    /// Split screens, characters, chat and the story: things that are not wrong but may not do what
+    /// was meant (never an error, and never about what a picture shows).
+    Creative,
 }
 
 /// Names things the way a person would: a slice by its name, a label by its text, with the id behind.
@@ -173,6 +176,7 @@ pub fn check(project: &Project, library: &Library, t: &Timeline, layout: &Layout
     found.extend(overlaps(&names, library, t, layout));
     found.extend(sentence_edges(&names, library, layout));
     found.extend(cuts_printed_words(&names, library, layout));
+    found.extend(creative(&names, t, layout));
     found.sort_by_key(|w| (w.at, w.to));
     found
 }
@@ -446,6 +450,137 @@ fn soft(names: &Names, t: &Timeline, layout: &Layout) -> Vec<Warning> {
                 clip: None,
                 item: Some(item.id),
             });
+        }
+    }
+    found
+}
+
+// ---- Splits, characters, chat and the story ----
+
+/// About one creative fill every this many seconds is the guide; closer than half of it is flagged.
+pub const FILL_EVERY: f64 = 30.0;
+/// The longest an edit should be. Over it is a warning, never a refusal.
+pub const LONGEST_VIDEO: f64 = 2.0 * 3600.0;
+
+fn creative(names: &Names, t: &Timeline, layout: &Layout) -> Vec<Warning> {
+    let mut found = Vec::new();
+    let warn = |at, to, item: Option<ItemId>, message: String| Warning {
+        at,
+        to,
+        kind: WarningKind::Creative,
+        message,
+        clip: None,
+        item,
+    };
+    let mut fills: Vec<(Frames, Frames, ItemId)> = Vec::new();
+    for placed in &layout.items {
+        let item = &t.items[placed.index];
+        match &item.what {
+            What::Split {
+                length_in,
+                length_out,
+                ..
+            } => {
+                fills.push((placed.from, placed.to, item.id));
+                if *length_in + *length_out > placed.to - placed.from {
+                    found.push(warn(
+                        placed.from,
+                        placed.to,
+                        Some(item.id),
+                        format!(
+                            "The {} is shorter than its way in and way out together.",
+                            names.item(item.id)
+                        ),
+                    ));
+                }
+            }
+            What::Character { .. } | What::Chat { .. } => {
+                fills.push((placed.from, placed.to, item.id))
+            }
+            _ => {}
+        }
+        // A thing inside a cell shows only while its split does.
+        if let Some((split, _)) = item.inside
+            && let Some(host) = layout.items.iter().find(|p| p.id == split)
+            && (placed.from < host.from || placed.to > host.to)
+        {
+            found.push(warn(
+                placed.from,
+                placed.to,
+                Some(item.id),
+                format!(
+                    "The {} is inside a split that is not there for all of it. It is hidden where the split is not.",
+                    names.item(item.id)
+                ),
+            ));
+        }
+    }
+    // Fills close together, grouped into one warning per run.
+    fills.sort_by_key(|f| (f.0, f.2));
+    let close = |a: Frames, b: Frames| (b - a).seconds(t.rate) < FILL_EVERY / 2.0;
+    let mut i = 0;
+    while i < fills.len() {
+        let mut j = i;
+        while j + 1 < fills.len() && close(fills[j].0, fills[j + 1].0) {
+            j += 1;
+        }
+        if j > i {
+            let end = fills[i..=j].iter().map(|f| f.1).max().unwrap_or(fills[j].1);
+            found.push(warn(
+                fills[i].0,
+                end,
+                Some(fills[i].2),
+                format!(
+                    "{} splits, characters or chats start within {:.0} seconds of each other. About one every {FILL_EVERY:.0} seconds reads best.",
+                    j - i + 1,
+                    (fills[j].0 - fills[i].0).seconds(t.rate)
+                ),
+            ));
+        }
+        i = j + 1;
+    }
+    // Length: only shorter than the recording, and a warning over two hours.
+    let seconds = layout.main_length.seconds(t.rate);
+    if seconds > LONGEST_VIDEO {
+        found.push(warn(
+            Frames::ZERO,
+            layout.main_length,
+            None,
+            format!(
+                "This edit is {:.0} h {:02.0} min long. Over 2 hours is more than most people watch.",
+                (seconds / 3600.0).floor(),
+                ((seconds % 3600.0) / 60.0).floor()
+            ),
+        ));
+    }
+    if let Some(story) = &t.story
+        && story.length_goal > Frames::ZERO
+    {
+        let recording: f64 = {
+            let mut seen: Vec<MediaId> = story.acts.iter().map(|a| a.from.0).collect();
+            seen.sort();
+            seen.dedup();
+            seen.iter()
+                .filter_map(|m| names.project.media(*m)?.kind.length())
+                .map(|l| l.seconds())
+                .sum()
+        };
+        let goal = story.length_goal.seconds(t.rate);
+        if recording > 0.0 && goal >= recording {
+            found.push(warn(
+                Frames::ZERO,
+                Frames::ZERO,
+                None,
+                "The story's length is not shorter than the recording it comes from.".into(),
+            ));
+        }
+        if goal > LONGEST_VIDEO {
+            found.push(warn(
+                Frames::ZERO,
+                Frames::ZERO,
+                None,
+                "The story's length is over 2 hours.".into(),
+            ));
         }
     }
     found
