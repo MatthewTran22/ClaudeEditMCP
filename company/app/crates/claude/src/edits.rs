@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::host::*;
 
+mod characters;
+mod creative;
+
 /// Which of several matches the script means.
 #[derive(Default)]
 pub struct Pick {
@@ -28,7 +31,12 @@ fn pick(o: &Value) -> Res<Pick> {
             .get("near")
             .map(|n| ticks(n).map(|t| t.seconds()))
             .transpose()?,
-        in_clip: o.get("in").map(clip_id).transpose()?,
+        // `in:"i40.1"` is a cell of a split, not a clip.
+        in_clip: o
+            .get("in")
+            .filter(|v| v.as_str().is_none_or(|s| creative::parse_cell_ref(s).is_none()))
+            .map(clip_id)
+            .transpose()?,
     })
 }
 
@@ -188,8 +196,17 @@ impl Session {
                 &json!({ "scale": 1.25, "alternate": true }),
             ),
             "story" => self.story(tid, arg(0)),
+            "character" => self.character_put(tid, arg(0)),
+            "prop" => self.prop_put(tid, arg(0)),
+            "animate" => self.animate(tid, arg(0), arg(1)),
             "move" => self.move_clips(arg(0), arg(1)),
             "trim" => self.trim(arg(0), arg(1)),
+            "crop" => self.crop(tid, arg(0), arg(1)),
+            // t.split({...}) makes a split screen, t.split("i40", {...}) changes one, t.split("c3", 12.5) splits a clip.
+            "split" if arg(0).is_object() => self.split_screen(tid, arg(0)),
+            "split" if arg(0).as_str().is_some_and(|s| s.starts_with('i')) => {
+                self.change_split(tid, arg(0), arg(1))
+            }
             "split" => {
                 let (clip, at) = (clip_id(arg(0))?, ticks(arg(1))?);
                 let made = self.apply(Command::Split { clip, at })?;
@@ -550,6 +567,19 @@ impl Session {
         start: Anchor,
         end: End,
     ) -> Res<ItemId> {
+        self.put_item_in(tid, lane, what, start, end, None)
+    }
+
+    /// The same, standing inside a cell of a split.
+    fn put_item_in(
+        &mut self,
+        tid: TimelineId,
+        lane: LaneKind,
+        what: What,
+        start: Anchor,
+        end: End,
+        inside: Option<(ItemId, u8)>,
+    ) -> Res<ItemId> {
         let item = Item {
             id: ItemId(0),
             lane,
@@ -558,7 +588,7 @@ impl Session {
             end,
             what,
             by_hand: Vec::new(),
-            inside: None,
+            inside,
         };
         let made = self.apply(Command::AddItem {
             timeline: tid,
@@ -855,13 +885,12 @@ impl Session {
         }
     }
 
-    /// `t.story({...})` writes the plan, `t.story()` reads it back.
+    /// `t.story({...})` writes the plan (core's `SetStory`), `t.story()` reads it back.
     fn story(&mut self, tid: TimelineId, o: &Value) -> Res<Value> {
-        let folder = self.engine.open().desk.folder().to_path_buf();
-        let name = self.timeline(tid)?.name.clone();
+        let t = self.timeline(tid)?;
         if o.is_null() {
-            return Ok(match crate::story::plan_get(&folder, tid.0, &name) {
-                Some(plan) => json!(crate::story::plan_text(&plan)),
+            return Ok(match &t.story {
+                Some(story) => json!(crate::story::story_text(story, t.rate)),
                 None => json!(
                     "No plan yet. t.story({premise, goal, ending, length:\"20:00\", acts:[{name, from, to, change, beats:[[\"2:10\", \"what happens\", \"turn\"]]}], threads:[]}) writes it. guide(\"story\") says how."
                 ),
@@ -884,13 +913,20 @@ impl Session {
                 return Err(bad("The video must be shorter than the recording: length is the length of the video you will make."));
             }
         }
-        let plan = crate::story::plan_from(o)?;
-        crate::story::plan_set(&folder, tid.0, &name, &plan)?;
-        Ok(json!(format!(
-            "{}\n{}",
-            crate::story::plan_text(&plan),
-            crate::story::after_plan(&plan)
-        )))
+        // The acts are in the longest video unless they say another.
+        let default_media = self
+            .draft
+            .project
+            .media
+            .iter()
+            .filter_map(|m| m.kind.length().map(|l| (l, m.id)))
+            .max()
+            .map(|(_, id)| id);
+        let story = crate::story::story_from(o, default_media, t.rate)?;
+        let said = crate::story::story_text(&story, t.rate);
+        let after = crate::story::after_plan(&story);
+        self.apply(Command::SetStory { timeline: tid, story: Some(story) })?;
+        Ok(json!(format!("{said}\n{after}")))
     }
 
     /// The slice that `t.add(m, {slice})` puts footage in. A dropped one must be kept again first.
@@ -1850,7 +1886,8 @@ impl Session {
         };
         // Let go of our copy first: while it is held, the change below must copy the whole edit.
         drop(t);
-        let id = self.put_item(tid, LaneKind::Text, what, spot.anchor(), end)?;
+        let inside = self.cell_of(tid, o)?;
+        let id = self.put_item_in(tid, LaneKind::Text, what, spot.anchor(), end, inside)?;
         let mut out = json!({ "item": format!("i{}", id.0) });
         if seconds(o, "for").is_some_and(|s| s < 1.5) {
             out["warn"] = json!("under 1.5 s is too short to read");
@@ -1974,7 +2011,7 @@ impl Session {
             media,
             from,
             place,
-            crop: Crop::default(),
+            crop: self.crop_option(o)?,
             volume: seconds(o, "volume").unwrap_or(0.0) as u16,
             enter: motion(o, "enter", &t)?,
             leave: motion(o, "leave", &t)?,
@@ -1982,7 +2019,8 @@ impl Session {
             path: Vec::new(),
             face: None,
         };
-        let id = self.put_item(tid, LaneKind::Overlay, what, spot.anchor(), end)?;
+        let inside = self.cell_of(tid, o)?;
+        let id = self.put_item_in(tid, LaneKind::Overlay, what, spot.anchor(), end, inside)?;
         Ok(json!({ "item": format!("i{}", id.0) }))
     }
 
@@ -2034,11 +2072,15 @@ impl Session {
             .iter()
             .map(|p| {
                 format!(
-                    "i{} | {} | {:.1}s | {}",
+                    "i{} | {} | {:.1}s | {}{}",
                     t.items[p.index].id.0,
                     on_clock(&t, p.from),
                     (p.to - p.from).seconds(t.rate),
-                    describe(&t.items[p.index].what)
+                    characters::describe_character(&self.draft.project.figures, &t.items[p.index].what)
+                        .unwrap_or_else(|| describe(&t.items[p.index].what)),
+                    t.items[p.index]
+                        .inside
+                        .map_or(String::new(), |(s, n)| format!(" inside i{}.{n}", s.0))
                 )
             })
             .collect();
@@ -2643,7 +2685,7 @@ fn describe(what: &What) -> String {
         What::Black { .. } => "black".into(),
         What::Grey => "grey".into(),
         What::Cover { .. } => "cover".into(),
-        What::Split { .. } => "split screen".into(),
+        What::Split { .. } => creative::describe_split(what),
         What::Character { .. } => "character".into(),
         What::Prop { .. } => "prop".into(),
         What::Chat { .. } => "chat".into(),

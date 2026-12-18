@@ -23,6 +23,9 @@ pub fn bad(message: impl Into<String>) -> Refused {
     refused("bad_input", message)
 }
 
+/// `look(.., {grid:true})` is accepted now; the drawing of the grid is the player's (`media/sheet.rs`).
+const GRID_NOTE: &str = "grid: the 10 by 10 grid is drawn on the pictures once the player part has it. Until then read a box off the picture by eye: 0 is the left and top edge, 1 the right and bottom edge.";
+
 /// Slow work that starts only after the step is saved.
 #[derive(Clone, Debug)]
 pub enum Post {
@@ -208,11 +211,20 @@ impl Session {
                 "undo() takes back the last step when this script ends, so what is read after it is still from before it. Read in the next script.",
             ));
         }
+        // look(.., {grid:true}): the pictures get a 10 x 10 grid, so a box can be read off one of them.
+        if matches!(name, "look" | "t.look")
+            && args.iter().any(|a| a.get("grid").and_then(Value::as_bool) == Some(true))
+        {
+            self.log.push(GRID_NOTE.to_string());
+        }
         match name {
             "project" => Ok(self.project_text()),
             "outline" => self.outline(media_id(arg(0))?, arg(1)),
             "words" => self.words_text(media_id(arg(0))?, arg(1), arg(2)),
             "skim" => self.skim(media_id(arg(0))?, arg(1), arg(2)),
+            "character" => self.character_make(arg(0)),
+            "characters" => Ok(self.characters_text()),
+            "remove_character" => self.character_remove(arg(0), arg(1)),
             "remove_edit" => {
                 // The bin, as for the person: it can be brought back with restore("t2").
                 for id in match arg(0) {
