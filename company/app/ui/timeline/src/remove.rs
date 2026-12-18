@@ -384,6 +384,7 @@ mod tests {
                 end: End::After(Frames(length)),
                 what,
                 by_hand: vec![],
+                inside: None,
             },
         }
     }
@@ -725,6 +726,9 @@ mod tests {
                     volume: 100,
                     enter: Motion::default(),
                     leave: Motion::default(),
+                    moves: Vec::new(),
+                    path: Vec::new(),
+                    face: None,
                 },
                 40,
                 60,

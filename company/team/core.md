@@ -21,3 +21,9 @@
 - Tried only by unit tests (real ffmpeg pictures), not through the running app.
 - Several times make one sheet (at most 12); cells are told apart by the label written on them.
 - door.rs and host.rs belong to another engineer now: my edits there are a few lines.
+
+## Creative types (K0, K1: done 17 Dec; see CREATIVE.md "Decisions by core")
+- New files: `core/src/creative.rs` (all new types), `split.rs` (box and crop maths: `size_in_box`, `state`, `cells_at`), `chat.rs` (lines as layers), `figure.rs` (built-in characters), `apply/creative.rs` (checks, figures, story, freeing things inside a split). Tests: `core/tests/creative.rs`; `tests/old_project.json` is a project saved before all this (rewrite it with `cargo test -p editor-core --test creative -- --ignored make_the_old_project_file`).
+- Rule: the cropped part fills its box (`Layer::crop` = shown part, box has its shape, `window` cuts it). A new field on `Item`, `Clip`, `What::Picture`, `Paint::Text`, `Layer` means every struct literal in other crates needs it: `inside: None`, `crop`, `moves/path/face`, `window/round`.
+- Chat log: `Library::chat`; call `layers_at_in` with the library to see it.
+- K2 still needs: moves and drops in `Pose`, the bubble tail, picture `moves`/`face`. K3 still needs: only polish (chat is in); P3 must read 8-digit colours and the `lead` word.

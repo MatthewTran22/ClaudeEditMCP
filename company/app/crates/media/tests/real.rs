@@ -270,6 +270,7 @@ fn add_extras(r: &Room, t: TimelineId, m: &[MediaId]) {
         end: End::After(Frames(length)),
         what,
         by_hand: vec![],
+        inside: None,
     };
     let motion = Motion {
         kind: MotionKind::Pop,
@@ -319,6 +320,9 @@ fn add_extras(r: &Room, t: TimelineId, m: &[MediaId]) {
                     volume: 100,
                     enter: motion,
                     leave: Motion::default(),
+                    moves: Vec::new(),
+                    path: Vec::new(),
+                    face: None,
                 },
             ),
         },
