@@ -56,3 +56,12 @@ Merged `player-import` (dfee43b) into editor-reel without conflicts (2b0af49). T
 - 8 h 35 min, 12.6 GB file (`Videos\vods\xqcTest.mp4`; the xQc-...-v2956082200 name does not exist, same size): picture and Play after 5.5 s, pictures done 61.8 s, all ready 92 s, no whisper from the app during import; words 0:00-30:00 after 136.6 s; cache 957 MB (16 kHz sound of the whole file), words 8 MB. Timeline Fit, 8 zooms and 40 pans ran at 16.7 ms per frame; a deep Ctrl+wheel zoom had 7 of 79 frames over 50 ms (worst 167 ms).
 - The founder's black screen did NOT reproduce here: at 0:05, 2:00, 5:00 and 8:30 the picture shows (mean brightness 36 to 135, not black), Play moves the playhead and `currentTime` by about 4.3 s, `video.error` null, readyState 4, networkState 1, every Range request 206 with a right Content-Range in under 30 ms. The file is H.264 Main 1280x720 59.94 fps. So it is likely the real window (WebView2), not the server or the file.
 - Open: the Words tab "This edit" has no button for an edit with only raw footage; thumbs/91 asks for one sheet too many (404, harmless); a words ask is reported as a failed script.
+
+## 17 Dec 2026: player-play merged and seen in a page (integrator)
+
+Merged `player-play` (f2b2a5d) without conflicts. Tests: 433 passed, 0 failed, 15 ignored; clippy native and wasm clean. Release: scratchpad `rel-5`. Page checks in headless muted Chrome, one window, engines stopped child by child afterwards (scratchpad `editor/rel5-check`).
+- Empty reel: the stage says "The reel is empty. Press Play to watch the recording, or click it in the timeline."; Play (no timeline click) on the 8 h 35 min file played: picture not black (mean 134), `currentTime` 4.6 s after 5 s, no console error, no "expected context of type Editor"; engine `plays` is Original once the file is ready.
+- Memory setting: with `EDITOR_MEMORY_MB=400` one sheet ffmpeg at a time, without it 6 (2.5 h file, 10 ffmpeg in all with the sound pass).
+- One whisper: 0:00-5:00 asked on the big file, then a second engine asked for words on a small project: only one whisper-cli at any sample (0.4 s), the second's whisper began only after the first ended.
+- Regression: one caption per click at Fit and zoomed, Delete and Undo; Allow modal, Space/Enter/Esc/Don't allow refuse, real click on Allow runs.
+- Peak of my processes: working set 1.86 GB (import of the big file: engine, Chrome, ffmpeg), private 1.9 GB; with two engines, whisper and Chrome 1.78 GB working set, 3.26 GB private.
