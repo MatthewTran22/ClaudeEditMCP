@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 690" width="1000" height="690" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">The parts of the editor</title>
+  <desc id="d">The engine (native Rust) holds claude, desktop, engine, media, playback and desk. The page (Rust compiled to wasm) holds the shell, panels, timeline, player, state and kit. Both sit on three shared parts: draw, messages and core. The page and the engine talk over HTTP on 127.0.0.1. Arrows point at what a part needs.</desc>
+  <style>
+    .bg    { fill: #ffffff; }
+    .frame { fill: #f6f8fa; stroke: #d0d7de; }
+    .box   { fill: #ffffff; stroke-width: 1.5; }
+    .eng   { stroke: #0969da; }
+    .pag   { stroke: #8250df; }
+    .shr   { stroke: #1a7f37; }
+    .opt   { stroke-dasharray: 6 4; }
+    .name  { fill: #1f2328; font-size: 15px; font-weight: 600; }
+    .sub   { fill: #59636e; font-size: 12px; }
+    .group { fill: #59636e; font-size: 12px; font-weight: 600; letter-spacing: .06em; }
+    .tag   { fill: #59636e; font-size: 11px; }
+    .tagbox{ fill: none; stroke: #d0d7de; }
+    .line  { stroke: #59636e; stroke-width: 1.5; fill: none; }
+    .head  { fill: #59636e; }
+    .wire  { fill: #1f2328; font-size: 12px; font-weight: 600; }
+    @media (prefers-color-scheme: dark) {
+      .bg    { fill: #0d1117; }
+      .frame { fill: #161b22; stroke: #30363d; }
+      .box   { fill: #0d1117; }
+      .eng   { stroke: #4493f8; }
+      .pag   { stroke: #ab7df8; }
+      .shr   { stroke: #3fb950; }
+      .name  { fill: #f0f6fc; }
+      .sub, .group, .tag { fill: #9198a1; }
+      .tagbox{ stroke: #30363d; }
+      .line  { stroke: #9198a1; }
+      .head  { fill: #9198a1; }
+      .wire  { fill: #f0f6fc; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M0 0 10 5 0 10z"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1000" height="690" rx="10"/>
+
+  <!-- Engine -->
+  <rect class="frame" x="30" y="30" width="540" height="340" rx="10"/>
+  <text class="group" x="50" y="56">ENGINE · NATIVE RUST</text>
+
+  <rect class="box eng opt" x="50" y="70" width="500" height="56" rx="8"/>
+  <text class="name" x="66" y="94">editor-claude</text>
+  <text class="sub" x="66" y="113">two tools (search, execute), MCP, command line</text>
+  <rect class="tagbox" x="398" y="87" width="138" height="22" rx="11"/>
+  <text class="tag" x="467" y="102" text-anchor="middle">optional: rest builds alone</text>
+
+  <rect class="box eng" x="50" y="146" width="240" height="56" rx="8"/>
+  <text class="name" x="66" y="170">editor-desktop</text>
+  <text class="sub" x="66" y="189">the window, tray, clipboard</text>
+
+  <rect class="box eng" x="310" y="146" width="240" height="56" rx="8"/>
+  <text class="name" x="326" y="170">editor-engine</text>
+  <text class="sub" x="326" y="189">joins the parts, serves the page</text>
+
+  <rect class="box eng" x="50" y="222" width="240" height="56" rx="8"/>
+  <text class="name" x="66" y="246">editor-media</text>
+  <text class="sub" x="66" y="265">import, words, cache, export</text>
+
+  <rect class="box eng" x="310" y="222" width="240" height="56" rx="8"/>
+  <text class="name" x="326" y="246">editor-playback</text>
+  <text class="sub" x="326" y="265">sound mixer, drawn words</text>
+
+  <rect class="box eng" x="50" y="298" width="500" height="56" rx="8"/>
+  <text class="name" x="66" y="322">editor-desk</text>
+  <text class="sub" x="66" y="341">the open project: one lock, history, saving</text>
+
+  <!-- arrows inside the engine -->
+  <path class="line" marker-end="url(#a)" d="M170 126V145"/>
+  <path class="line" marker-end="url(#a)" d="M430 126V145"/>
+  <path class="line" marker-end="url(#a)" d="M290 174H309"/>
+  <path class="line" marker-end="url(#a)" d="M170 202V221"/>
+  <path class="line" marker-end="url(#a)" d="M430 202V221"/>
+  <path class="line" marker-end="url(#a)" d="M350 202 282 222"/>
+  <path class="line" marker-end="url(#a)" d="M290 250H309"/>
+  <path class="line" marker-end="url(#a)" d="M170 278V297"/>
+
+  <!-- Page -->
+  <rect class="frame" x="650" y="30" width="320" height="340" rx="10"/>
+  <text class="group" x="670" y="56">PAGE · RUST COMPILED TO WASM</text>
+
+  <rect class="box pag" x="670" y="70" width="280" height="56" rx="8"/>
+  <text class="name" x="686" y="94">editor-ui</text>
+  <text class="sub" x="686" y="113">the shell: puts the parts side by side</text>
+
+  <rect class="box pag" x="670" y="146" width="280" height="56" rx="8"/>
+  <text class="name" x="686" y="170">ui-panels</text>
+  <text class="sub" x="686" y="189">everything else on screen</text>
+
+  <rect class="box pag" x="670" y="222" width="130" height="56" rx="8"/>
+  <text class="name" x="684" y="246">ui-timeline</text>
+  <text class="sub" x="684" y="265">lower half, keys</text>
+
+  <rect class="box pag" x="820" y="222" width="130" height="56" rx="8"/>
+  <text class="name" x="834" y="246">ui-player</text>
+  <text class="sub" x="834" y="265">picture and sound</text>
+
+  <rect class="box pag" x="670" y="298" width="130" height="56" rx="8"/>
+  <text class="name" x="684" y="322">ui-state</text>
+  <text class="sub" x="684" y="341">all the signals</text>
+
+  <rect class="box pag" x="820" y="298" width="130" height="56" rx="8"/>
+  <text class="name" x="834" y="322">ui-kit</text>
+  <text class="sub" x="834" y="341">colors, icons, times</text>
+
+  <!-- arrows inside the page -->
+  <path class="line" marker-end="url(#a)" d="M810 126V145"/>
+  <path class="line" marker-end="url(#a)" d="M735 202V221"/>
+  <path class="line" marker-end="url(#a)" d="M885 202V221"/>
+  <path class="line" marker-end="url(#a)" d="M735 278V297"/>
+  <path class="line" marker-end="url(#a)" d="M885 278V297"/>
+  <path class="line" marker-end="url(#a)" d="M860 278 792 298"/>
+  <path class="line" marker-end="url(#a)" d="M760 278 828 298"/>
+
+  <!-- the wire between page and engine -->
+  <path class="line" marker-start="url(#a)" marker-end="url(#a)" d="M572 174H648"/>
+  <text class="wire" x="610" y="164" text-anchor="middle">HTTP</text>
+  <text class="sub" x="610" y="192" text-anchor="middle">127.0.0.1</text>
+
+  <!-- Shared -->
+  <rect class="frame" x="30" y="400" width="940" height="260" rx="10"/>
+  <text class="group" x="50" y="426">SHARED BY BOTH</text>
+
+  <rect class="box shr" x="50" y="440" width="900" height="56" rx="8"/>
+  <text class="name" x="66" y="464">editor-draw</text>
+  <text class="sub" x="66" y="483">characters and layers. Used by editor-media for export and by ui-player for the preview, so both look the same</text>
+
+  <rect class="box shr" x="50" y="512" width="900" height="56" rx="8"/>
+  <text class="name" x="66" y="536">editor-messages</text>
+  <text class="sub" x="66" y="555">what the page and the engine say to each other: Request, Reply, Event</text>
+
+  <rect class="box shr" x="50" y="584" width="900" height="56" rx="8"/>
+  <text class="name" x="66" y="608">editor-core</text>
+  <text class="sub" x="66" y="627">project, commands, layout, captions, layers. Touches no files, threads, clocks or screen</text>
+
+  <path class="line" marker-end="url(#a)" d="M300 370V399"/>
+  <path class="line" marker-end="url(#a)" d="M810 370V399"/>
+  <path class="line" marker-end="url(#a)" d="M500 568V583"/>
+</svg>

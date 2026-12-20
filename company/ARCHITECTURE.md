@@ -13,23 +13,9 @@ The types are not repeated here. Read them: `crates/core/src/project.rs`, `comma
 
 ## 2. The parts
 
-```
-                 editor-claude (private: search, execute, MCP, command line)
-                        |                     |
-                 editor-desktop ------> editor-engine  (joins the parts, serves the page)
-                   (the window)          /    |    \
-                              editor-media    |     editor-playback (sound mixer, drawn words)
-                                  |    \______|________/
-                              editor-desk  (the open project: lock, history, saving)
-                                  |
-                            editor-messages  (what page and engine say to each other)
-                                  |
-                              editor-core  (project, commands, layout, captions, layers)
+![The parts of the editor: the engine and the page, on three shared parts](diagrams/parts.svg)
 
- page:  editor-ui (shell) -> ui-panels -> ui-timeline, ui-player -> ui-state, ui-kit -> messages, core
-```
-
-Arrows point at what a part needs. Nothing points back up.
+Arrows point at what a part needs. Nothing points back up. Any part may also use the parts drawn below it; only the main lines are shown.
 
 | Folder | Owner | Holds | Must not |
 |---|---|---|---|
