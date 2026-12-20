@@ -1,6 +1,6 @@
 # Development rules
 
-These rules cover how the team builds and tests. Product rules are in [PRODUCT_DECISIONS.md](PRODUCT_DECISIONS.md).
+Product rules are in [PRODUCT_DECISIONS.md](PRODUCT_DECISIONS.md).
 
 - Tests and tools never play sound out loud. Mute first and check audio by measuring the file.
 - Tests run without a window where possible. A window that must open is titled "TEST, not the app", kept small, closed when done, and opened on a secondary display without taking focus.

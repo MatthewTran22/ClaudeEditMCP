@@ -17,8 +17,8 @@ The window compiles `editor-core` too, so it previews a drag itself and sends on
 
 ## 2. Time
 
-- **Footage is counted in ticks**, 705,600,000 a second. A frame at every common rate (29.97 too) and a sample at 44.1 or 48 kHz are whole numbers of ticks (*tested*).
-- **Timelines are counted in whole frames.** Two types, so Rust refuses to mix them.
+- Footage is counted in ticks, 705,600,000 a second. A frame at every common rate (29.97 too) and a sample at 44.1 or 48 kHz are whole numbers of ticks (*tested*).
+- Timelines are counted in whole frames. Two types, so Rust refuses to mix them.
 - A clip stores its start in the file, its length in frames and its speed. Its end, and every sound position, is worked out from the start each time, never added up, so nothing drifts. Odd speeds may round by one tick, about a billionth of a second.
 - A timeline takes its rate from its first video, up to 60.
 
@@ -26,7 +26,7 @@ The window compiles `editor-core` too, so it previews a drag itself and sends on
 
 An ordered list of clips with no gaps. A clip's place is the sum of the lengths before it, so ripple needs no code.
 
-**Cut pieces stay in the list, switched off.** This replaces "each moment at most once":
+Cut pieces stay in the list, switched off. This replaces "each moment at most once":
 
 - Cutting the middle out of a clip makes three pieces and switches off the middle one, keeping the reason and who cut it. Deleting a whole clip switches it off.
 - Bring back switches it on, in the right place, even after other edits.
@@ -100,7 +100,7 @@ The open project is one locked struct.
 
 1. A script runs on a draft of step 40, without the lock.
 2. At the end it takes the lock. Still step 40: saved as step 41.
-3. If the person changed something, **the script runs again on the new state**. That needs no merging code. After three tries it returns `person_is_editing`.
+3. If the person changed something, the script runs again on the new state. That needs no merging code. After three tries it returns `person_is_editing`.
 4. If the person is mid-drag, it first waits up to 5 seconds.
 
 **What was done by hand wins.** Clips and items remember which parts the person set. An edit by Claude that would change one is skipped and listed under "left alone", unless it says `person_asked: true`. Any other problem fails the script.
@@ -109,7 +109,7 @@ Stop refuses Claude's changes but not reading.
 
 ## 9. Claude's tools
 
-Two tools. Claude's scripts are JavaScript, run by QuickJS inside our program through the `rquickjs` crate, which builds with our gnu toolchain (*tested*). **This stretches the founder's JavaScript rule, so the founder should say yes.** The fallback is Rhai, which is pure Rust but less familiar to Claude.
+Two tools. Claude's scripts are JavaScript, run by QuickJS inside our program through the `rquickjs` crate, which builds with our gnu toolchain (*tested*). This stretches the founder's JavaScript rule, so the founder should say yes. The fallback is Rhai, which is pure Rust but less familiar to Claude.
 
 **`search(query)`** only reads. It returns at most three built-in help entries with examples, under 400 tokens.
 
@@ -147,8 +147,6 @@ Found through `search`:
 | Captions | `fix_words`, `t.caption_style`, `t.hide_caption`, `t.break_caption` |
 | Project | `t.clips`, `t.items`, `t.copy`, `t.rename`, `t.delete`, `t.shape`, `sounds` (built-in effects), `history`, `undo(step)`, `jobs` |
 
-**An example:**
-
 ```js
 const t = timeline("Pull up", {shape: "tall_fit", captions: true});
 t.add("m1", {from: "so the alarm goes off", to: "we are fine", near: "1:12:40", pauses: 0.6});
@@ -181,7 +179,7 @@ Terminal -------> editor-do run script.js --^
 - `editor-do mcp` passes messages between Claude desktop and the app. If the app is closed it returns `editor_closed`.
 - Claude chat on the web, which is how customers will connect, cannot reach this address. The later cloud server will: the app connects out to it, and scripts use the same door.
 
-**The door** is one function, `run_script`. It runs the script, saves the step, and writes a `Receipt`. A credit check can go there later. `Failed` is its own outcome, so it is easy to leave uncharged. So is a failed export.
+The door is one function, `run_script`. It runs the script, saves the step, and writes a `Receipt`. A credit check can go there later. `Failed` is its own outcome, so it is easy to leave uncharged. So is a failed export.
 
 ## 11. 1,000 clips
 

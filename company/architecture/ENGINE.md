@@ -1,6 +1,6 @@
 # Engine: making a 2.5 hour project fast
 
-Measured 16 December 2026 on the reference computer (i5-13600K, RTX 3060, 32 GB) with the real 2 h 31 min stream, plus 2 minute 1080p60 and 4K60 files made from it. **Other jobs were using the processor and graphics card at the same time**, so read times as "about", usually on the slow side. Test programs: `<scratch>/edspike/engine` (`win` is the Tauri window). They are throwaway: do not copy them into the app. Their large test videos were deleted afterwards.
+Measured 16 December 2026 on the reference computer (i5-13600K, RTX 3060, 32 GB) with the real 2 h 31 min stream, plus 2 minute 1080p60 and 4K60 files made from it. Other jobs were using the processor and graphics card at the same time, so read times as "about", usually on the slow side. Test programs: `<scratch>/edspike/engine` (`win` is the Tauri window). They are throwaway: do not copy them into the app. Their large test videos were deleted afterwards.
 
 ## Speed goals
 
@@ -24,9 +24,9 @@ Measured 16 December 2026 on the reference computer (i5-13600K, RTX 3060, 32 GB)
 - The picture stayed within about 60 ms of the sound, usually within 40. If it drifts past 80 ms, seek the player.
 - So clicks at joins, volume, fades, and talking turned down are solved once, in Rust. Export uses the same mixer, so it sounds the same.
 - Overlays are extra players and images on top, moved with CSS. A 4K overlay, moving text, zoom and shake together did not add dropped frames.
-- A freeze frame is a paused player, and a speed change is `playbackRate` with the sound stretched by ffmpeg. **Neither was tested.**
+- A freeze frame is a paused player, and a speed change is `playbackRate` with the sound stretched by ffmpeg. Neither was tested.
 
-**Serve media from a small server inside the app**, on 127.0.0.1 with a random port and a random key in every address. It serves media by id, never by path. Seeking took 17 ms against 39 ms through Tauri's own protocol, which also has to load each answer fully into memory. Tauri's way still meets the goal, so it is the fallback if a firewall objects.
+Serve media from a small server inside the app, on 127.0.0.1 with a random port and a random key in every address. It serves media by id, never by path. Seeking took 17 ms against 39 ms through Tauri's own protocol, which also has to load each answer fully into memory. Tauri's way still meets the goal, so it is the fallback if a firewall objects.
 
 Traps:
 - Setting a player to the time it already has does nothing, and no event follows. Check first, or you wait forever.
@@ -71,7 +71,7 @@ One queue, three ffmpeg workers, one Whisper. A click, scroll or play reorders i
 | One exact picture | 1 | 0.19 s |
 | Words | 1 min at the playhead, then 10 min | 4.5 s, then about 26 to 33 s. The whole stream about 7 to 8 min |
 
-Draw the timeline on **one canvas**, only what is visible. Make sound waves at several zoom levels in advance.
+Draw the timeline on one canvas, only what is visible. Make sound waves at several zoom levels in advance.
 
 ## 5. Cache
 
@@ -100,7 +100,7 @@ Tested on 404 spoken words with known times, with the stream playing quietly beh
 | New way, clean sound | 50 / 125 ms | 10 ms | 0 |
 
 **Decision:**
-1. Run Whisper with `-dtw large.v3.turbo -nfa -ojf` and **without** `--vad`. With it, these times were 39 s wrong. Read `t_dtw`, not `offsets`. It was not slower.
+1. Run Whisper with `-dtw large.v3.turbo -nfa -ojf` and without `--vad`. With it, these times were 39 s wrong. Read `t_dtw`, not `offsets`. It was not slower.
 2. These times are late by a steady amount: 190 ms on the test voice, about 100 ms on the stream. Measure it for each recording, at clear starts after a pause, and subtract it.
 3. Measure loudness every 10 ms. Quiet is judged against the 12 s around it. Move word edges out of any quiet of 120 ms or more. All 16,539 words took 0.5 s.
 4. If the sound is nearly level (loud music), leave the words alone and mark them "unsure", so Claude and captions know.
@@ -142,9 +142,9 @@ Traps:
 
 ## 8. One description, three ways to draw
 
-The window (CSS), the card and the processor must show the same thing. So the core has **one function**: `layers_at(project, time)`. It returns a plain list: which media, which moment, centre, size, turn, see-through, crop. All easing, shake, pop and fades live there. It is plain Rust, so the page uses the same code. The three drawers only place rectangles.
+The window (CSS), the card and the processor must show the same thing. So the core has one function: `layers_at(project, time)`. It returns a plain list: which media, which moment, centre, size, turn, see-through, crop. All easing, shake, pop and fades live there. It is plain Rust, so the page uses the same code. The three drawers only place rectangles.
 
-Text is drawn to a picture in Rust once, and both window and export use it. **Not tested.** Nor is the blurred background for tall video.
+Text is drawn to a picture in Rust once, and both window and export use it. Not tested. Nor is the blurred background for tall video.
 
 ## 9. Memory
 
@@ -154,6 +154,6 @@ Text is drawn to a picture in Rust once, and both window and export use it. **No
 
 ## Build these first
 1. `layers_at`, and the piece queue.
-2. The player with the sound mixer. **Try real phone files early**: uneven frame rate and sideways video were not tested.
+2. The player with the sound mixer. Try real phone files early: uneven frame rate and sideways video were not tested.
 3. Word times.
 4. Export on the card, then the processor fallback, with a test that compares their pictures.
