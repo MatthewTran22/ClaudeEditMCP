@@ -11,7 +11,7 @@ A desktop video editor, written in Rust (Tauri 2 and Leptos), that a person's ow
 
 ## Status
 
-A working preview on Windows, not a released product. There is no installer, no accounts and no sign-in, and Claude reaches the app through a local MCP address only. Latest test results: [company/BUILD_REPORT.md](company/BUILD_REPORT.md).
+A working preview on Windows, not a released product. There is no installer, no accounts and no sign-in, and Claude reaches the app through a local MCP address only.
 
 Works:
 - Importing long recordings (tested on 2.5 hour and 8.5 hour files) and playing them at once.
@@ -50,7 +50,7 @@ cd company\app
 
 ## Folders
 
-- `company/app`: the product. A Rust workspace with the engine, the desktop window, the Claude connection (`crates/claude`) and the interface (`ui/`). [company/HOW_IT_WORKS.md](company/HOW_IT_WORKS.md) is a short tour.
+- `company/app`: the product. A Rust workspace with the engine, the desktop window, the Claude connection (`crates/claude`) and the interface (`ui/`).
 - `company/`: specification, architecture, design, decisions, build reports and team notes.
 - `editor/`: older experiment, the first demo with nine Claude tools.
 - `highlight/`: older experiment, a best-of video made with custom code, used as the acceptance test.
@@ -61,7 +61,7 @@ cd company\app
 
 - [company/PRODUCT_DECISIONS.md](company/PRODUCT_DECISIONS.md): product rules, which take precedence over every other document.
 - [company/DEVELOPMENT_RULES.md](company/DEVELOPMENT_RULES.md): how the team builds and tests.
-- [company/SPEC.md](company/SPEC.md), [company/ARCHITECTURE.md](company/ARCHITECTURE.md), [company/DESIGN.md](company/DESIGN.md) and [company/design/UX.md](company/design/UX.md): specification, architecture, look and screens.
+- [company/ARCHITECTURE.md](company/ARCHITECTURE.md), [company/DESIGN.md](company/DESIGN.md) and [company/design/UX.md](company/design/UX.md): architecture, look and screens.
 
 ## Licence
 

@@ -67,4 +67,4 @@ This document holds the product rules, by topic. It takes precedence over every 
 - Dragging, trimming and zooming run at 60 frames a second with 1,000 clips.
 - A new 2.5 hour video plays and cuts within 5 seconds while words, waves and pictures fill in. Memory stays under 1.5 GB.
 
-History: `git log`. This file replaced `FOUNDER_CHANGES.md` (decisions of 16 to 18 December 2026).
+History: `git log`.

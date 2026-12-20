@@ -1,6 +1,6 @@
 # Architecture
 
-For the engineers. PRODUCT_DECISIONS.md beats this file. This file beats `architecture/ENGINE.md`, `architecture/EDITING.md`, `design/UX.md` and SPEC.md. DESIGN.md decides how things look. Where this file is silent, those notes still hold: ENGINE.md for measured numbers and traps, EDITING.md for how Claude's script looks, UX.md for what every click does.
+For the engineers. PRODUCT_DECISIONS.md beats this file. This file beats `architecture/ENGINE.md`, `architecture/EDITING.md` and `design/UX.md`. DESIGN.md decides how things look. Where this file is silent, those notes still hold: ENGINE.md for measured numbers and traps, EDITING.md for how Claude's script looks, UX.md for what every click does.
 
 The types are not repeated here. Read them: `crates/core/src/project.rs`, `command.rs` and `crates/messages/src/`. Together they are about 1,100 lines, and everything else follows from them.
 

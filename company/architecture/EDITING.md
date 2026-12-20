@@ -167,7 +167,7 @@ return t.check();
 
 **The sandbox.** 64 MB of memory, 5 seconds, and no clock or random numbers, so running it again is safe. An endless loop and runaway memory were both stopped (*tested*).
 
-**Tokens.** TOOLS_TEST.md measured 26,000 to 28,000 new tokens for 3 clips from one hour, mostly transcript. Reading all 2.5 hours would add about 15,000 (my estimate) and break the 40,000 limit. So `outline` comes first, then `words` around the promising parts. It may miss quiet jokes, so measure it first.
+**Tokens.** An earlier test measured 26,000 to 28,000 new tokens for 3 clips from one hour, mostly transcript. Reading all 2.5 hours would add about 15,000 (my estimate) and break the 40,000 limit. So `outline` comes first, then `words` around the promising parts. It may miss quiet jokes, so measure it first.
 
 ## 10. How Claude reaches the app
 

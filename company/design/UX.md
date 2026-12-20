@@ -1,6 +1,6 @@
 # Editor: how it looks and behaves
 
-For the UI designers and engineers. PRODUCT_DECISIONS.md wins over this; this wins over SPEC.md sections 4 to 6. Text in **bold** is the exact wording on screen. Nothing here has been built or tested yet.
+For the UI designers and engineers. PRODUCT_DECISIONS.md wins over this; this wins over the earlier specification. Text in **bold** is the exact wording on screen. Nothing here has been built or tested yet.
 
 ## 1. Rules
 1. The preview and the timeline get the space. Everything else is a narrow panel.
@@ -344,8 +344,8 @@ Four designs may differ in shade, type and icon style. They must not differ in t
 - Our own simple line icons. Split, Delete, Snap and Export always have words at 1440.
 
 ## 11. Choices to check
-1. **Delete on Main closes the gap**; Shift+Delete leaves one. The founder asked for both kinds. SPEC's "no holes" rule is dropped to allow it.
+1. **Delete on Main closes the gap**; Shift+Delete leaves one. The founder asked for both kinds. The earlier "no holes" rule is dropped to allow it.
 2. **"Edit"** is our word for a finished clip with its own timeline, because "clip" already means a piece on the timeline.
-3. **Claude's changes pile up until "Keep all"**, instead of SPEC's 20-second guess.
+3. **Claude's changes pile up until "Keep all"**, instead of the earlier 20-second guess.
 4. **No starter sounds are planned in the interface.** The person brings their own sound effects. Sounds we ship need a license we own.
 5. **"Show before" comes first off the list** if time is short. Marks, Play, Bring back and Undo all do not.
