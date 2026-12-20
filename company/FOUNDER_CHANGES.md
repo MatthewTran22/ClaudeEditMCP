@@ -1,4 +1,4 @@
 # Founder's changes (moved)
 
-This file has moved to [PRODUCT_DECISIONS.md](PRODUCT_DECISIONS.md), which is organised by topic and ends with a dated change log.
-`PRODUCT_DECISIONS.md` takes precedence over every other document wherever they disagree. This stub only keeps old references working.
+This file moved to [PRODUCT_DECISIONS.md](PRODUCT_DECISIONS.md), the topic-ordered product rules. Build and test rules are in [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md).
+`PRODUCT_DECISIONS.md` takes precedence over every other document. This stub keeps old references working.
