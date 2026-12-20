@@ -1,18 +1,18 @@
 # How the editor looks
 
-For the engineers. The mock is `company/design/mock/index.html`: open it and add `#editing`, `#working`, `#review`, `#export` or `#empty` to the address. Pictures of each state (1440 x 900) sit beside it.
+The mock is `company/design/mock/index.html`: open it and add `#editing`, `#working`, `#review`, `#export` or `#empty` to the address. Pictures of each state (1440 x 900) sit beside it.
 
-- **Lift the CSS** from the mock into the app. It is the source of truth for exact values.
-- **Do not lift the JavaScript.** It fakes the data, redraws everything on each change, and will not hold 1,000 clips at 60 frames a second.
-- Behaviour (keys, dragging, dropping, messages) is in `design/UX.md`. Where the two disagree on looks, this file wins. The differences are listed at the end.
+- Lift the CSS from the mock into the app. It holds the exact values.
+- Do not lift the JavaScript. It fakes the data, redraws everything on each change, and will not hold 1,000 clips at 60 frames a second.
+- Behaviour (keys, dragging, dropping, messages) is in `design/UX.md`. Where the two disagree on looks, this file wins. The differences are listed in section 11.
 
 ## 1. Get these right first
-1. **The timeline must look finished at every zoom.** No name is ever cut mid-letter, no row of blank blocks, no repeated file names. Rules in section 5.
-2. **What Claude changed is yellow, and nothing else is.** A person must find every change without reading.
-3. **The preview dominates.** Nothing overlays it except the handles, the captions and the empty message.
-4. **Nothing shifts.** Hover, selection and Claude working never move or resize anything around them, apart from the chosen row in Changes, which opens.
-5. **Crisp 1 px lines.** Round x positions of lines, ticks and joins to whole screen pixels, including at 125% and 150% Windows scaling.
-6. **Text over gray stays readable.** `--text-3` is allowed on `--panel` and `--lane` only. On a chosen row (`--control`) it drops to 4.1:1, so use `--text-2`.
+1. The timeline must look finished at every zoom. No name is ever cut mid-letter, no row of blank blocks, no repeated file names. Rules in section 5.
+2. What Claude changed is yellow, and nothing else is. A person must find every change without reading.
+3. The preview dominates. Nothing overlays it except the handles, the captions and the empty message.
+4. Nothing shifts. Hover, selection and Claude working never move or resize anything around them, apart from the chosen row in Changes, which opens.
+5. Crisp 1 px lines. Round x positions of lines, ticks and joins to whole screen pixels, including at 125% and 150% Windows scaling.
+6. Text over gray stays readable. `--text-3` is allowed on `--panel` and `--lane` only. On a chosen row (`--control`) it drops to 4.1:1, so use `--text-2`.
 
 ## 2. Variables
 
@@ -63,13 +63,13 @@ After **Keep all**, every yellow mark goes and Claude's cuts become ordinary gra
 | `--size` 12, line 16 | Everything else |
 | `--size-s` 11 | Ruler, clip names, time column in Words |
 
-Weights: 400, and 600 for the active tab, headings inside panels and Export. Bahnschrift sits 1 px higher than Segoe, so **numbers beside words move down 1 px**. All values in fields are weight 400 in `--text`.
+Weights: 400, and 600 for the active tab, headings inside panels and Export. Bahnschrift sits 1 px higher than Segoe, so numbers beside words move down 1 px. All values in fields are weight 400 in `--text`.
 
 ### Shape
 Corners 2 px, menus and windows 3 px. Shadows on menus and windows only. No gradients, no see-through panels.
 
 ### Layout
-The small column applies below 1280 wide **or** below 820 high. Smallest window: 1100 x 700.
+The small column applies below 1280 wide or below 820 high. Smallest window: 1100 x 700.
 
 | Name | 1440 x 900 | 1100 x 700 |
 |---|---|---|
@@ -94,7 +94,7 @@ Each lane has a 1 px line under it. All seven lanes fit exactly in the small win
 | Quiet button `.b` | 24 high, 7 px sides | hover `--control`; pressed-in `--control`; disabled `--text-3`, no fill |
 | Icon button `.b.icon` | 26 x 24 | same. Always has a name and key on hover |
 | Button with a face `.b.box` | 24 high, 10 px sides | `--control`, hover #4a4a4a |
-| Main button `.b.main` | 24 high, 14 px sides | #e4e4e4 with #141414 text, hover #ffffff, disabled `--lane`. **Only Export**, in the top bar and in its window |
+| Main button `.b.main` | 24 high, 14 px sides | #e4e4e4 with #141414 text, hover #ffffff, disabled `--lane`. Only Export, in the top bar and in its window |
 | Row button `.act` | 20 high | #4a4a4a, hover #5a5a5a, pressed-in #dcdcdc with dark text |
 | Link `.b.link` | 20 high | underlined, only in one-line messages (**Undo**) |
 | Value field `.value` | 20 high, 50 wide | `--window`; hover 1 px #555; typing 1 px #8a8a8a |
@@ -113,7 +113,7 @@ Each lane has a 1 px line under it. All seven lanes fit exactly in the small win
 ### Top bar
 Project name, undo, redo, History | Claude | Saved, Export. In the small window History is an icon and "Saved" is hidden. History is disabled until there is something to undo.
 
-**Claude slot**, always centred:
+Claude slot, always centred:
 
 | State | Looks |
 |---|---|
@@ -138,7 +138,7 @@ A 4 px stripe in the kind's color, name, times, then groups with a 1 px `--rule`
 4. **The rest**, in time order.
 5. **Undo all**, **Keep all**, fixed at the bottom.
 
-**A row is 38 high**, two 16 px lines, time column 38.
+A row is 38 high, two 16 px lines, time column 38.
 
 | Line | Says |
 |---|---|
@@ -152,18 +152,18 @@ A 4 px stripe in the kind's color, name, times, then groups with a 1 px `--rule`
 - Chosen: `--control` background and a 3 px yellow bar at the left. If it is a cut, the row opens to 89 high.
 - Undone: line 1 struck through in `--text-3`, line 2 "Brought back", button **Cut again**.
 
-**The two pictures at a cut** (`.join`): the last picture before and the first one after, side by side, 2 px apart, with the removed length in a yellow flag over the seam. It lets a person judge a jump without playing it. **Hide jump** zooms the second piece by 8%; pressed again, it undoes that. At the start or end of the edit, the missing side reads "Start" or "End".
+The two pictures at a cut (`.join`): the last picture before and the first one after, side by side, 2 px apart, with the removed length in a yellow flag over the seam. It lets a person judge a jump without playing it. **Hide jump** zooms the second piece by 8%; pressed again, it undoes that. At the start or end of the edit, the missing side reads "Start" or "End".
 
-**Choppy places**: three or more joins with less than 4.5 s between each make one row, "3 cuts close together / May feel choppy". Clicking it zooms the timeline to them. 4.5 s is a starting guess: tune it on real edits.
+Choppy places: three or more joins with less than 4.5 s between each make one row, "3 cuts close together / May feel choppy". Clicking it zooms the timeline to them. 4.5 s is a starting guess: tune it on real edits.
 
 ## 5. Timeline
 
 ### Rows above the lanes
-- **Edit tabs**: name, yellow mark with the number of changes, length.
-- **Tools**: Split keeps its word at every size. Delete and Snap lose theirs in the small window.
-- **Overview**: gray wave of the whole edit, a tick at each join, a yellow tick at each Claude change, a white box around the part in view.
-- **Ruler**: labels at least 80 px apart.
-- **Playhead**: 1 px line through ruler and lanes, with an 11 x 12 head in the ruler.
+- Edit tabs: name, yellow mark with the number of changes, length.
+- Tools: Split keeps its word at every size. Delete and Snap lose theirs in the small window.
+- Overview: gray wave of the whole edit, a tick at each join, a yellow tick at each Claude change, a white box around the part in view.
+- Ruler: labels at least 80 px apart.
+- Playhead: 1 px line through ruler and lanes, with an 11 x 12 head in the ruler.
 
 ### Clip names: one rule for all
 | Case | Show |
@@ -178,18 +178,18 @@ A 4 px stripe in the kind's color, name, times, then groups with a 1 px `--rule`
 - Text keeps to the part of a clip that is in view when its start is scrolled away.
 
 ### Each kind
-- **Main**: name strip, small pictures, wave. The file name appears only on the first clip in view with room for it, and again when the source changes. Every other clip shows the first words spoken in it; with no speech, its length. Skip a leftover single word that ends a sentence.
-- **Overlay**: picture at the left, up to 55% of the clip. If the name does not fit, the picture drops to 40%. If fewer than 5 letters would fit, the picture fills the clip except 3 px of color at the bottom, with no name.
-- **Captions**: text only from 60 px wide, always with an ellipsis. When the average caption in view is under 48 px, draw one quiet band instead: 8 px high, centred, 60% strength, with gaps where nobody speaks. Each caption under the band can still be clicked; it shows on hover and when chosen.
-- **Sound**: the wave is the file's own loudness at 80% of the free height, in solid 1 px columns. Music stands on the bottom edge under its name; sound effects are mirrored around the middle. **The wave never changes with volume.** Volume is a 1 px white line with a 1 px dark line under it, 100% halfway up, sloping at fades. On sound effects the line shows only when chosen or faded.
-- **Effect**: a thin line with the shape of the movement.
+- Main: name strip, small pictures, wave. The file name appears only on the first clip in view with room for it, and again when the source changes. Every other clip shows the first words spoken in it; with no speech, its length. Skip a leftover single word that ends a sentence.
+- Overlay: picture at the left, up to 55% of the clip. If the name does not fit, the picture drops to 40%. If fewer than 5 letters would fit, the picture fills the clip except 3 px of color at the bottom, with no name.
+- Captions: text only from 60 px wide, always with an ellipsis. When the average caption in view is under 48 px, draw one quiet band instead: 8 px high, centred, 60% strength, with gaps where nobody speaks. Each caption under the band can still be clicked; it shows on hover and when chosen.
+- Sound: the wave is the file's own loudness at 80% of the free height, in solid 1 px columns. Music stands on the bottom edge under its name; sound effects are mirrored around the middle. The wave never changes with volume. Volume is a 1 px white line with a 1 px dark line under it, 100% halfway up, sloping at fades. On sound effects the line shows only when chosen or faded.
+- Effect: a thin line with the shape of the movement.
 
 ### Claude's marks
-- **Added or changed clip**: a solid yellow tab at the top left, 10 wide and `--strip` high, plus a 3 px bar along the top. Both have a 1 px `--ink-line` edge below, and the tab one at its right. The name starts 15 px in. Under 24 px wide: no name inside.
-- **Cut**: a yellow flag with the removed length, slanted at the right, `--strip` high. Under 44 px of room: a plain 10 px wedge.
-- **Cut, chosen**: stays yellow, loses its slant, gets a 2 px white outline. It never turns white.
-- **Cut by hand**: an 11 px gray wedge.
-- **Joins within 12 px of each other**: one box with the count, yellow if any of them is Claude's.
+- Added or changed clip: a solid yellow tab at the top left, 10 wide and `--strip` high, plus a 3 px bar along the top. Both have a 1 px `--ink-line` edge below, and the tab one at its right. The name starts 15 px in. Under 24 px wide: no name inside.
+- Cut: a yellow flag with the removed length, slanted at the right, `--strip` high. Under 44 px of room: a plain 10 px wedge.
+- Cut, chosen: stays yellow, loses its slant, gets a 2 px white outline. It never turns white.
+- Cut by hand: an 11 px gray wedge.
+- Joins within 12 px of each other: one box with the count, yellow if any of them is Claude's.
 
 ### States of a clip
 | State | Looks |
@@ -214,8 +214,8 @@ Rows that do not fit scroll, with a 6 px bar (#6a6a6a) that takes no room when e
 
 ## 8. Icons
 Drawn by us in the mock (`ICON`): 16 px grid, 1.3 px line, square ends, `currentColor`. Solid shapes only for play, pause, joins and the side that stays.
-- **Remove left / right of the playhead**: the playhead line, a solid block on the side that stays, a dashed outline on the side that goes. They must not look like Split.
-- **Claude's mark** is a plain downward wedge, like the cut marks. Never Anthropic's logo or a star.
+- Remove left / right of the playhead: the playhead line, a solid block on the side that stays, a dashed outline on the side that goes. They must not look like Split.
+- Claude's mark is a plain downward wedge, like the cut marks. Never Anthropic's logo or a star.
 - Do not add an icon library: the weights will not match.
 
 ## 9. Motion
@@ -232,13 +232,13 @@ Nothing moves by itself. Claude never moves the playhead, the view or the select
 Only the spinner is built in the mock. The two timed movements are for the app. With Windows animations off, they are instant.
 
 ## 10. Not settled
-- **Captions at the opening zoom** show as a band, because five-word captions are about 40 px there. Words on the lane appear after zooming in a step or two.
-- **Sound effects under 24 px** are mostly yellow tab, so their wave cannot be read until zoomed in.
-- **Music has only 15 px** (12 in the small window) for its wave and volume line.
+- Captions at the opening zoom show as a band, because five-word captions are about 40 px there. Words on the lane appear after zooming in a step or two.
+- Sound effects under 24 px are mostly yellow tab, so their wave cannot be read until zoomed in.
+- Music has only 15 px (12 in the small window) for its wave and volume line.
 - **Hide jump** is offered on every cut. The app should offer it only when the two pictures are alike.
-- **The waves of the sound files are made up** in the mock. Check them against real files.
-- **Hover, dragging and menus** were not looked at by eye after the last round.
-- **1440 x 900 and 1100 x 700** are the only sizes looked at, at 100% scaling.
+- The waves of the sound files are made up in the mock. Check them against real files.
+- Hover, dragging and menus were not looked at by eye after the last round.
+- 1440 x 900 and 1100 x 700 are the only sizes looked at, at 100% scaling.
 
 ## 11. Where this replaces UX.md
 - Small window: upper part 355 high (was 371), overview 26 (was 36), Main 51 (was 56). Seven lanes fit; they no longer need scrolling.

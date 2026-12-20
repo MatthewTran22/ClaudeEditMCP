@@ -20,8 +20,6 @@ The helper shows your personal link. Try it without Claude:
 
 Or with Claude Code on this computer: `claude mcp add --transport http bridge <link>`. Claude on the web cannot reach it yet, because it only listens on this computer.
 
-Other commands:
-
     cargo run -p bridge -- people
     cargo run -p bridge -- give-access <person> 30   access for 30 more days
     cargo run -p bridge -- end-access <person>
@@ -56,12 +54,12 @@ What cannot be stopped, because the video is made on the person's computer:
 
 ## Before it goes online
 
-- **Sign-in.** Now whoever has the link can use that person's editor, and links end up in histories and logs. Until OAuth is there, the host must not log addresses.
-- **https.** Put it behind a proxy that does https, set `BRIDGE_ADDRESS`, and turn on TLS for the helper (a feature of `tokio-tungstenite` and `reqwest`). `listen` in `bridge/src/lib.rs` only accepts this computer now.
-- **Limits per visitor.** Anyone can ask for new people as often as they like, each with a free video. Nothing limits guesses or calls per minute yet.
-- **Selling.** A real page instead of example.com, and a payment that adds days exactly once, also when the payment company repeats its message (`give-access` adds days each time, so the payment must be recorded by its own id first).
-- **Care.** Backups of the database, a way to change its tables later, an alarm when it is down, and a decision on how long to keep the call log.
-- **Real sign-in** also decides who may have the free video, so people cannot make new accounts for more.
-- **Open choices.** In the helper, changing a finished clip is free, even into a completely different video; the app fixes this by fingerprinting the edit. Two computers: the newest wins only after the old one was silent for 30 s, otherwise Claude is told to close one. A helper that crashes between a script and its permit leaves videos unpaid. If a script opens another video, only clips whose file is older than the script count as old.
-- **One machine only.** The open connections are in the memory of one program. Results of slow work are too, so they are lost when it restarts.
-- **Privacy text.** Scripts and spoken words pass through our memory, though they are never written down.
+- Sign-in: now whoever has the link can use that person's editor, and links end up in histories and logs. Until OAuth is there, the host must not log addresses.
+- https: put it behind a proxy that does https, set `BRIDGE_ADDRESS`, and turn on TLS for the helper (a feature of `tokio-tungstenite` and `reqwest`). `listen` in `bridge/src/lib.rs` only accepts this computer now.
+- Limits per visitor: anyone can ask for new people as often as they like, each with a free video. Nothing limits guesses or calls per minute yet.
+- Selling: a real page instead of example.com, and a payment that adds days exactly once, also when the payment company repeats its message (`give-access` adds days each time, so the payment must be recorded by its own id first).
+- Care: backups of the database, a way to change its tables later, an alarm when it is down, and a decision on how long to keep the call log.
+- Real sign-in also decides who may have the free video, so people cannot make new accounts for more.
+- Open choices: in the helper, changing a finished clip is free, even into a completely different video; the app fixes this by fingerprinting the edit. Two computers: the newest wins only after the old one was silent for 30 s, otherwise Claude is told to close one. A helper that crashes between a script and its permit leaves videos unpaid. If a script opens another video, only clips whose file is older than the script count as old.
+- One machine only: the open connections are in the memory of one program. Results of slow work are too, so they are lost when it restarts.
+- Privacy text: scripts and spoken words pass through our memory, though they are never written down.

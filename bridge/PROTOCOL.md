@@ -19,7 +19,7 @@ With `Authorization: Bearer <helper_secret>`:
 - `POST /people/link` gives `{"link"}`. The old link stops at once.
 - `POST /people/secret` gives `{"helper_secret"}`. The old secret stops at once and open connections close with 4002. If this answer gets lost, the person is locked out, so save it before doing anything else.
 
-Wrong secret: status 401. Real sign-in will later replace `/people` and what goes in `Authorization`. The messages below stay.
+Wrong secret: status 401. Real sign-in will later replace `/people` and what goes in `Authorization`. The messages stay.
 
 ## Connecting
 
@@ -27,7 +27,7 @@ Wrong secret: status 401. Real sign-in will later replace `/people` and what goe
 
 1. Send `hello` within 10 seconds.
 2. The bridge answers `welcome`, or `update_needed`.
-3. The bridge sends a WebSocket ping every 20 seconds. Answer with a pong (most libraries do, as long as you keep reading). It hangs up after 50 seconds of silence. Hear nothing for 50 seconds yourself? Then connect again. A second computer of the same person may take over the place of one that has been silent for 30 seconds.
+3. The bridge sends a WebSocket ping every 20 seconds. Answer with a pong (most libraries do, as long as you keep reading). It hangs up after 50 seconds of silence. If you hear nothing for 50 seconds, connect again. A second computer of the same person may take over the place of one that has been silent for 30 seconds.
 4. After a lost connection: wait 1 second, then 2, 4 and so on up to 30, each times a random 0.5 to 1.5. Start at 1 again after a `welcome`.
 
 | Close code | Meaning | Do |
@@ -79,9 +79,9 @@ Status 401 when connecting: do not retry with the same secret.
 
 ## Access
 
-An account has access until a date, or it does not. With access, every video is allowed. Without it the account may export `free_videos` different edits (1 by default), and an edit it has exported before is always allowed again. Searching, looking, changing and previews need no permit. At most 2 computers of one account may be connected at once.
+An account has access until a date, or it does not. With access, every video is allowed. Without access the account may export `free_videos` different edits (1 by default), and an edit it has exported before is always allowed again. Searching, looking, changing and previews need no permit. At most 2 computers of one account may be connected at once.
 
-1. Before making a video, choose a new random `job` per video (1 to 100 letters) and **write it to disk first**. `edit` (1 to 200 letters) is a fingerprint of what the video is made of: the clips, their sources and spans, effects and size. **Leave out names and everything else that the person can change without changing the picture**, or a new name makes the same edit look new. The same `edit` is the same video.
+1. Before making a video, choose a new random `job` per video (1 to 100 letters) and write it to disk first. `edit` (1 to 200 letters) is a fingerprint of what the video is made of: the clips, their sources and spans, effects and size. Leave out names and everything else that the person can change without changing the picture, or a new name makes the same edit look new. The same `edit` is the same video.
 2. Send `permit` with all videos of the script, 10 at most. All are allowed or none. No answer in 20 seconds counts as no: make nothing, and send `failed` for them. Asking again for the same job and edit changes nothing, also after the video is finished.
 3. `allowed: false`: make nothing and pass `message` on. It is the plain sentence for the person.
 4. When the video file is complete: write that down, then send `finished`. Failed, cancelled or given up: `failed`.
@@ -93,7 +93,7 @@ After a crash: look at each job that is still open on disk. Is the video there, 
 
 A job that failed or expired cannot be used again, and a job stays with its `edit`: asking for a job again with another `edit` is refused. Use a new job for a new try.
 
-What the bridge cannot stop: a changed app that makes videos without asking, one that sends a new random `edit` every time or reports `failed` for videos it made, and a person who makes a new account (`POST /people`) for each free video. The video is made on the person's computer, so the bridge can only act on what the app tells it. Access dates are checked against the bridge's own clock, never a computer's, so setting the clock of a computer back changes nothing. Setting the clock of the bridge machine back would, so keep it on network time.
+The bridge cannot stop a changed app that makes videos without asking, one that sends a new random `edit` every time or reports `failed` for videos it made, and a person who makes a new account (`POST /people`) for each free video. The video is made on the person's computer, so the bridge can only act on what the app tells it. Access dates are checked against the bridge's own clock, never a computer's, so setting a computer's clock back changes nothing. Setting the bridge machine's clock back would, so keep it on network time.
 
 ### Where the permit is asked
 

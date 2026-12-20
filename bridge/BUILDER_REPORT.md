@@ -1,4 +1,4 @@
-The bridge and helper are built in ``<project>\bridge`, with README.md and PROTOCOL.md.
+The bridge and helper are built in `<project>\bridge`, with README.md and PROTOCOL.md.
 
 **Works**
 - All 29 automated tests pass. They cover 20 people at once each reaching only their own computer, every state sentence, replaced secrets, size limits, nothing private on disk, and one charge after a helper or bridge crash.
