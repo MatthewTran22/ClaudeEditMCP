@@ -1,4 +1,4 @@
-//! Shortening long pauses the way a careful editor would (FOUNDER_CHANGES.md, "cuts that feel natural").
+//! Shortening long pauses the way a careful editor would (PRODUCT_DECISIONS.md, "cuts that feel natural").
 //! Only the pause after a finished sentence is touched. A breath is always left, and a pause stays when
 //! taking it out would leave a piece too short to feel like anything but a stutter.
 

@@ -1,5 +1,5 @@
 [build]
-target-dir = "C:/Users/yourl/AppData/Local/Temp/edbridge"
+# Set CARGO_TARGET_DIR to build outside this folder.
 jobs = 4
 
 [env]

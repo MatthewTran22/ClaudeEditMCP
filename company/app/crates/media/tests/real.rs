@@ -12,7 +12,14 @@ use editor_media::{MediaRoom, Shot, Tools};
 use editor_messages::{ExportOrder, ExportSize, JobState, PlayFrom, Plays, WordsStatus};
 use editor_playback::sound::SoundFiles;
 
-const STREAM: &str = "C:/Users/yourl/Downloads/videoplayback.mp4";
+/// The long test video: the file named by EDITOR_TEST_VIDEO, else Downloads/videoplayback.mp4 in the home folder.
+fn stream() -> std::path::PathBuf {
+    if let Some(video) = std::env::var_os("EDITOR_TEST_VIDEO") {
+        return video.into();
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+    std::path::PathBuf::from(home).join("Downloads").join("videoplayback.mp4")
+}
 
 /// Tests that count the programs we started must not run beside each other.
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -609,7 +616,7 @@ fn stopping_ends_every_program_we_started() {
 fn the_long_stream_can_be_played_and_cut_within_five_seconds() {
     let r = room("long");
     let began = Instant::now();
-    let found = r.media.probe(Path::new(STREAM)).expect("probe");
+    let found = r.media.probe(stream().as_path()).expect("probe");
     let probed = began.elapsed();
     let done = r
         .desk
@@ -676,7 +683,7 @@ fn the_long_stream_can_be_played_and_cut_within_five_seconds() {
 #[ignore]
 fn words_on_the_stream_are_checked_against_the_sound() {
     let r = room("words");
-    let id = r.add(Path::new(STREAM));
+    let id = r.add(stream().as_path());
     let began = Instant::now();
     let ok = r.media.wait_for_words(
         id,
@@ -908,7 +915,7 @@ fn words_go_through_the_whole_way_with_corrected_times() {
 #[ignore]
 fn an_export_from_the_long_stream_is_right_and_fast() {
     let r = room("longexport");
-    let video = r.add(Path::new(STREAM));
+    let video = r.add(stream().as_path());
     let (t, m) = timeline_from(
         &r,
         video,
@@ -965,7 +972,7 @@ fn an_export_from_the_long_stream_is_right_and_fast() {
 #[ignore]
 fn twenty_words_after_pauses_start_where_the_voice_starts() {
     let r = room("twenty");
-    let id = r.add(Path::new(STREAM));
+    let id = r.add(stream().as_path());
     assert!(
         r.media.wait_for_words(
             id,
@@ -1019,7 +1026,7 @@ fn twenty_words_after_pauses_start_where_the_voice_starts() {
 #[ignore]
 fn how_long_the_background_work_takes_on_the_long_stream() {
     let r = room("longwork");
-    let id = r.add(Path::new(STREAM));
+    let id = r.add(stream().as_path());
     let began = Instant::now();
     let (mut wave_at, mut thumbs_at, mut facts_at) = (None, None, None);
     while began.elapsed() < Duration::from_secs(120)

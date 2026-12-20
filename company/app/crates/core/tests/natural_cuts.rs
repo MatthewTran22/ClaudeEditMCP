@@ -1,4 +1,4 @@
-//! FOUNDER_CHANGES.md, "cuts that feel natural": pauses are shortened only between finished sentences,
+//! PRODUCT_DECISIONS.md, "cuts that feel natural": pauses are shortened only between finished sentences,
 //! a breath is left, and nothing is cut down to a stutter.
 
 mod common;

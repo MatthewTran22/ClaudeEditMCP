@@ -13,6 +13,7 @@ export const meta = {
 }
 
 const { root, video } = args || {}
+const TMP = String((args && args.tmp) || (typeof process !== 'undefined' && process.env && (process.env.TEMP || process.env.TMPDIR)) || '/tmp').split('\\').join('/').replace(/\/$/, '') // scratch folder for builds; override with args.tmp
 if (!root || !video) throw new Error('args.root and args.video are required')
 const rounds = (args && args.rounds) || 2
 const dir = `${root}\\company`
@@ -21,7 +22,7 @@ const must = (value, who) => { if (value == null) throw new Error(`${who} return
 
 const BASE = `You are part of a small agent-run company building a desktop video editor in Rust that a person uses by hand and that Claude can also operate through MCP.
 
-READ FIRST: ${dir}\\FOUNDER_CHANGES.md. It beats everything else. Then the parts of ${dir}\\SPEC.md that concern you (it is long: read its headings, then only your sections). The working demo is in ${root}\\editor\\src. If ${dir}\\FIELD_NOTES.md exists, read it too: lessons from real edits, which count as requirements.
+READ FIRST: ${dir}\\PRODUCT_DECISIONS.md. It beats everything else. Then the parts of ${dir}\\SPEC.md that concern you (it is long: read its headings, then only your sections). The working demo is in ${root}\\editor\\src. If ${dir}\\FIELD_NOTES.md exists, read it too: lessons from real edits, which count as requirements.
 
 HOUSE RULES
 - Never change, stop or use ${root}\\editor, ${root}\\saved, ${root}\\office, or ports 4317 and 4318. The founder is using them right now. The app lives in ${app}. Use ports 4330 to 4349.
@@ -33,7 +34,7 @@ HOUSE RULES
 
 `
 const STACK = `TECH, fixed by the founder: everything in Rust. No TypeScript, no Node, no npm. Tauri 2 desktop app, Windows first, interface in Leptos built with Trunk. JavaScript only where the browser leaves no other way. ffmpeg and Whisper run as separate programs.
-- Build with the default toolchain, which is gnu. The msvc one cannot link here, because the Visual Studio build tools are not installed, so do not use it. cargo tauri, trunk and the wasm32 target are installed. A small working Tauri window is in C:/Users/yourl/AppData/Local/Temp/edspike/hello: the release build needs --features tauri/custom-protocol, and WebView2Loader.dll must sit beside the program. Set CARGO_TARGET_DIR to C:/Users/yourl/AppData/Local/Temp/edbuild, because paths here are too long for Windows otherwise. Others build at the same time, so waiting for a lock is normal; use cargo check -p and cargo test -p on your own crate.
+- Build with the default toolchain, which is gnu. The msvc one cannot link here, because the Visual Studio build tools are not installed, so do not use it. cargo tauri, trunk and the wasm32 target are installed. A small working Tauri window is in ${TMP}/edspike/hello: the release build needs --features tauri/custom-protocol, and WebView2Loader.dll must sit beside the program. Set CARGO_TARGET_DIR to ${TMP}/edbuild, because paths here are too long for Windows otherwise. Others build at the same time, so waiting for a lock is normal; use cargo check -p and cargo test -p on your own crate.
 - Look up the current API of each crate in ~/.cargo/registry or docs.rs. Do not write it from memory.
 - The founder is learning Rust and will read this code. Simplest form that works: few generics, no macros of our own, no unsafe, no unwrap outside tests, clear names, short comments that say why.
 
@@ -59,7 +60,7 @@ const designing = (async () => {
 
 const architecting = (async () => {
   const [engine, editing] = await parallel([
-    () => agent(`${BASE}${STACK}ROLE: Engine architect. Write ${dir}\\architecture\\ENGINE.md: how to make a 2.5 hour project fast. Decide with evidence, by trying the risky parts in small throwaway programs under C:/Users/yourl/AppData/Local/Temp/edspike: instant seeking and smooth playing across cuts inside a Tauri window, with overlays and several sounds; formats the window cannot play; preview copies, thumbnails and sound waves made in pieces, in the order the person needs them; caching and its size; correcting Whisper's word times against the sound; composing several lanes at export with the graphics card and a fallback; memory. Meet the speed goals or say by how much you miss. Give numbers you measured. Under 1500 words plus figures.`,
+    () => agent(`${BASE}${STACK}ROLE: Engine architect. Write ${dir}\\architecture\\ENGINE.md: how to make a 2.5 hour project fast. Decide with evidence, by trying the risky parts in small throwaway programs under ${TMP}/edspike: instant seeking and smooth playing across cuts inside a Tauri window, with overlays and several sounds; formats the window cannot play; preview copies, thumbnails and sound waves made in pieces, in the order the person needs them; caching and its size; correcting Whisper's word times against the sound; composing several lanes at export with the graphics card and a fallback; memory. Meet the speed goals or say by how much you miss. Give numbers you measured. Under 1500 words plus figures.`,
       { label: 'dev:arch-engine', phase: 'Architecture' }),
     () => agent(`${BASE}${STACK}ROLE: Editing architect. Write ${dir}\\architecture\\EDITING.md: the heart of the app, independent of any window. The project file; media, lanes, clips, captions, effects; time without rounding drift; every edit as a command that can be undone; ripple and linked sound; the same footage used many times; captions following the words through cuts; copy and paste; bringing back what was cut; several finished clips from one long video; saving safely after every step; the person and Claude editing at once; Claude's MCP tools in full, cheap in tokens, covering media and overlays too, and how Claude on this computer reaches the running app. Think through 1,000 clips on a timeline. Show the main Rust types. Under 1800 words plus types.`,
       { label: 'dev:arch-editing', phase: 'Architecture' }),

@@ -11,7 +11,14 @@ use editor_desk::Desk;
 use editor_media::{MediaRoom, Tools};
 use editor_messages::{ExportOrder, ExportSize, JobState, PreviewState, Stretch};
 
-const STREAM: &str = "C:/Users/yourl/Downloads/videoplayback.mp4";
+/// The long test video: the file named by EDITOR_TEST_VIDEO, else Downloads/videoplayback.mp4 in the home folder.
+fn stream() -> std::path::PathBuf {
+    if let Some(video) = std::env::var_os("EDITOR_TEST_VIDEO") {
+        return video.into();
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+    std::path::PathBuf::from(home).join("Downloads").join("videoplayback.mp4")
+}
 
 struct Room {
     desk: Arc<Desk>,
@@ -429,7 +436,7 @@ fn only_a_preview_that_exists_is_given_out() {
 #[ignore]
 fn on_the_real_stream_a_30_second_preview_and_a_1080p_export_are_right() {
     let r = room("stream");
-    let video = r.add(Path::new(STREAM));
+    let video = r.add(stream().as_path());
     let t = r.insert(video, &[(600.0, 615.0), (1200.0, 1215.0)]);
     let began = Instant::now();
     let preview = r.media.preview(t, None).expect("starts");

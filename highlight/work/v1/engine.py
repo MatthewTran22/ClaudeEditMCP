@@ -3,7 +3,7 @@
 import subprocess, math, os, wave, functools
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-HERE=os.path.dirname(os.path.abspath(__file__)).replace('\\','/'); SRC="C:/Users/yourl/Downloads/videoplayback.mp4"
+HERE=os.path.dirname(os.path.abspath(__file__)).replace('\\','/'); SRC=os.environ.get("EDITOR_TEST_VIDEO") or os.path.join(os.path.expanduser("~"),"Downloads","videoplayback.mp4").replace('\\','/')
 W,H,FPS,SR=1920,1080,30,48000; SPF=SR//FPS
 YEL=(255,200,38); INK=(18,18,20)
 def db(d): return 10**(d/20)
@@ -107,7 +107,7 @@ def pop(u):  # grows with a small overshoot
 # ---------- text ----------
 @functools.lru_cache(None)
 def font(size):
-    f=ImageFont.truetype("C:/Windows/Fonts/bahnschrift.ttf",size); f.set_variation_by_name('Bold Condensed'); return f
+    f=ImageFont.truetype(os.path.join(os.environ.get("WINDIR","C:/Windows"),"Fonts","bahnschrift.ttf"),size); f.set_variation_by_name('Bold Condensed'); return f
 @functools.lru_cache(None)
 def sign(top,sub=None,size=74,sub_size=46):  # airport sign: yellow plate, black strip below
     f,g=font(size),font(sub_size); wd=int(max(f.getlength(top),g.getlength(sub) if sub else 0)+64)

@@ -8,7 +8,7 @@ const { root, scratch, video } = args || {}
 if (!root || !scratch || !video) throw new Error('args.root, args.scratch and args.video are required')
 
 const BASE = `You work on a desktop video editor in Rust that a person's own Claude operates through two MCP tools. Project: ${root}. App workspace: ${root}/company/app. Bridge server: ${root}/bridge.
-READ FIRST, once: company/SLICES.md (the plan you build), then only the parts of company/ARCHITECTURE.md and company/FOUNDER_CHANGES.md that touch your job. SLICES.md wins over ARCHITECTURE.md, FOUNDER_CHANGES.md wins over both.
+READ FIRST, once: company/SLICES.md (the plan you build), then only the parts of company/ARCHITECTURE.md and company/PRODUCT_DECISIONS.md that touch your job. SLICES.md wins over ARCHITECTURE.md, PRODUCT_DECISIONS.md wins over both.
 
 RULES
 - NEVER play sound. Do not open a video or sound in a player or a normal browser window. Test browsers run headless with --mute-audio. Check sound by measuring the file.

@@ -972,7 +972,14 @@ fn the_command_line_runs_a_script_and_a_wrong_secret_does_not() {
 
 // ---- The 5 clip job on the long stream ----
 
-const LONG_VIDEO: &str = "C:/Users/yourl/Downloads/videoplayback.mp4";
+/// The long test video: the file named by EDITOR_TEST_VIDEO, else Downloads/videoplayback.mp4 in the home folder.
+fn long_video() -> std::path::PathBuf {
+    if let Some(video) = std::env::var_os("EDITOR_TEST_VIDEO") {
+        return video.into();
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+    std::path::PathBuf::from(home).join("Downloads").join("videoplayback.mp4")
+}
 
 /// A stand-in for a fresh Claude doing the 5 clip job, and the length of everything it is told.
 /// The video is the real file when it is there (read only, for its length); the words are made up, at
@@ -985,13 +992,13 @@ fn the_five_clip_job_on_the_long_stream_stays_under_40000_tokens() {
     let plants: Vec<(f64, &str)> = plants.iter().map(|(t, s)| (*t, s.as_str())).collect();
     let desk = lab.engine.open().desk;
     let mut length = 9060.0;
-    let probed = std::path::Path::new(LONG_VIDEO)
+    let probed = long_video().as_path()
         .exists()
         .then(|| {
             lab.engine
                 .open()
                 .media
-                .probe(std::path::Path::new(LONG_VIDEO))
+                .probe(long_video().as_path())
                 .ok()
         })
         .flatten();
@@ -1204,7 +1211,8 @@ fn what_the_person_set_by_hand_is_left_alone() {
 #[ignore = "runs ffmpeg on the long stream"]
 fn a_short_clip_of_the_long_stream_is_really_exported() {
     let lab = lab("export");
-    let path = std::path::Path::new(LONG_VIDEO);
+    let video = long_video();
+    let path = video.as_path();
     let media = lab.engine.open().media.probe(path).expect("probe");
     let desk = lab.engine.open().desk;
     let id = desk
@@ -1748,7 +1756,7 @@ fn rehearsal_server() {
     let open = lab.engine.open();
     let media = open
         .media
-        .probe(std::path::Path::new(LONG_VIDEO))
+        .probe(long_video().as_path())
         .expect("probe");
     let length = media.kind.length().expect("length").seconds();
     let id = open

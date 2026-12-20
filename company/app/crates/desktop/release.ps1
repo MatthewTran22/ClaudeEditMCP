@@ -1,5 +1,5 @@
 # Makes the release folder: the program and everything it finds beside itself. No installer.
-#   ./crates/desktop/release.ps1 -Out C:\somewhere\editor-release
+#   ./crates/desktop/release.ps1 -Out <folder for the release>
 # By default the program has Claude built in (editor-claude, copied as editor.exe, with editor-do.exe beside
 # it, and editor-dev-claude.exe: the same without a window, for tests with their own home and ports).
 # Add -WithoutClaude for the open source one, which is the editor alone.
@@ -10,12 +10,16 @@ param(
     # Whisper, with its models. Copied as "tools".
     [string]$Tools = "$PSScriptRoot\..\..\..\..\editor\tools",
     # Folders holding ffmpeg.exe and ffprobe.exe. The first that has them is used.
-    [string[]]$FfmpegFolders = @("C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin")
+    [string[]]$FfmpegFolders = @()
 )
+# Also looked in, when given: FFMPEG_DIR, the folder of any ffmpeg.exe on the PATH, and the Chocolatey one.
+$FfmpegFolders = @($FfmpegFolders) + @($env:FFMPEG_DIR) + @(Get-Command ffmpeg.exe -ErrorAction SilentlyContinue | ForEach-Object { Split-Path $_.Source })
+if ($env:ChocolateyInstall) { $FfmpegFolders += Join-Path $env:ChocolateyInstall "lib\ffmpeg\tools\ffmpeg\bin" }
+$FfmpegFolders = @($FfmpegFolders | Where-Object { $_ })
 # Programs write progress to stderr; their exit codes are what counts.
 $ErrorActionPreference = "Continue"
 $app = Resolve-Path "$PSScriptRoot\..\.."
-if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = "C:/Users/yourl/AppData/Local/Temp/edbuild" }
+if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = (Join-Path ([System.IO.Path]::GetTempPath()) "edbuild") }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = Resolve-Path $Out
