@@ -53,7 +53,6 @@ cd company\app
 - `company/app`: the product. A Rust workspace with the engine, the desktop window, the Claude connection (`crates/claude`) and the interface (`ui/`). [company/HOW_IT_WORKS.md](company/HOW_IT_WORKS.md) is a short tour.
 - `company/`: specification, architecture, design, decisions, build reports and team notes.
 - `editor/`: older experiment, the first demo with nine Claude tools.
-- `lab/`: older experiment, the demo with two tools.
 - `highlight/`: older experiment, a best-of video made with custom code, used as the acceptance test.
 - `saved/`: earlier versions of the demo and the approved design.
 - `bridge/`: prototype of the server that connects Claude on the web to the app ([bridge/README.md](bridge/README.md)).
