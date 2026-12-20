@@ -1,6 +1,6 @@
 # Editor: how it looks and behaves
 
-For the UI designers and engineers. PRODUCT_DECISIONS.md wins over this; this wins over the earlier specification. Text in **bold** is the exact wording on screen. Nothing here has been built or tested yet.
+PRODUCT_DECISIONS.md wins over this; this wins over the earlier specification. Text in **bold** is the exact wording on screen. Nothing here has been built or tested yet.
 
 ## 1. Rules
 1. The preview and the timeline get the space. Everything else is a narrow panel.
@@ -10,7 +10,7 @@ For the UI designers and engineers. PRODUCT_DECISIONS.md wins over this; this wi
 5. Say a thing once, in plain words. No welcome tour, no tips that pop up.
 6. Color means something or it is not there (section 10).
 
-**Names.** A *project* holds files and one or more *edits*. An *edit* is one finished video with its own timeline. A *clip* is one piece on a timeline.
+Names: a *project* holds files and one or more *edits*. An *edit* is one finished video with its own timeline. A *clip* is one piece on a timeline.
 
 ## 2. Layout
 Sizes are the inside of the window, without the Windows title bar. Panels are separated by 1 px lines, not gaps or boxes.
@@ -65,8 +65,6 @@ Sizes are the inside of the window, without the Windows title bar. Panels are se
 The app opens the last project as it was left. The Claude slot and the **Changes** tab belong to the separate Claude part: built without it, the slot is blank and the right panel has only Details. No credits, sign-in or key appears anywhere in this build.
 
 ## 4. Left panel
-Four tabs.
-
 **Media**
 - **Add files** and a search box. Filter: **All**, **Video**, **Images**, **Sound**.
 - Rows, 48 px: small picture, name, length, and a state only while there is one: **Getting ready 40%**, **Writing down words 34%**, **No words**, **File missing**. A tick and number show how often it is used in this edit.
@@ -90,14 +88,14 @@ Four tabs.
 - Moment: **Freeze frame**, **Flash**, **Shake**.
 - Resting the mouse on one plays it on the current picture in the preview.
 
-**Background job line**, 24 px at the bottom, only while something runs: **Writing down words, 34%, about 4 min left** and **Pause**. Click for the full list.
+Background job line, 24 px at the bottom, only while something runs: **Writing down words, 34%, about 4 min left** and **Pause**. Click for the full list.
 
 ## 5. Preview
 - Shows exactly what exports. Outside the picture is plain dark gray.
 - Controls: time now / total, **Previous join**, **Play**, **Next join**, shape, volume, **Full window**.
 - Shape belongs to the edit: **16:9**, **9:16**, **1:1**, **4:5**. If the video doesn't fit the shape it fills the frame; drag it to choose what shows.
 
-**Source view.** Double-clicking a file shows the raw file here. A 28 px bar on top reads **Source: stream.mp4** with **Back to edit** (Esc). The play line shows the whole file, with bars where any edit already uses it. **I** and **O** mark start and end. **Add to edit** (Enter) inserts at the playhead; **Add as overlay**; **New edit from this**. The timeline stays on screen and unchanged.
+Source view: double-clicking a file shows the raw file here. A 28 px bar on top reads **Source: stream.mp4** with **Back to edit** (Esc). The play line shows the whole file, with bars where any edit already uses it. **I** and **O** mark start and end. **Add to edit** (Enter) inserts at the playhead; **Add as overlay**; **New edit from this**. The timeline stays on screen and unchanged.
 
 ### Moving and resizing on the preview
 Works for images, overlay video and text.
@@ -150,7 +148,7 @@ Shows only what fits the selection. Numbers can be dragged, typed, or reset by d
 - In the small window all seven need 199 of 168 px, so the lanes scroll up and down. Main always stays in view.
 - Two things at the same time on one lane make a second row of that lane (up to 4: **Overlay 2**). Higher rows are in front. An empty extra row goes away.
 - Lane names carry **Mute** and **Hide**, shown on hover or when active. Right-click: **Lock**, **Select all on this lane**.
-- Empty lanes are just a lane. A hint shows only while dragging: **Drop to place here**.
+- Empty lanes show a hint only while dragging: **Drop to place here**.
 
 ### 7.2 How things stay together
 - Main closes up: delete or shorten a clip and everything after it moves left.
@@ -240,8 +238,8 @@ An image dropped on Main becomes a 4 s still. New overlays are half the frame's 
 
 ### 7.7 Two and a half hours
 - **Fit** shows 2:31 as about 7 seconds per pixel (9 in the small window). Closest zoom is 24 px per frame. The slider is even in feel, not in seconds.
-- **Ruler** labels are at least 80 px apart, from: 1, 5, 10 frames; 1, 2, 5, 10, 15, 30 s; 1, 2, 5, 10, 15, 30 min. At Fit that is every 10 min, or 15 in the small window.
-- **Overview strip**: always the whole edit, never zoomed. It shows loudness, joins, Claude's changes, the playhead, and a box around the part in view. Drag the box to move, drag its ends to zoom, click outside it to jump, double-click for Fit. The box is never under 12 px wide. It is also the sideways scrollbar.
+- Ruler labels are at least 80 px apart, from: 1, 5, 10 frames; 1, 2, 5, 10, 15, 30 s; 1, 2, 5, 10, 15, 30 min. At Fit that is every 10 min, or 15 in the small window.
+- Overview strip: always the whole edit, never zoomed. It shows loudness, joins, Claude's changes, the playhead, and a box around the part in view. Drag the box to move, drag its ends to zoom, click outside it to jump, double-click for Fit. The box is never under 12 px wide. It is also the sideways scrollbar.
 - Clips under 3 px wide are drawn together as one block with the count on hover: **14 clips**. Clicking the block zooms in until they separate. Names show from 48 px, small pictures from 32 px.
 - Cut marks closer than 12 px join into one with a number: **9**. Click lists them, each with **Play cut part** and **Bring back**.
 - Zoom keeps the point under the mouse still. While playing, the view turns a page at the right edge. If the person scrolls away it stays put until they press Play again or move the playhead.
@@ -268,7 +266,7 @@ There is no chat box. The person talks to Claude in Claude. The app shows state 
 | It failed | **Claude's last step didn't work. Nothing changed.** | **Close** |
 | Stopped or paused | **Claude is paused** | **Let Claude continue** |
 
-- "Working" shows only while a script runs. The result shows the moment one finishes, and the count adds up until the person presses **Keep all**. No guessing when Claude is "done".
+- "Working" shows only while a script runs. The result shows the moment one finishes, and the count adds up until the person presses **Keep all**.
 - **Stop** ends the running script with nothing changed and pauses Claude. Claude can still read while paused, not change or export.
 - **Connect** opens: **1. Copy this address** (**Copy**). **2. Add it to Claude as a connector.** **3. Ask Claude: "What's in my project?"** A tick appears when Claude first calls.
 
@@ -276,7 +274,7 @@ There is no chat box. The person talks to Claude in Claude. The app shows state 
 Nothing locks and playback continues. A change appears all at once, as one undo step. If the person is mid-drag it waits until they let go. The playhead stays on the same footage; if that was cut, it moves to the join. Open tab, zoom and selection stay. New edits appear as tabs but are not opened.
 
 ### 8.3 Seeing what changed
-The Claude mark is one reserved color plus a shape, so it never relies on color alone:
+Claude's mark is one reserved color plus a shape, so it never relies on color alone.
 - **Changed or added clip**: a 3 px bar along its top with a small notch at the left.
 - **Cut**: the mark at the join becomes a filled wedge with the length, **-4.2s**.
 - **Overview strip**: a tick for every change, so the whole edit reads at a glance.
@@ -320,22 +318,22 @@ Undo all                Keep all
 What the person set or brought back by hand, Claude leaves alone unless told in chat. Right-click: **Let Claude change this**.
 
 ## 9. States
-**Empty.** The normal editor, not a welcome screen. Panels and lanes are in place. The preview reads **Drop a video here** with **Add files** beneath; Media reads **No files yet**. Export, Split and Delete are dimmed. Everything else works.
+Empty: the normal editor, with no welcome screen. Panels and lanes are in place. The preview reads **Drop a video here** with **Add files** beneath; Media reads **No files yet**. Export, Split and Delete are dimmed. Everything else works.
 
-**Getting a video ready.** The clip is on Main at its real length at once, and playing and cutting work within 5 seconds. Small pictures and waves fill in from the part in view outwards; until then the clip is a flat shade with a thin middle line. Words shows **Writing down words, 34%. You can edit while this runs.** and the lines done so far. Work not finished resumes after a restart. Failure: **Couldn't write down the words.** **Try again**. Without speech: **No speech found.**
+Getting a video ready: the clip is on Main at its real length at once, and playing and cutting work within 5 seconds. Small pictures and waves fill in from the part in view outwards; until then the clip is a flat shade with a thin middle line. Words shows **Writing down words, 34%. You can edit while this runs.** and the lines done so far. Work not finished resumes after a restart. Failure: **Couldn't write down the words.** **Try again**. Without speech: **No speech found.**
 
-**Editing.** Sections 4 to 7. Short notes such as **Deleted clip and 2 things on it. Undo** sit in the middle of the tools row for 6 seconds and cover nothing. Blocked actions say why: **Too close to the edge to split.**
+Editing: sections 4 to 7. Short notes such as **Deleted clip and 2 things on it. Undo** sit in the middle of the tools row for 6 seconds and cover nothing. Blocked actions say why: **Too close to the edge to split.**
 
-**Claude working.** Section 8.2. **Reviewing.** Section 8.4.
+Claude working: section 8.2. Reviewing: section 8.4.
 
-**Exporting.** **Export** opens a 480 px window: which (**This edit** or **All edits**, with ticks), **Name**, **Folder**, **Size** (**Same as video**, **1080p**, **720p**), expected file size. Button: **Export** or **Export 5 videos**. Then it closes and the Export button itself shows **Export 42%**; click for each one's progress, time left and **Cancel**. Editing continues, and the export uses the version from when it began. Done: **Kitchen fire is ready.** **Play**, **Show in folder**. Failures name the cause: **Disk is full. Free 1.2 GB and try again.** Names are never overwritten. Closing the app asks: **An export is running.** **Keep exporting**, **Close anyway**.
+Exporting: **Export** opens a 480 px window: which (**This edit** or **All edits**, with ticks), **Name**, **Folder**, **Size** (**Same as video**, **1080p**, **720p**), expected file size. Button: **Export** or **Export 5 videos**. Then it closes and the Export button itself shows **Export 42%**; click for each one's progress, time left and **Cancel**. Editing continues, and the export uses the version from when it began. Done: **Kitchen fire is ready.** **Play**, **Show in folder**. Failures name the cause: **Disk is full. Free 1.2 GB and try again.** Names are never overwritten. Closing the app asks: **An export is running.** **Keep exporting**, **Close anyway**.
 
-**Missing file.** The project still opens. The clips keep their place, hatched, with **Missing: kitchen.mp4**; the preview shows the same words. Media shows **File missing** with **Find file...**. Finding one also finds others in that folder. A file of another length warns: **This file is 4 min shorter. Use it anyway?** Export says **1 file is missing** with **Find file...** and **Export without it** (those parts are black).
+Missing file: the project still opens. The clips keep their place, hatched, with **Missing: kitchen.mp4**; the preview shows the same words. Media shows **File missing** with **Find file...**. Finding one also finds others in that folder. A file of another length warns: **This file is 4 min shorter. Use it anyway?** Export says **1 file is missing** with **Find file...** and **Export without it** (those parts are black).
 
-**After a crash.** The project opens as it was. Note: **Reopened after a problem. Nothing was lost.** If something was: **Your last change was lost.**
+After a crash: the project opens as it was. Note: **Reopened after a problem. Nothing was lost.** If something was: **Your last change was lost.**
 
 ## 10. What the looks must keep
-Four designs may differ in shade, type and icon style. They must not differ in this:
+Four designs may differ only in shade, type and icon style.
 - Neutral grays with no blue tint. Four levels at most: window, panel, lane, control.
 - One color each, muted, for: video, images and overlays, text and captions, sound, effects. One bright color only for Claude's marks, used nowhere else. One only for the playhead. Red only for missing files and errors. Selection is a 2 px near-white outline, not a color.
 - None of these may be purple or a glowing blue. The set must stay distinct to people with red-green color blindness.
@@ -344,8 +342,8 @@ Four designs may differ in shade, type and icon style. They must not differ in t
 - Our own simple line icons. Split, Delete, Snap and Export always have words at 1440.
 
 ## 11. Choices to check
-1. **Delete on Main closes the gap**; Shift+Delete leaves one. The founder asked for both kinds. The earlier "no holes" rule is dropped to allow it.
+1. Delete on Main closes the gap; Shift+Delete leaves one. The founder asked for both kinds. The earlier "no holes" rule is dropped to allow it.
 2. **"Edit"** is our word for a finished clip with its own timeline, because "clip" already means a piece on the timeline.
-3. **Claude's changes pile up until "Keep all"**, instead of the earlier 20-second guess.
-4. **No starter sounds are planned in the interface.** The person brings their own sound effects. Sounds we ship need a license we own.
+3. Claude's changes pile up until "Keep all", instead of the earlier 20-second guess.
+4. No starter sounds are planned in the interface. The person brings their own sound effects. Sounds we ship need a license we own.
 5. **"Show before" comes first off the list** if time is short. Marks, Play, Bring back and Undo all do not.
