@@ -2,14 +2,14 @@
 
 For the engineers. PRODUCT_DECISIONS.md beats this file. This file beats `architecture/ENGINE.md`, `architecture/EDITING.md` and `design/UX.md`. DESIGN.md decides how things look. Where this file is silent, those notes still hold: ENGINE.md for measured numbers and traps, EDITING.md for how Claude's script looks, UX.md for what every click does.
 
-The types are not repeated here. Read them: `crates/core/src/project.rs`, `command.rs` and `crates/messages/src/`. Together they are about 1,100 lines, and everything else follows from them.
+The types are not repeated here. They are in `crates/core/src/project.rs`, `command.rs` and `crates/messages/src/`, about 1,100 lines together.
 
 ## 1. In short
 
 - One program. The **engine** (Rust) holds the project and does all the work. The **page** (Rust, as wasm) draws it.
-- The page is served by the engine from 127.0.0.1. The window and a normal browser load the same page from the same server, so there is **one way to talk and one thing to test**.
+- The page is served by the engine from 127.0.0.1. The window and a normal browser load the same page from the same server, so there is one way to talk and one thing to test.
 - Every change is a `Command`, applied by one function. The window, Claude's script and the command line all use it.
-- A change is never sent as "what to do" but as "what is different now". That one list does undo, redo, saving, updating the page and telling Claude what the person did.
+- A change is sent as "what is different now". That one list does undo, redo, saving, updating the page and telling Claude what the person did.
 
 ## 2. The parts
 
@@ -47,13 +47,13 @@ Arrows point at what a part needs. Nothing points back up. Any part may also use
 
 ### A drag
 1. `begin_drag()`, so Claude waits.
-2. On each move, `preview_drag(commands)` applies the whole change to a copy **in the page** and shows it. The engine is not asked.
+2. On each move, `preview_drag(commands)` applies the whole change to a copy in the page and shows it. The engine is not asked.
 3. On release, `finish_drag(title, commands)` sends the same commands once: one undo step. The copy stays on screen until the answer comes, so nothing jumps.
 4. Esc: `finish_drag` with no commands.
 
 ### A Claude edit
 1. A way in (the local MCP address, the command line, and the connection to the bridge, whose code is taken over from `bridge/helper` as it is) receives a script, checks that its connection is allowed, and calls `door::run_script`. Ways in never run anything themselves.
-2. The door waits for the person's hand (5 s at most), takes `desk.draft()`, and runs the script on it **without the lock**, with the same `apply` and `By::CLAUDE`.
+2. The door waits for the person's hand (5 s at most), takes `desk.draft()`, and runs the script on it without the lock, with the same `apply` and `By::CLAUDE`.
 3. `desk.commit(draft)`. If the person changed anything meanwhile it answers `moved_on`, and the script runs again on the new project, at most three times. This is why scripts get no clock and no random numbers.
 4. Committed: one step, one `Event::Changed`, like any other. The page asks for `Request::Review` and marks what changed in yellow.
 5. The door waits until the step is on the disk, then does pictures and exports, then answers within 200 s. Slower work goes on and the answer names the job.
@@ -61,7 +61,7 @@ Arrows point at what a part needs. Nothing points back up. Any part may also use
 
 ### An export
 1. `Request::Export` reaches `MediaRoom::export`. It keeps the project as it is at that moment (`Desk::now`, a few pointers). Later edits do not touch it.
-2. For every frame, `layers_at` gives the list of pictures. ffmpeg decodes, the graphics card draws, ffmpeg encodes. Sound comes from `sound::mix` and words from `text::draw`: **the same code the preview uses**.
+2. For every frame, `layers_at` gives the list of pictures. ffmpeg decodes, the graphics card draws, ffmpeg encodes. Sound comes from `sound::mix` and words from `text::draw`: the same code the preview uses.
 3. It writes to a temporary name, checks the length, then renames. It never overwrites.
 4. Progress goes out as `Event::Jobs`.
 
@@ -80,7 +80,7 @@ Arrows point at what a part needs. Nothing points back up. Any part may also use
 | Media: 3 for ffmpeg, 1 for Whisper, 1 for export | Background work | Hold the desk lock while working |
 | A script | Runs on a draft | Hold the lock |
 
-**The lock in `Desk` is for work in memory only.** No file, no program, no script, no waiting while holding it. If you think you need more, take `now()` or `draft()`, let go, and come back with `commit`.
+The lock in `Desk` is for work in memory only. No file, no program, no script, no waiting while holding it. If you think you need more, take `now()` or `draft()`, let go, and come back with `commit`.
 
 Questions about media (`piece`, `thumbs`, `wave`) answer from what is ready and never wait. "Not ready" is a normal answer (404); the page shows what it has.
 
@@ -116,7 +116,7 @@ Questions about media (`piece`, `thumbs`, `wave`) answer from what is ready and 
 | Paths | `AddMedia`, `RelinkMedia`, `RemoveMedia` and `EmptyBin` refuse Claude in `apply` itself. Claude never sees `Media::path` | A leaked connection can reach nothing else |
 | Clips on the timeline: elements or canvas? | One canvas for the lanes, drawing only what is in view. `.c` and `.cut` rules in `timeline.css` are the source of sizes and colors. Rows above, lane names, menus and typing are elements | Measured at 0.5 ms with 3,000 clips, from JavaScript. Rust in the page still has to be measured |
 | Fonts | Those of Windows | Nothing may be downloaded, and we ship none |
-| Claude's script language | JavaScript in QuickJS, inside our program | Claude knows it best, and it was tested. **The founder should still say yes**: it is not our code being JavaScript, but it is JavaScript |
+| Claude's script language | JavaScript in QuickJS, inside our program | Claude knows it best, and it was tested. The founder should still say yes, because it stretches the JavaScript rule |
 | A face to zoom to | Not found automatically. Claude looks at a still and gives the point | Needs a model we may not download |
 
 ## 7. Working on it
@@ -127,7 +127,7 @@ cargo check -p <crate>            cargo test -p <crate>
 cargo check -p editor-ui --target wasm32-unknown-unknown
 ```
 
-- `app/.cargo/config.toml` already sets the build folder and 4 jobs. Nothing to set by hand.
+- `app/.cargo/config.toml` sets the build folder and 4 jobs.
 - Open the address with `?key=dev` once; it sets the cookie. With curl: `-b editor_<port>=dev`.
 - `cargo run -p editor-claude -- ...` is the same server with Claude in it.
 - Give your own `--dist` and `--home`, so that nobody builds over you. The `wasm-bindgen` program is in `app/.tools`; `build-page` finds it.

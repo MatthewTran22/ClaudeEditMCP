@@ -1,6 +1,6 @@
 # Product decisions
 
-This document holds the product rules, by topic. It takes precedence over every other document. Team rules for building and testing are in [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md).
+Product rules, by topic. This document takes precedence over every other document. Team rules for building and testing are in [DEVELOPMENT_RULES.md](DEVELOPMENT_RULES.md).
 
 ## Product
 - The product is a desktop video editor that a person's own Claude operates through MCP. Whatever Claude can do, the person can do by hand, for free.
