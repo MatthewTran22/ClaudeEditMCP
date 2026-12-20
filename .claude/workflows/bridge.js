@@ -5,11 +5,12 @@ export const meta = {
   phases: [{ title: 'Build' }, { title: 'Break' }, { title: 'Fix' }],
 }
 const { root } = args || {}
+const TMP = String((args && args.tmp) || (typeof process !== 'undefined' && process.env && (process.env.TEMP || process.env.TMPDIR)) || '/tmp').split('\\').join('/').replace(/\/$/, '') // scratch folder for builds; override with args.tmp
 if (!root) throw new Error('args.root is required')
 const dir = `${root}\\bridge`
-const BASE = `A founder sells video editing done by people's own Claude. Claude on the web cannot reach a person's computer, so a small server of ours, the bridge, sits between: Claude calls it over MCP, and a program on the person's computer keeps an outgoing connection open to it. No video passes through, only commands, words and small pictures. Read ${root}\\company\\FOUNDER_CHANGES.md from "Must have: Claude's side is two tools" to the end. Work only in ${dir}.
+const BASE = `A founder sells video editing done by people's own Claude. Claude on the web cannot reach a person's computer, so a small server of ours, the bridge, sits between: Claude calls it over MCP, and a program on the person's computer keeps an outgoing connection open to it. No video passes through, only commands, words and small pictures. Read ${root}\\company\\PRODUCT_DECISIONS.md from "Two tools" to the end. Work only in ${dir}.
 
-HOUSE RULES: all Rust, default gnu toolchain, CARGO_TARGET_DIR C:/Users/yourl/AppData/Local/Temp/edbridge, at most 4 build jobs, ports 4360 to 4369, listening on 127.0.0.1 only. Nothing goes online: no tunnels, no hosting, no accounts. Never touch ${root}\\editor, ${root}\\saved, ${root}\\office, ${root}\\company\\app, or programs you did not start. Open no windows. The founder is learning Rust: simple code, clear names, short comments that say why. He watches token use: be brief. Never say something works unless you ran it.
+HOUSE RULES: all Rust, default gnu toolchain, CARGO_TARGET_DIR ${TMP}/edbridge, at most 4 build jobs, ports 4360 to 4369, listening on 127.0.0.1 only. Nothing goes online: no tunnels, no hosting, no accounts. Never touch ${root}\\editor, ${root}\\saved, ${root}\\office, ${root}\\company\\app, or programs you did not start. Open no windows. The founder is learning Rust: simple code, clear names, short comments that say why. He watches token use: be brief. Never say something works unless you ran it.
 
 `
 const SPEC = `WHAT IT DOES

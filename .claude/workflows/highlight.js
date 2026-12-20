@@ -9,9 +9,10 @@ export const meta = {
   ],
 }
 const { root, video } = args || {}
+const TMP = String((args && args.tmp) || (typeof process !== 'undefined' && process.env && (process.env.TEMP || process.env.TMPDIR)) || '/tmp').split('\\').join('/').replace(/\/$/, '') // scratch folder for builds; override with args.tmp
 if (!root || !video) throw new Error('args.root and args.video are required')
 const work = `${root}\\highlight`
-const TOOL = `node "C:/Users/yourl/AppData/Local/Temp/claude/s/298755144717/scratchpad/clip/tool.cjs"`
+const TOOL = `node "${(args && args.tool) || TMP + '/edclip/tool.cjs'}"`
 const BASE = `A founder is building a video editor that Claude operates. To find its weak points, a small crew makes a real video with the current rough version: a best-of highlights video, 3 to 5 minutes, from a 2 h 31 min stream by Neuro-sama, an AI streamer playing an airline pilot: ${video} (640x360, 30 fps; the stream shows its own captions on screen, has chat at the top right, and music plays throughout). He wants the whole package: tight cuts, zoom-ins for drama and comedy, extra sound effects, animated text. It should feel like a good YouTube highlights editor made it: fast, funny, with every effect serving a joke and none used just because it is there.
 
 THE EDITOR'S TOOLS, its MCP tools called from Bash: ${TOOL} (lists them) or ${TOOL} <tool> '<json>' (pictures are saved and the path printed; open them with Read). The video is already open in it and five clips the founder liked are in it. Do not delete or change those five.

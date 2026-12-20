@@ -3,8 +3,8 @@
   "configurations": [
     {
       "name": "editor",
-      "runtimeExecutable": "C:/Users/yourl/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/scratch-workspaces/c9d06522-ee37-428e-950b-48ccf41a50a4/93daa264-be7d-4bed-b187-18da1fd10ee4/scratch-2026-12-17-ee93ef/editor/editor.exe",
-      "runtimeArgs": [],
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-Command", ".\\editor.exe"],
       "port": 4318
     }
   ]

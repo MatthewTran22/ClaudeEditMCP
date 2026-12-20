@@ -1,4 +1,4 @@
-//! A project holds one edit (FOUNDER_CHANGES.md, "One project, one edit"). Old projects may still hold
+//! A project holds one edit (PRODUCT_DECISIONS.md, "One project, one edit"). Old projects may still hold
 //! several: the main screen shows one and the rest wait in "Older edits" (never deleted for good).
 
 use editor_core::{Project, TimelineId};

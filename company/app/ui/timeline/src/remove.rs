@@ -1,4 +1,4 @@
-//! Taking things away. FOUNDER_CHANGES.md: "The person can delete anything they see". Whatever is
+//! Taking things away. PRODUCT_DECISIONS.md: "The person can delete anything they see". Whatever is
 //! chosen (clips, items, a caption, a whole lane, the captions band, raw footage) becomes the commands
 //! of one edit, so Delete, the toolbar button and the right-click menus do exactly the same, as one
 //! undo step. `plan` is pure and tested without a page; the rest only joins it to the page.

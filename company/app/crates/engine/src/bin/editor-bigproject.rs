@@ -9,8 +9,10 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let folder = PathBuf::from(args.next().unwrap_or_else(|| "big-project".into()));
     let video = PathBuf::from(
-        args.next()
-            .unwrap_or_else(|| r"C:\Users\yourl\Downloads\videoplayback.mp4".into()),
+        args.next().unwrap_or_else(|| {
+            let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap_or_default();
+            PathBuf::from(home).join("Downloads").join("videoplayback.mp4").to_string_lossy().into_owned()
+        }),
     );
     let result = (|| {
         // Opening the folder once asks the real code to look at the video.

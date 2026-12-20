@@ -359,7 +359,7 @@ pub enum Edge {
     End,
 }
 
-/// Gentle is the normal choice. See FOUNDER_CHANGES.md, "cuts that feel natural".
+/// Gentle is the normal choice. See PRODUCT_DECISIONS.md, "cuts that feel natural".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Strength {
     #[default]

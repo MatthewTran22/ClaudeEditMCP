@@ -5,15 +5,16 @@ export const meta = {
   phases: [{ title: 'Base' }, { title: 'Build' }, { title: 'Put together' }, { title: 'Test' }, { title: 'Fix' }],
 }
 const { root, scratch, video } = args || {}
+const TMP = String((args && args.tmp) || (typeof process !== 'undefined' && process.env && (process.env.TEMP || process.env.TMPDIR)) || '/tmp').split('\\').join('/').replace(/\/$/, '') // scratch folder for builds; override with args.tmp
 if (!root || !scratch || !video) throw new Error('args.root, args.scratch and args.video are required')
 const rel = `${scratch}/rel-editor`
 const BASE = `You work on a desktop video editor in Rust (Tauri 2, Leptos, a local engine) that a person uses by hand and that their own Claude operates through two MCP tools. Project: ${root}. App workspace: ${root}/company/app.
-READ FIRST, once: company/REEL.md (what you build), then the parts of company/ARCHITECTURE.md, company/DESIGN.md, company/design/UX.md and company/FOUNDER_CHANGES.md that touch your job, and open the pictures in company/design/mock. REEL.md wins over the others, except FOUNDER_CHANGES.md. The founder approved the mock and is annoyed that the real app does not look like it yet: match it, do not redesign it.
+READ FIRST, once: company/REEL.md (what you build), then the parts of company/ARCHITECTURE.md, company/DESIGN.md, company/design/UX.md and company/PRODUCT_DECISIONS.md that touch your job, and open the pictures in company/design/mock. REEL.md wins over the others, except PRODUCT_DECISIONS.md. The founder approved the mock and is annoyed that the real app does not look like it yet: match it, do not redesign it.
 
 RULES
 - NEVER play sound out loud. Test browsers run headless with --mute-audio. Never open a video in a player or a visible window. Check sound by measuring samples.
 - The founder is using this computer. One heavy command at a time, keep jobs = 4, test only crates you touched. Do not change processor priority or limits. Stop only programs you started, by process id.
-- Ports 4317, 4318, 4345, 4346 and the folders ${scratch}/rel and ${scratch}/rel-slices belong to someone else: leave them. Use ports from 4370 up and your own folders under ${scratch}/editor. Test projects are copies there; the finished words of the stream are in C:/Users/yourl/AppData/Local/Temp/edtest/stream (copy words/, cache/ and facts.json, and the first line of steps.jsonl with project.json; change nothing there).
+- Ports 4317, 4318, 4345, 4346 and the folders ${scratch}/rel and ${scratch}/rel-slices belong to someone else: leave them. Use ports from 4370 up and your own folders under ${scratch}/editor. Test projects are copies there; the finished words of the stream are in ${TMP}/edtest/stream (copy words/, cache/ and facts.json, and the first line of steps.jsonl with project.json; change nothing there).
 - ${video} is only ever read. No downloads except Rust crates through cargo, no installs, accounts or anything online. No TypeScript or Node in the product, no Visual Studio.
 - Never run cargo fmt --all: format only your own crates with cargo fmt -p.
 - Do not commit; the integrator does. Delete nothing outside your own test folders.

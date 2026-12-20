@@ -25,7 +25,7 @@
       "runtimeArgs": [
         "-NoProfile",
         "-Command",
-        "$env:EDITOR_CLAUDE_PORT=\"4346\"; & \"C:/Users/yourl/AppData/Local/Temp/claude/s/298755144717/scratchpad/rel-slices/editor-dev-claude.exe\" --home C:/Users/yourl/AppData/Local/Temp/edtest/home --project C:/Users/yourl/AppData/Local/Temp/edtest/yours --port 4345"
+        "$t = Join-Path $env:TEMP 'edtest'; $exe = if ($env:EDITOR_DEV_EXE) { $env:EDITOR_DEV_EXE } else { Join-Path $env:TEMP 'edbuild\\release\\editor-dev-claude.exe' }; $env:EDITOR_CLAUDE_PORT='4346'; & $exe --home \"$t\\home\" --project \"$t\\yours\" --port 4345"
       ],
       "port": 4345
     }
