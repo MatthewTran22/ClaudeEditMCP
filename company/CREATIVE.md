@@ -1,6 +1,6 @@
 # Creative edits: split screens, little characters, chat pop-ups, story first
 
-Build plan by the lead, 17 December 2026. FOUNDER_CHANGES.md ("Creativity is rewarded") beats this file. This file beats ARCHITECTURE.md only for the new things it names. Target: working by 23 December.
+Build plan by the lead, 17 December 2026. PRODUCT_DECISIONS.md ("Creativity is rewarded") beats this file. This file beats ARCHITECTURE.md only for the new things it names. Target: working by 23 December.
 
 Standing rules this plan keeps: all Rust; the person's files are only read; nothing Claude does deletes for good (removing goes to the bin or undo); Claude never sees a file path; everything on screen can be clicked and deleted by the person as one undo step; words are made only when asked for; never play sound; tests run without a visible window.
 
@@ -144,7 +144,7 @@ Example: `t.chat({at:"it's all gone", style:"burst", place:"middle", lines:["LMA
 
 ### D. Story first
 
-**What goes wrong today** (the founder's 8.5 h test and the Sonnet run, `scratchpad/xqc/notes.md`): `guide("story")` works stretch by stretch and defines good as setup, payoff and breath; `guide("edit")` says none to three effects; `outline()` counts "fun" words, which pulls toward punchlines. Nothing asks Claude to say what the video is about or to build acts over the whole recording. It read about 25% of the 46,000 words through narrow windows and picked punchlines first; a story came only after the person complained.
+**What goes wrong today** (the founder's 8.5 h test and the Sonnet run, `<scratch>/xqc/notes.md`): `guide("story")` works stretch by stretch and defines good as setup, payoff and breath; `guide("edit")` says none to three effects; `outline()` counts "fun" words, which pulls toward punchlines. Nothing asks Claude to say what the video is about or to build acts over the whole recording. It read about 25% of the 46,000 words through narrow windows and picked punchlines first; a story came only after the person complained.
 
 **The flow:**
 1. **Understand the whole recording, cheaply.** Three levels of reading, in one or two scripts:
@@ -278,7 +278,7 @@ What the person sees: at "why is it deleting everything" the stream squeezes to 
 ## 3. Slices of work
 
 ### Who owns crates/claude this round
-OWNERS.json gives `crates/claude` to core, but FOUNDER_CHANGES ("No work done twice") gives Claude's tools to the Claude engineer, who also built the bridge. Core has the biggest load here (all the new types and `layers_at`), so **the bridge engineer takes crates/claude for this round** ("Claude side" below). The integrator changes OWNERS.json to say so before anyone starts. If the founder prefers otherwise, core does both and the Claude-side slices move one day later.
+OWNERS.json gives `crates/claude` to core, but PRODUCT_DECISIONS ("No work done twice") gives Claude's tools to the Claude engineer, who also built the bridge. Core has the biggest load here (all the new types and `layers_at`), so **the bridge engineer takes crates/claude for this round** ("Claude side" below). The integrator changes OWNERS.json to say so before anyone starts. If the founder prefers otherwise, core does both and the Claude-side slices move one day later.
 
 Who owns what (unchanged otherwise): core = crates/core, crates/desk; player = crates/media, crates/playback, ui/player; timeline = ui/timeline **plus the new crates/draw** (it is a drawer of shapes like the timeline canvas, and player is already full); left = ui/kit, ui/panels/src/left; right = ui/panels/src/right, ui/shell; integrator = messages, engine, desktop, ui/state, Cargo files.
 

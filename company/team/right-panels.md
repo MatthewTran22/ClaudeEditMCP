@@ -22,8 +22,8 @@
 - Kit `Window` focuses the first control after the close button. Never put a harmful default first.
 
 ## Open
-- Seen in headless muted Chrome (debug build): modal in the middle, focus on Don't allow; real Space, Enter and Esc all mean no; a real mouse click on Allow lets the waiting call run. Screenshot: scratchpad/editor/allow-check/allow.png.
-- UNSOLVED: why a fresh client was allowed with nobody pressing Allow in the founder's real app. Not reproduced with rel-next editor-dev-claude.exe (fresh home, with and without a page): the call waits 60 s, then is refused, connections.json says allowed:false. editor.exe in a real window was not run (no desktop window allowed). Allow now ignores clicks that are not real (`is_trusted`).
+- Seen in headless muted Chrome (debug build): modal in the middle, focus on Don't allow; real Space, Enter and Esc all mean no; a real mouse click on Allow lets the waiting call run. Screenshot: <scratch>/editor/allow-check/allow.png.
+- UNSOLVED: why a fresh client was allowed with nobody pressing Allow in the real app. Not reproduced with rel-next editor-dev-claude.exe (fresh home, with and without a page): the call waits 60 s, then is refused, connections.json says allowed:false. editor.exe in a real window was not run (no desktop window allowed). Allow now ignores clicks that are not real (`is_trusted`).
 - Allowed connections can be seen and removed (Connect Claude window, Claude menu: Disconnect). No settings screen.
 - Closing "Don't allow" forgets the client, so a retry asks again.
 - One known failing test in worktrees: `slice_tests::the_two_guides_are_the_words_of_the_plan` (CRLF).

@@ -1,6 +1,6 @@
 # Slice by slice
 
-The plan for the next build. FOUNDER_CHANGES.md wins where they differ. Written 17 December 2026.
+The plan for the next build. PRODUCT_DECISIONS.md wins where they differ. Written 17 December 2026.
 
 ## What the person gets
 

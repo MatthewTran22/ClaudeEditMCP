@@ -14,11 +14,11 @@ In PowerShell, from this folder:
 - Connect Claude Code: `claude mcp add --transport http lab http://127.0.0.1:4350/mcp`
 - Stop: `Stop-Process -Id (Get-Content pid.txt)`
 
-After a restart no video is open. `open_video("C:/Users/yourl/Downloads/videoplayback.mp4")` is instant, because its words are saved in `library`.
+After a restart no video is open. `open_video("<your videos folder>/videoplayback.mp4")` is instant, because its words are saved in `library`.
 
 ## Build
 
-    $env:CARGO_TARGET_DIR = "C:/Users/yourl/AppData/Local/Temp/edlab"; cargo test --release; cargo build --release
+    $env:CARGO_TARGET_DIR = "<short build folder>"; cargo test --release; cargo build --release
 
 Stop the program, then copy `lab.exe` from `release` in that folder to here. Needs gcc for the JavaScript engine.
 

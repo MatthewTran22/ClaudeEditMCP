@@ -1,4 +1,4 @@
-The bridge and helper are built in `C:\Users\yourl\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\scratch-workspaces\c9d06522-ee37-428e-950b-48ccf41a50a4\93daa264-be7d-4bed-b187-18da1fd10ee4\scratch-2026-12-17-ee93ef\bridge`, with README.md and PROTOCOL.md.
+The bridge and helper are built in ``<project>\bridge`, with README.md and PROTOCOL.md.
 
 **Works**
 - All 29 automated tests pass. They cover 20 people at once each reaching only their own computer, every state sentence, replaced secrets, size limits, nothing private on disk, and one charge after a helper or bridge crash.

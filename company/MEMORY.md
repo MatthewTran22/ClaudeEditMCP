@@ -51,7 +51,7 @@ Why not the other ways, with numbers:
 
 So: **a window with any page costs 335 MB or more (up to about 460 with the GPU busy) across WebView2's processes, and a blank page process another 59 MB.** Add the engine program (83 MB as the installed `editor.exe`, 22 to 38 MB as the test engine) and nothing we write can bring the whole app under about 480 MB. The founder's 450 MB target is under the floor. What we own is the page process, the engine and the programs it starts.
 
-The headless Edge here has a heavier browser and helper set than WebView2 (440 MB together against about 250), so the whole-app figures below are bigger than on his computer. Compare the columns we own.
+The headless Edge here has a heavier browser and helper set than WebView2 (440 MB together against about 250), so the whole-app figures below are bigger than on the reference computer. Compare the columns we own.
 
 ## Where the memory went: before and after (same project, same scenario)
 
@@ -85,7 +85,7 @@ Before: **+24 MB for every minute played**, freed only at Stop. After: flat.
 
 The programs the engine starts, before: `t.show()` on the edit started a preview, a render of the whole 29 minute edit: two ffmpeg programs of 152 to 182 MB each (a picture decoder per clip and the encoder fed raw pictures), for minutes, at 7% after 60 seconds. That is the founder's two ffmpeg children at 180 MB. After: none (nothing renders for `t.show()`).
 
-Projected for the founder's own reading (1,437): page 506 to about 165 (-340), ffmpeg 2 x 180 to 0 (-360), the rest (browser 148, GPU 215, helpers 100, engine 83) unchanged: **about 710 MB, half of what he saw**, and it no longer grows while he plays. Idle with the GPU quiet: about 335 + 153 + 83 = 570.
+Projected for the reference reading (1,437): page 506 to about 165 (-340), ffmpeg 2 x 180 to 0 (-360), the rest (browser 148, GPU 215, helpers 100, engine 83) unchanged: **about 710 MB, half of what he saw**, and it no longer grows while he plays. Idle with the GPU quiet: about 335 + 153 + 83 = 570.
 
 ## The three biggest causes
 
@@ -132,7 +132,7 @@ Written as numbers in `company/app/memcheck/budget.json` and checked by `node ch
 | Growth between minute 5 and 10 of standing still | page 10, engine 5 | 0, 0 | yes |
 | Window `keydown` listeners after 50 edits and 50 undos | 40 | 12 | yes |
 | Whole app above the floor, idle | 160 | 133 | yes |
-| **Whole app on the founder's computer** | idle 600, playing and editing 750 | about 570 idle, about 710 playing (projected from his reading, not measured) | probably |
+| **Whole app on the reference computer** | idle 600, playing and editing 750 | about 570 idle, about 710 playing (projected from a reading, not measured) | probably |
 | **"Whole app under 450 idle"** | | the floor alone is 335 + 59 + 83 = 477 | **cannot be met by us** |
 
 ## What is left, by megabytes saved

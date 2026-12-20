@@ -1,6 +1,6 @@
 # Editor: how it looks and behaves
 
-For the UI designers and engineers. FOUNDER_CHANGES.md wins over this; this wins over SPEC.md sections 4 to 6. Text in **bold** is the exact wording on screen. Nothing here has been built or tested yet.
+For the UI designers and engineers. PRODUCT_DECISIONS.md wins over this; this wins over SPEC.md sections 4 to 6. Text in **bold** is the exact wording on screen. Nothing here has been built or tested yet.
 
 ## 1. Rules
 1. The preview and the timeline get the space. Everything else is a narrow panel.

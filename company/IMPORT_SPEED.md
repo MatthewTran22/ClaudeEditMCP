@@ -1,6 +1,6 @@
 # Import speed: the 8 h 35 min VOD (investigation, 17 December 2026)
 
-Measured on the running app (editor.exe 28480, release folder rel-next) on the founder's PC (i5-13600K, 20 threads, RTX 3060), and read from the code. Nothing was built or changed. The file in the project is `xqcTest.mp4` (12 595 551 484 bytes, 1280x720, 60 fps, H.264 Main, AAC, 3.26 Mbit/s, 30 899 s = 8 h 34 min 59 s). ffprobe on the header takes 0.56 s.
+Measured on the running app (editor.exe, release folder rel-next) on the reference PC (i5-13600K, 20 threads, RTX 3060), and read from the code. Nothing was built or changed. The file in the project is `xqcTest.mp4` (12 595 551 484 bytes, 1280x720, 60 fps, H.264 Main, AAC, 3.26 Mbit/s, 30 899 s = 8 h 34 min 59 s). ffprobe on the header takes 0.56 s.
 
 Numbers marked (m) were measured, (e) are my estimates, (c) come from reading the code.
 
@@ -157,11 +157,11 @@ Small changes (hours): 3, 8, 10, the flags in 7, the text parts of 1. Medium: 1 
 
 Built: words only on request (asks list, per-ask percent and time left, "Get the words" in the Words tab and the file menu, warnings in check() and the export window, Claude's tools use only the words that exist), picture sheets in 6 parallel ranges, and counts with time left for every part of getting a file ready.
 
-### Sheets, measured on the real VOD (read only, output in scratchpad/editor/import-check, nothing else running, CPU about 8%)
+### Sheets, measured on the real VOD (read only, output in <scratch>/editor/import-check, nothing else running, CPU about 8%)
 
 | | Before (one ffmpeg) | After (6 ffmpegs, one thread each) |
 |---|---|---|
-| Wall time | 184 s (3 min 4 s; the founder's own run in the app was 3 min 25 s while the sound pass ran beside it) | **32 s** |
+| Wall time | 184 s (3 min 4 s; a run in the app was 3 min 25 s while the sound pass ran beside it) | **32 s** |
 | Sheets | 309 | 309, every one the same size as the single pass (309 of 309) |
 | Threads | 1 | 6 (the app also runs the 3 sound ffmpegs beside it, so 9 at most) |
 | Speed | 168x real time | 960x real time |
@@ -190,10 +190,10 @@ Import is done in about 1 minute (sound pass 44 s, sheets in parallel beside it,
 
 ### What the four whispers were
 They were mine, not the app's. rel-next starts words by itself when a project with a file in it opens. While testing the black screen I started and restarted dev engines (rel-next's `editor-dev-claude.exe`, each with its own project folder) and killed each engine without its children. Every restart began a new Whisper (and a sheet ffmpeg) before my "pause" request arrived. Evidence:
-- The part files in my test project are named after the engine that made them: `part.wav.37168-0.part` and `part.wav.38812-0.part` in `scratchpad/editor/play-check/home3/.../words/`, and the parents of the orphaned whisper-cli.exe processes were 37168, 38812, 21860, 14292 and 19244: all my engines (now dead).
-- The founder's project (`show-home/New project`) was not written to after 15:41:10 (the words file `m2.json` was finished then); nothing between 16:35 and 16:50, and editor.log has no line after 23:20 UTC. The founder's own app ran no Whisper in that time.
+- The part files in my test project are named after the engine that made them: `part.wav.37168-0.part` and `part.wav.38812-0.part` in `<scratch>/editor/play-check/home3/.../words/`, and the parents of the orphaned whisper-cli.exe processes were 37168, 38812, 21860, 14292 and 19244: all my engines (now dead).
+- The test project (`show-home/New project`) was not written to after 15:41:10 (the words file `m2.json` was finished then); nothing between 16:35 and 16:50, and editor.log has no line after 23:20 UTC. The founder's own app ran no Whisper in that time.
 - One app has exactly one Whisper thread (`whisper_thread`, one per project opened), so one app alone can never run two. Nothing stopped two apps, two projects' engines, or a leftover process from doing it: the limit was in the thread, not on the computer.
-I stopped all of them by process id. The one whisper-cli still listed afterwards belonged to the integrator's rel-4 engine.
+All of them were stopped by process id. The one whisper-cli still listed afterwards belonged to another running engine.
 
 ### Why one Whisper is big (measured and estimated)
 Command line: `-m turbo.bin -dtw large.v3.turbo -nfa -ojf -np -l auto --carry-initial-prompt`, no `-t`, `-bs`, `-bo`, `-fa`, `-ng` (so: whisper.cpp defaults, GPU on, 4 threads, beam 5, flash attention on in current builds). The model file is 574 MB, but the process also maps the CUDA libraries (ggml-cuda.dll 681 MB, cublasLt 474 MB, cublas 100 MB, nvrtc 45 MB: 1.3 GB on disk, mapped into the process), its CUDA context, the compute buffers, and the DTW alignment memory, and keeps the part's wave and text. Working set measured 0.74 to 0.81 GB; private commit 2.3 GB (Task Manager, reported); GPU memory 4.8 GB with desktop included (nvidia-smi). Four at once is 3.2 GB of working set, 9 GB of commit and about 19 GB of video memory, which does not fit a 12 GB card: they fight over it.
