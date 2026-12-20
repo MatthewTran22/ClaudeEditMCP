@@ -56,7 +56,6 @@ cd company\app
 - `highlight/`: older experiment, a best-of video made with custom code, used as the acceptance test.
 - `saved/`: earlier versions of the demo and the approved design.
 - `bridge/`: prototype of the server that connects Claude on the web to the app ([bridge/README.md](bridge/README.md)).
-- `office/`: a local page the team uses to view ideas and progress.
 
 ## Where the rules are
 
