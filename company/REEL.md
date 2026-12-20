@@ -1,6 +1,6 @@
 # The real editor: reel on the left, raw footage on the right
 
-Written 17 December 2026 after the founder corrected us. It wins over SLICES.md and ARCHITECTURE.md; FOUNDER_CHANGES.md wins over it.
+Written 17 December 2026 after the founder corrected us. It wins over SLICES.md and ARCHITECTURE.md; PRODUCT_DECISIONS.md wins over it.
 
 ## What the founder wants
 

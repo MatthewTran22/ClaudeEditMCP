@@ -1,6 +1,6 @@
 # Engine: making a 2.5 hour project fast
 
-Measured 16 December 2026 on the founder's computer (i5-13600K, RTX 3060, 32 GB) with the real 2 h 31 min stream, plus 2 minute 1080p60 and 4K60 files made from it. **Other jobs were using the processor and graphics card at the same time**, so read times as "about", usually on the slow side. Test programs: `C:/Users/yourl/AppData/Local/Temp/edspike/engine` (`win` is the Tauri window). They are throwaway: do not copy them into the app. Their large test videos were deleted afterwards.
+Measured 16 December 2026 on the reference computer (i5-13600K, RTX 3060, 32 GB) with the real 2 h 31 min stream, plus 2 minute 1080p60 and 4K60 files made from it. **Other jobs were using the processor and graphics card at the same time**, so read times as "about", usually on the slow side. Test programs: `<scratch>/edspike/engine` (`win` is the Tauri window). They are throwaway: do not copy them into the app. Their large test videos were deleted afterwards.
 
 ## Speed goals
 

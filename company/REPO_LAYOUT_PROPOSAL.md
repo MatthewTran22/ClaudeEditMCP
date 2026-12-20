@@ -1,12 +1,12 @@
 # Folder layout: what to learn from Anthropic's Rattle repository
 
-Written 18 December 2026 by the lead. Study only: nothing was moved, renamed, deleted or built. FOUNDER_CHANGES.md beats this file.
+Written 18 December 2026 by the lead. Study only: nothing was moved, renamed, deleted or built. PRODUCT_DECISIONS.md beats this file.
 
 ## The recommendation, first
 
 **Copy Rattle's habits, not its folders.** What makes Rattle easy for an agent is not where the code sits. It is three small things: one short front-door file that every agent reads, a "which guide for which job" table, and skills that teach a job step by step. We can add all three **now, without moving one file**, in about half a day, with almost no risk to the 23 December date.
 
-Moving code folders (for example lifting `company/app` to the top) breaks the release script, the test scripts, the office viewer, every workflow brief and every open worktree, and buys little. **Do not do it before 23 December.** After that date, the one move worth making is to take the whole project **out of the OneDrive Desktop folder**, which fixes a real problem (paths too long for Windows, OneDrive touching build files) rather than a cosmetic one.
+Moving code folders (for example lifting `company/app` to the top) breaks the release script, the test scripts, the office viewer, every workflow brief and every open worktree, and buys little. **Do not do it before 23 December.** After that date, the one move worth making is to take the whole project **out of the synced (OneDrive) Desktop folder**, which fixes a real problem (paths too long for Windows, OneDrive touching build files) rather than a cosmetic one.
 
 | Tier | What | When | Effort | Risk |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ What it does **not** do, which matters just as much: there are **no instruction 
 | Three top folders for three separate research products (language, proof checker, x86 model) | We ship **one** desktop program. Splitting into look-alike top folders adds nothing. |
 | Bazel builds, `BUILD.bazel` in every folder | We use Cargo and Trunk on Windows. Bazel would be weeks of work for no user benefit. |
 | `specs/` and `proofs/` in every crate | Those are mathematical proofs. We have tests; ours already sit in `src/` and `tests/` the Rust way. |
-| Linux only, "x86-64 Linux with no glibc" | We are Windows only, and our hardest problems (long paths, OneDrive, sound) are Windows problems Rattle never has. |
+| Linux only, "x86-64 Linux with no glibc" | We are Windows only, and our hardest problems (long paths, synced folders, sound) are Windows problems Rattle never has. |
 | Huge reference docs (some over 100 KB) for outside researchers | Our readers are our own agents and a founder who wants short plain words. Our long docs already cost every agent tokens. |
 | "Not maintained, not accepting contributions" | We are a product with a date. We need "what is current", not "what is frozen". |
 | A team of humans and agents writing proofs | We run a standing team of ten agent roles with owners per folder (`OWNERS.json`). That is ours and it works; Rattle has nothing like it to copy. |
@@ -75,7 +75,7 @@ The honest summary: **Rattle's folder names fit Rattle. Its agent habits fit any
 |---|---|---|
 | 1 | **No front door at all.** There is no `CLAUDE.md` or `AGENTS.md` anywhere in the project. A fresh agent starts with nothing unless the orchestrator's brief tells it everything. | `git ls-files` finds only 4 READMEs: `bridge/`, `lab/`, `company/app/requests/`, `company/tests/sameness/` |
 | 2 | **Standing rules live only in briefs and scattered notes.** Offline builds, our own build folder, `-j 4`, one build at a time, never `cargo fmt --all`, never play sound, test with a fresh home and a copy project, stop only your own processes: each is written in one or two places, differently. | `team/integrator.md` line 8 (offline, target folder, one build); `team/core.md` line 15 (never `cargo fmt --all`); `workflows/slices.js` and `editor-screen.js` repeat the sound and fmt rules in their own words; `team/player.md` warns the shared build folder can hold someone else's page |
-| 3 | **"Which doc wins" is said four different ways.** ARCHITECTURE.md says it beats SPEC.md; REEL.md says it beats SLICES.md and ARCHITECTURE.md; the slices workflow says SLICES.md beats ARCHITECTURE.md. Only "FOUNDER_CHANGES.md beats all" is the same everywhere. | Opening lines of `ARCHITECTURE.md`, `REEL.md`, `SLICES.md`; `workflows/slices.js` line 11 |
+| 3 | **"Which doc wins" is said four different ways.** ARCHITECTURE.md says it beats SPEC.md; REEL.md says it beats SLICES.md and ARCHITECTURE.md; the slices workflow says SLICES.md beats ARCHITECTURE.md. Only "PRODUCT_DECISIONS.md beats all" is the same everywhere. | Opening lines of `ARCHITECTURE.md`, `REEL.md`, `SLICES.md`; `workflows/slices.js` line 11 |
 | 4 | **Living docs and old research sit side by side.** A newcomer cannot tell that `CLERK.md`, `IDEAS.md`, `VIDEO_VERSIONS.md`, `VIDEO_RESEARCH.md`, `letters-research.md` are background, and that `HOW_IT_WORKS.md` is partly out of date (it says the full editor screen is "On hold in this step"). | `company/` top; `HOW_IT_WORKS.md` folder map |
 | 5 | **`company/MEMORY.md` is about RAM, not agent memory.** Agents also have an auto-memory file called `MEMORY.md`. Same name, different meaning. | `company/MEMORY.md` opens "Memory: where it went, what was cut" |
 | 6 | **Folder names and crate names differ.** `ui/shell` is the crate `editor-ui`; everything else is `editor-<folder>`. An agent running `cargo test -p editor-ui-shell` fails. | `ui/shell/Cargo.toml` `name = "editor-ui"` |
@@ -93,8 +93,8 @@ What already works and should stay: `ARCHITECTURE.md` has a clear parts table wi
 
 | Change | Benefit | Risk | Effort |
 |---|---|---|---|
-| **A1. Root `AGENTS.md`, about 40 lines, and a root `CLAUDE.md` that only says `@AGENTS.md`** (Rattle's exact trick). Contents: what this is in 3 lines; "FOUNDER_CHANGES.md beats every other doc"; a routing table (working on crate X: read team note Y and ARCHITECTURE.md section Z); the standing rules in one list; the 4 commands (test, clippy, page build, release). | Every agent, in every worktree once merged, starts with the rules instead of waiting for a brief. Briefs get shorter. | Tiny. It is loaded into every agent, so it must stay short; a long one wastes tokens. | 1 to 2 hours |
-| **A2. The standing rules, written once, in AGENTS.md.** Offline builds; your own `CARGO_TARGET_DIR`; `-j 4`; one build at a time, keep it under about 3 to 4 GB; format single files with `rustfmt`, never `cargo fmt --all`; never play sound, headless with `--mute-audio`; test on a copy project with a fresh `--home` and your own ports; stop only processes you started; never use the main monitor; commit only your own files, no push. Workflow briefs then say "follow AGENTS.md" instead of retyping. | One source of truth; no more drift between briefs. | Briefs still carry old copies until each workflow is next edited. | Inside A1 |
+| **A1. Root `AGENTS.md`, about 40 lines, and a root `CLAUDE.md` that only says `@AGENTS.md`** (Rattle's exact trick). Contents: what this is in 3 lines; "PRODUCT_DECISIONS.md beats every other doc"; a routing table (working on crate X: read team note Y and ARCHITECTURE.md section Z); the standing rules in one list; the 4 commands (test, clippy, page build, release). | Every agent, in every worktree once merged, starts with the rules instead of waiting for a brief. Briefs get shorter. | Tiny. It is loaded into every agent, so it must stay short; a long one wastes tokens. | 1 to 2 hours |
+| **A2. The standing rules, written once, in AGENTS.md.** Offline builds; your own `CARGO_TARGET_DIR`; `-j 4`; one build at a time, keep it under about 3 to 4 GB; format single files with `rustfmt`, never `cargo fmt --all`; never play sound, headless with `--mute-audio`; test on a copy project with a fresh `--home` and your own ports; stop only processes the job started; use a secondary display for any visible window; commit only your own files, no push. Workflow briefs then say "follow AGENTS.md" instead of retyping. | One source of truth; no more drift between briefs. | Briefs still carry old copies until each workflow is next edited. | Inside A1 |
 | **A3. One project skill, `.claude/skills/build-and-test/SKILL.md`**, in Rattle's shape: the loop (build page, build engine, run tests, start a test server with its own home, check in headless Chrome), one worked example, "traps" (taken from the team notes: shared build folder, worktree-only failures, generated schema files never committed), "where to read more". | The part of every brief that is repeated becomes a skill agents load when they need it, not always. | Must be kept true when scripts change; the integrator owns it. | 2 hours |
 | **A4. `company/README.md` as a docs index**: one table, file, "live" or "background", who should read it and when (Rattle's `antt/docs/README.md` shape). Also says plainly: `MEMORY.md` here means RAM. | A newcomer sees in 30 seconds which 5 docs matter. | None. | 30 minutes |
 | **A5. One line on top of the stale docs**: "History, 16 Dec: kept for reference, REEL.md replaces it" on SLICES.md, SPEC.md parts, HOW_IT_WORKS.md's "on hold" line fixed. | Stops agents building from an old plan. | Editing a doc other agents read: one line only. | 15 minutes |
@@ -118,7 +118,7 @@ Why not now: the workflow briefs and other agents working this week name these f
 |---|---|---|
 | C1. Lift `company/app` to the top (`crates/`, `ui/` at the root) | Shorter paths; looks like a normal Rust repo | `release.ps1` (`$Out` and `$Tools` count folders up); `build-page.ps1`/`.sh` stay inside but every caller path changes; `company/tests/sameness/run.mjs` (`'../../app'`); `OWNERS.json` (`"bridge": ["../../bridge"]` and every folder); `MODULES.json`; every workflow BASE string ("App workspace: ${root}/company/app"); every team note and ARCHITECTURE.md path; `.cargo/config.toml` moves with it; the worktree checkouts would all fight a giant rename at merge |
 | C2. Rename crates so folder = name (`ui/shell` to `editor-ui-shell`) | No more wrong `-p` names | Every `Cargo.toml` that depends on `editor-ui`, clippy commands in `team/integrator.md`, the wasm file name Trunk makes (`editor-ui_bg.wasm`, which `team/player.md` tells agents to grep) |
-| C3. Move the project out of OneDrive Desktop (e.g. `C:\dev\editor`) | **The only Tier C move with a real benefit**: today the build folder must live in Temp because "Paths in this folder are too long for Windows" (`.cargo/config.toml`), and OneDrive syncs a project folder full of video and build output | The auto-memory folder is keyed to the project path (`~/.claude/projects/C--Users-...-claude-video-editor`) and must be copied to the new key; `office/server.mjs` finds agent logs by that same key; `.claude/launch.json`; every absolute path in briefs; all 8 worktrees must be removed first and re-made |
+| C3. Move the project out of a synced Desktop folder (e.g. `C:\dev\editor`) | **The only Tier C move with a real benefit**: today the build folder must live in Temp because "Paths in this folder are too long for Windows" (`.cargo/config.toml`), and a cloud-synced folder syncs a project folder full of video and build output | Agent memory is keyed to the project path and must be copied to the new key; `office/server.mjs` finds agent logs by that same key; `.claude/launch.json`; every absolute path in briefs; all 8 worktrees must be removed first and re-made |
 
 Merging the four Cargo workspaces into one is not recommended at all: `bridge` deploys to Vercel on its own, and `editor`/`lab` are old.
 
@@ -139,7 +139,7 @@ claude-video-editor/
 +       SKILL.md            the loop, one worked example, traps, where to read more
   company/
 +   README.md               docs index: file, live or background, who reads it when
-    FOUNDER_CHANGES.md      beats every other doc (unchanged)
+    PRODUCT_DECISIONS.md      beats every other doc (unchanged)
     REEL.md  ARCHITECTURE.md  DESIGN.md  ...   (one "History" line on stale ones)
     app/  architecture/  design/  team/  tests/   (unchanged)
   bridge/  office/  editor/  lab/  highlight/  saved/  get-vod.ps1   (unchanged)
@@ -154,7 +154,7 @@ After Tier B (later), `company/` would also have `research/` holding the nine ba
 | When | What | Why |
 |---|---|---|
 | **Now (before 23 Dec)** | Tier A: A1, A2, A4, A5 today; A3 when the integrator next has a gap | No paths change, so nothing running can break. It pays back on the very next agent started. |
-| After 23 Dec, first week | Tier B, then decide on C3 (leave OneDrive) | Docs moves need the briefs updated at the same time, which is calm-week work. Leaving OneDrive is the real fix for long paths. |
+| After 23 Dec, first week | Tier B, then decide on C3 (leave the synced folder) | Docs moves need the briefs updated at the same time, which is calm-week work. Leaving a synced folder is the real fix for long paths. |
 | Only if there is a clear need | C1, C2 | High cost, almost no gain for the product. A good front door makes the current folders easy enough to find. |
 
 ---
@@ -162,5 +162,5 @@ After Tier B (later), `company/` would also have `research/` holding the nine ba
 ## 7. Questions only the founder can answer
 
 1. **Can we mark SPEC.md, SLICES.md and HOW_IT_WORKS.md as "history" where REEL.md replaced them?** You decide which plans are still alive; agents should not guess.
-2. **After 23 December, may we move the project out of the OneDrive Desktop folder** (for example to `C:\dev\editor`)? It fixes long paths and OneDrive touching files, but your agent memory and the office viewer must be moved with it.
+2. **After 23 December, may we move the project out of the synced Desktop folder** (for example to `C:\dev\editor`)? It fixes long paths and the sync service touching files, but agent memory and the office viewer must be moved with it.
 3. **Are `editor/`, `lab/`, `highlight/` and `saved/` finished?** If yes, after 23 December they go into `old/` (Whisper for releases gets its own folder first).

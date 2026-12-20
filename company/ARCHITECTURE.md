@@ -1,6 +1,6 @@
 # Architecture
 
-For the engineers. FOUNDER_CHANGES.md beats this file. This file beats `architecture/ENGINE.md`, `architecture/EDITING.md`, `design/UX.md` and SPEC.md. DESIGN.md decides how things look. Where this file is silent, those notes still hold: ENGINE.md for measured numbers and traps, EDITING.md for how Claude's script looks, UX.md for what every click does.
+For the engineers. PRODUCT_DECISIONS.md beats this file. This file beats `architecture/ENGINE.md`, `architecture/EDITING.md`, `design/UX.md` and SPEC.md. DESIGN.md decides how things look. Where this file is silent, those notes still hold: ENGINE.md for measured numbers and traps, EDITING.md for how Claude's script looks, UX.md for what every click does.
 
 The types are not repeated here. Read them: `crates/core/src/project.rs`, `command.rs` and `crates/messages/src/`. Together they are about 1,100 lines, and everything else follows from them.
 
@@ -167,7 +167,7 @@ Not built or not tried: playing, the timeline's lanes, pictures and waves, words
 
 ## 9. Order of work
 
-Claude's side comes first (FOUNDER_CHANGES.md, "MCP first").
+Claude's side comes first (PRODUCT_DECISIONS.md, "MCP first").
 1. Word times, the sound mixer, drawn words, export, the sounds that come with the app, scripts and MCP, the tray. At the end of this, a fresh Claude can remake a video like `highlight/best-of.mp4`.
 2. Playing, the timeline, the panels.
 3. Cut first if time runs short: "Show before", source view, dragging files with a live ghost, fine trim.
