@@ -10,16 +10,6 @@
       "port": 4317
     },
     {
-      "name": "editor",
-      "runtimeExecutable": "powershell",
-      "runtimeArgs": [
-        "-NoProfile",
-        "-Command",
-        "Set-Location editor; .\\editor.exe"
-      ],
-      "port": 4318
-    },
-    {
       "name": "app",
       "runtimeExecutable": "powershell",
       "runtimeArgs": [
