@@ -7,8 +7,9 @@
 param(
     [switch]$WithoutClaude,
     [string]$Out = "$PSScriptRoot\..\..\release",
-    # Whisper, with its models. Copied as "tools".
-    [string]$Tools = "$PSScriptRoot\..\..\..\..\editor\tools",
+    # Whisper, with its models: a folder holding "whisper" and "models". Copied as "tools".
+    # Default: EDITOR_TOOLS if set, else the "tools" folder at the top of the repository.
+    [string]$Tools = $(if ($env:EDITOR_TOOLS) { $env:EDITOR_TOOLS } else { "$PSScriptRoot\..\..\..\..\tools" }),
     # Folders holding ffmpeg.exe and ffprobe.exe. The first that has them is used.
     [string[]]$FfmpegFolders = @()
 )
@@ -51,7 +52,14 @@ Copy-Item "$built/WebView2Loader.dll" $Out -Force
 
 # Copy-Item puts a folder inside the one that is already there, so these two are cleared first.
 foreach ($folder in "tools", "sounds") { if (Test-Path "$Out\$folder") { Remove-Item "$Out\$folder" -Recurse -Force } }
-if (Test-Path $Tools) { Copy-Item $Tools "$Out\tools" -Recurse -Force } else { Write-Warning "No tools folder at ${Tools}: words will not be written down." }
+$needed = "whisper\whisper-cli.exe", "models\turbo.bin"
+$absent = @($needed | Where-Object { -not (Test-Path (Join-Path $Tools $_)) })
+if ($absent) {
+    Write-Warning "The Whisper tools are missing: $($absent -join ', ') not found in ${Tools}. Put the folders whisper and models there (see 'Tools you need' in the README), or set EDITOR_TOOLS or pass -Tools. Words will not be written down."
+} else {
+    New-Item -ItemType Directory "$Out\tools" | Out-Null
+    foreach ($part in "whisper", "models") { Copy-Item (Join-Path $Tools $part) "$Out\tools\$part" -Recurse -Force }
+}
 $ffmpeg = $FfmpegFolders | Where-Object { Test-Path "$_\ffmpeg.exe" } | Select-Object -First 1
 if ($ffmpeg) { Copy-Item "$ffmpeg\ffmpeg.exe", "$ffmpeg\ffprobe.exe" $Out -Force } else { Write-Warning "ffmpeg.exe was not found: the program will look for it on the PATH." }
 $sounds = "$app\crates\media\sounds"

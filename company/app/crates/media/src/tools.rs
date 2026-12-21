@@ -15,7 +15,7 @@ pub struct Tools {
 
 impl Tools {
     /// From the settings EDITOR_FFMPEG, EDITOR_FFPROBE and EDITOR_TOOLS; then beside the program; then
-    /// from the PATH, and for Whisper from the demo's folder while we are building.
+    /// from the PATH, and for Whisper from the repository's `tools` folder while we are building.
     pub fn find() -> Tools {
         let beside = |name: &str| {
             std::env::current_exe()
@@ -29,14 +29,14 @@ impl Tools {
                 .or_else(|| beside(name))
         };
         // While we are building. Written out in full, so a message shows a path a person can open.
-        let demo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../editor/tools");
-        let demo = std::fs::canonicalize(&demo)
+        let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tools");
+        let repo = std::fs::canonicalize(&repo)
             .map(|p| plain_path(&p))
-            .unwrap_or(demo);
+            .unwrap_or(repo);
         Tools {
             ffmpeg: find("EDITOR_FFMPEG", "ffmpeg.exe").unwrap_or_else(|| "ffmpeg".into()),
             ffprobe: find("EDITOR_FFPROBE", "ffprobe.exe").unwrap_or_else(|| "ffprobe".into()),
-            whisper: find("EDITOR_TOOLS", "tools").unwrap_or(demo),
+            whisper: find("EDITOR_TOOLS", "tools").unwrap_or(repo),
         }
     }
 
